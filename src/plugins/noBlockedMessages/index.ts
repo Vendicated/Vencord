@@ -22,7 +22,7 @@ import { runtimeHashMessageKey } from "@utils/intlHash";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
-import { i18n, RelationshipStore } from "@webpack/common";
+import { i18n, MessageStore, RelationshipStore } from "@webpack/common";
 
 interface MessageDeleteProps {
     // Internal intl message for BLOCKED_MESSAGE_COUNT
@@ -43,7 +43,13 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         default: true,
         restartNeeded: false
-    }
+    },
+    hideRepliesToBlockedMessages: {
+        description: "Hides replies to blocked messages",
+        type: OptionType.BOOLEAN,
+        default: false,
+        restartNeeded: false,
+    },
 });
 
 export default definePlugin({
@@ -85,6 +91,21 @@ export default definePlugin({
         }
     ],
 
+    shouldHideReply(message: Message) {
+        if (!settings.store.hideRepliesToBlockedMessages) return false;
+
+        try {
+            const { messageReference } = message;
+            if (!messageReference) return false;
+
+            const replyMessage = MessageStore.getMessage(messageReference.channel_id, messageReference.message_id);
+
+            return replyMessage ? this.shouldIgnoreUser(replyMessage.author.id) : false;
+        } catch (e) {
+            new Logger("NoBlockedMessages").error("Failed to check if referenced message is blocked:", e);
+        }
+    },
+
     shouldIgnoreUser(userId: string) {
         try {
             return RelationshipStore.isBlocked(userId) || (settings.store.applyToIgnoredUsers && RelationshipStore.isIgnored(userId));
@@ -95,7 +116,7 @@ export default definePlugin({
     },
 
     shouldIgnoreMessage(message: Message) {
-        return this.shouldIgnoreUser(message?.author?.id);
+        return this.shouldIgnoreUser(message?.author?.id) || this.shouldHideReply(message);
     },
 
     shouldHide(props: MessageDeleteProps): boolean {
