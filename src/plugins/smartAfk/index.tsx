@@ -67,7 +67,7 @@ function clearPreviewTimers() {
 function playCountdownPreviewSequence() {
     clearPreviewTimers();
     if (!isSoundEnabled()) {
-        showToast("SmartAFK: Sound volume is at 0% (Off). Increase volume to 1% or higher to enable sounds.", 0);
+        showToast({ text: "SmartAFK: Sound volume is at 0% (Off). Increase volume to 1% or higher to enable sounds." });
         return;
     }
 
@@ -160,7 +160,7 @@ const settings = definePluginSettings({
                     onClick={() => {
                         clearPreviewTimers();
                         if (!isSoundEnabled()) {
-                            showToast("SmartAFK: Sound volume is at 0% (Off). Increase volume to 1% or higher to enable sounds.", 0);
+                            showToast({ text: "SmartAFK: Sound volume is at 0% (Off). Increase volume to 1% or higher to enable sounds." });
                             return;
                         }
                         playReturnAlertChime();
@@ -432,7 +432,7 @@ async function getSystemIdleMs(): Promise<number> {
 function sendEphemeralNotice(channelId: string | null, content: string) {
     const targetChannelId = channelId || SelectedChannelStore.getChannelId();
     if (!targetChannelId) {
-        showToast(content, 2);
+        showToast({ text: content, variant: "critical" });
         return;
     }
 
@@ -463,7 +463,7 @@ function sendEphemeralNotice(channelId: string | null, content: string) {
         // Fallback to toast if chat injection fails
     }
 
-    showToast(content, 2);
+    showToast({ text: content, variant: "critical" });
 }
 
 function getValidatedDurations() {
@@ -554,7 +554,7 @@ export default definePlugin({
                     );
                 } else {
                     ChannelActions?.selectVoiceChannel?.(targetId);
-                    showToast("SmartAFK: Welcome back! Rejoined " + targetName + ".", 1);
+                    showToast({ text: "SmartAFK: Welcome back! Rejoined " + targetName + "." });
                 }
             }
         } else {
@@ -575,13 +575,13 @@ export default definePlugin({
                 }
                 wasDeafenedByPlugin = false;
                 wasMutedByPlugin = false;
-                showToast("SmartAFK: Welcome back! Deafen removed.", 1);
+                showToast({ text: "SmartAFK: Welcome back! Deafen removed." });
             } else if (wasMutedByPlugin) {
                 if (MediaEngineStore.isSelfMute?.()) {
                     MediaEngineActions.toggleSelfMute?.();
                 }
                 wasMutedByPlugin = false;
-                showToast("SmartAFK: Welcome back! Mute removed.", 1);
+                showToast({ text: "SmartAFK: Welcome back! Mute removed." });
             }
         } else {
             wasMutedByPlugin = false;
@@ -708,14 +708,14 @@ export default definePlugin({
                         MediaEngineActions.toggleSelfMute?.();
                         wasMutedByPlugin = true;
                         actionExecuted = true;
-                        showToast("SmartAFK: Muted due to " + timeLabel + " of inactivity.", 0);
+                        showToast({ text: "SmartAFK: Muted due to " + timeLabel + " of inactivity." });
                     }
                 } else if (action === "deafen") {
                     if (!MediaEngineStore.isSelfDeaf?.()) {
                         MediaEngineActions.toggleSelfDeaf?.();
                         wasDeafenedByPlugin = true;
                         actionExecuted = true;
-                        showToast("SmartAFK: Deafened due to " + timeLabel + " of inactivity.", 0);
+                        showToast({ text: "SmartAFK: Deafened due to " + timeLabel + " of inactivity." });
                     }
                 } else if (action === "disconnect") {
                     const channel = ChannelStore?.getChannel?.(currentVoiceChannelId);
@@ -731,7 +731,7 @@ export default definePlugin({
 
                     wasDisconnectedByPlugin = true;
                     actionExecuted = true;
-                    showToast("SmartAFK: Disconnected after " + timeLabel + " of inactivity.", 0);
+                    showToast({ text: "SmartAFK: Disconnected after " + timeLabel + " of inactivity." });
                 }
 
                 if (actionExecuted && isSoundEnabled()) {
