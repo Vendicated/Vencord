@@ -139,7 +139,7 @@ export default definePlugin({
                 // However, they don't mute it, leading to a loud audio spike every 5 minutes
                 // https://github.com/Vencord/Vesktop/issues/1355
                 {
-                    match: /(\i)\.srcObject=(\i),\1\.play\(\)/,
+                    match: /(\i)\.srcObject=(\i),\1\.play\(\)(?=.{0,50}?\.getContext\("2d"\))/,
                     replace: "$1.muted=true,$&"
                 },
                 // Discord tries to remove the srcObject with removeAttribute, but that's not valid, it does nothing.
