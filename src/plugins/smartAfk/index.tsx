@@ -210,22 +210,30 @@ const settings = definePluginSettings({
     }
 });
 
-let lastWindowActivity = Date.now();
-let checkInterval: ReturnType<typeof setInterval> | null = null;
-let isChecking = false;
+type PendingAction = {
+    kind: "mute" | "deafen" | "disconnect";
+    channelId: string;
+    channelName: string;
+    wasMuted: boolean;
+};
 
-let wasMutedByPlugin = false;
-let wasDeafenedByPlugin = false;
-let wasDisconnectedByPlugin = false;
+let pendingAction: PendingAction | null = null;
 let triggeredForCurrentIdle = false;
 let lastNormalCountdownSecond: number | null = null;
-
-let isConfirmationModalOpen = false;
 let sharedAudioContext: AudioContext | null = null;
 
-let lastDisconnectedChannelId: string | null = null;
-let lastDisconnectedChannelName = "Unknown Channel";
-let lastDisconnectedChannelType = "Voice Channel";
+let running = false;
+let generation = 0;
+let checkTimer: ReturnType<typeof setTimeout> | null = null;
+let flashTimer: ReturnType<typeof setTimeout> | null = null;
+let flashActive = false;
+let isRestoring = false;
+let confirmationToken = 0;
+let isConfirmationModalOpen = false;
+
+function isCurrent(token: number) {
+    return running && generation === token;
+}
 
 function getAudioContext(): AudioContext | null {
     try {
@@ -364,78 +372,89 @@ function getNativeHelper(): PluginNative<typeof import("./native")> | undefined 
     }
 }
 
-function triggerTaskbarFlash(flag: boolean) {
+function setTaskbarFlash(flag: boolean) {
     try {
         const native = getNativeHelper();
-        if (native && typeof native.flashTaskbar === "function") {
-            native.flashTaskbar(flag);
+        if (typeof native?.flashTaskbar === "function") {
+            Promise.resolve(native.flashTaskbar(flag)).catch(() => {});
+        } else {
+            Promise.resolve((window as any).DiscordNative?.window?.flashFrame?.(flag)).catch(() => {});
         }
     } catch {
-        // Ignore if unavailable
-    }
-
-    try {
-        (window as any).DiscordNative?.window?.flashFrame?.(flag);
-    } catch {
-        // Ignore if unavailable
+        // Flashing is optional.
     }
 }
 
-function getNativeIdleSecondsWithTimeout(timeoutMs = 200): Promise<number> {
-    const native = getNativeHelper();
-    if (!native || typeof native.getSystemIdleSeconds !== "function") {
-        return Promise.resolve(-1);
-    }
+function stopTaskbarFlash() {
+    if (flashTimer !== null) clearTimeout(flashTimer);
+    flashTimer = null;
+    if (flashActive) setTaskbarFlash(false);
+    flashActive = false;
+}
 
+function startTaskbarFlash() {
+    stopTaskbarFlash();
+    if (document.hasFocus()) return;
+    flashActive = true;
+    setTaskbarFlash(true);
+    flashTimer = setTimeout(stopTaskbarFlash, 10000);
+}
+
+function readIdleWithTimeout(read: () => unknown, timeoutMs = 200): Promise<number | null> {
     return new Promise(resolve => {
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (!settled) {
-                settled = true;
-                resolve(-1);
-            }
-        }, timeoutMs);
-
-        native.getSystemIdleSeconds()
-            .then(sec => {
-                if (!settled) {
-                    settled = true;
-                    clearTimeout(timer);
-                    resolve(typeof sec === "number" ? sec : -1);
-                }
-            })
-            .catch(() => {
-                if (!settled) {
-                    settled = true;
-                    clearTimeout(timer);
-                    resolve(-1);
-                }
-            });
+        const timer = setTimeout(() => resolve(null), timeoutMs);
+        Promise.resolve().then(read).then(value => {
+            clearTimeout(timer);
+            resolve(typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null);
+        }, () => {
+            clearTimeout(timer);
+            resolve(null);
+        });
     });
 }
 
-async function getSystemIdleMs(): Promise<number> {
-    const nativeSec = await getNativeIdleSecondsWithTimeout(200);
-    if (nativeSec >= 0) {
-        return nativeSec * 1000;
-    }
+async function getSystemIdleMs(): Promise<number | null> {
+    const nativeSec = await readIdleWithTimeout(() => getNativeHelper()?.getSystemIdleSeconds?.());
+    if (nativeSec !== null) return nativeSec * 1000;
 
+    return readIdleWithTimeout(() => (window as any).DiscordNative?.remotePowerMonitor?.getSystemIdleTimeMs?.());
+}
+
+async function invokeAndVerify(token: number, invoke: () => unknown, check: () => boolean): Promise<boolean> {
+    if (!isCurrent(token)) return false;
     try {
-        const remoteIdleMs = await (window as any).DiscordNative?.remotePowerMonitor?.getSystemIdleTimeMs?.();
-        if (typeof remoteIdleMs === "number" && remoteIdleMs >= 0) {
-            return remoteIdleMs;
+        let rejected = false;
+        Promise.resolve(invoke()).catch(() => { rejected = true; });
+        const deadline = Date.now() + 1500;
+        while (isCurrent(token) && !rejected && Date.now() <= deadline) {
+            if (check()) return true;
+            await new Promise(resolve => setTimeout(resolve, 50));
         }
     } catch {
-        // Ignore if unavailable
+        // Never report or restore an unverified action.
     }
+    return false;
+}
 
-    return Date.now() - lastWindowActivity;
+function currentVoiceId() {
+    return SelectedChannelStore.getVoiceChannelId();
+}
+
+function matchesVoiceState(action: PendingAction): boolean {
+    if (action.kind === "disconnect") return !currentVoiceId();
+    if (currentVoiceId() !== action.channelId) return false;
+    if (action.kind === "mute") {
+        return MediaEngineStore.isSelfMute?.() === true && MediaEngineStore.isSelfDeaf?.() === false;
+    }
+    return MediaEngineStore.isSelfDeaf?.() === true;
 }
 
 function getRejoinFailure(channelId: string): string | null {
     try {
         const channel = ChannelStore?.getChannel?.(channelId);
         if (!channel) return "The channel no longer exists or cannot be accessed.";
+        if (channel.type !== 2) return "Automatic rejoin is supported only for server voice channels.";
+        if (typeof ChannelActions?.selectVoiceChannel !== "function") return "Rejoin is unavailable on this client.";
         if (typeof PermissionStore?.can !== "function") return "Channel permissions could not be verified.";
         if (PermissionStore.can(VIEW_CHANNEL_PERMISSION, channel) !== true
             || PermissionStore.can(CONNECT_PERMISSION, channel) !== true) {
@@ -498,305 +517,242 @@ export default definePlugin({
     description: "Automatically mutes, deafens, or disconnects you from voice channels after a set period of system-wide inactivity, and restores your state when you return.",
     authors: [Devs.tazo, Devs.Dashno],
     settings,
-    activityHandler: null as (() => void) | null,
 
-    onWindowActivity() {
-        lastWindowActivity = Date.now();
-    },
-
-    clearPendingStates() {
-        wasMutedByPlugin = false;
-        wasDeafenedByPlugin = false;
-        wasDisconnectedByPlugin = false;
-        lastDisconnectedChannelId = null;
-    },
-
-    syncManualOverrides(currentVoiceChannelId: string | undefined) {
-        if (!currentVoiceChannelId) {
-            wasMutedByPlugin = false;
-            wasDeafenedByPlugin = false;
-        }
-        if (wasMutedByPlugin && !MediaEngineStore.isSelfMute?.()) {
-            wasMutedByPlugin = false;
-            triggeredForCurrentIdle = false;
-        }
-        if (wasDeafenedByPlugin && !MediaEngineStore.isSelfDeaf?.()) {
-            wasDeafenedByPlugin = false;
-            triggeredForCurrentIdle = false;
-        }
-        if (wasDisconnectedByPlugin && currentVoiceChannelId) {
-            wasDisconnectedByPlugin = false;
-            lastDisconnectedChannelId = null;
-            triggeredForCurrentIdle = false;
+    syncManualOverrides() {
+        if (!pendingAction) return;
+        try {
+            if (!matchesVoiceState(pendingAction)) pendingAction = null;
+        } catch {
+            pendingAction = null;
         }
     },
 
-    executeReturnActions() {
-        const currentVoiceChannelId = SelectedChannelStore.getVoiceChannelId();
+    async executeReturnActions(token: number) {
+        if (!isCurrent(token) || isRestoring) return;
+        const action = pendingAction;
+        pendingAction = null;
+        if (!action) return;
+        isRestoring = true;
 
-        if (wasDisconnectedByPlugin && settings.store.autoRejoinOnReturn && lastDisconnectedChannelId) {
-            const targetId = lastDisconnectedChannelId;
-            const targetName = lastDisconnectedChannelName;
-
-            wasDisconnectedByPlugin = false;
-            lastDisconnectedChannelId = null;
-
-            if (!currentVoiceChannelId) {
-                const failure = getRejoinFailure(targetId);
+        try {
+            if (!matchesVoiceState(action)) return;
+            if (action.kind === "disconnect") {
+                if (!settings.store.autoRejoinOnReturn) return;
+                const failure = getRejoinFailure(action.channelId);
                 if (failure) {
-                    notifyRejoinUnavailable(targetName, failure);
-                } else {
-                    ChannelActions?.selectVoiceChannel?.(targetId);
-                    showToast({ text: "SmartAFK: Welcome back! Rejoined " + targetName + "." });
+                    notifyRejoinUnavailable(action.channelName, failure);
+                    return;
                 }
-            }
-        } else {
-            wasDisconnectedByPlugin = false;
-            lastDisconnectedChannelId = null;
-        }
-
-        if (settings.store.autoRestoreOnReturn && (wasMutedByPlugin || wasDeafenedByPlugin)) {
-            if (!currentVoiceChannelId) {
-                wasMutedByPlugin = false;
-                wasDeafenedByPlugin = false;
+                const ok = await invokeAndVerify(token,
+                    () => ChannelActions.selectVoiceChannel(action.channelId),
+                    () => currentVoiceId() === action.channelId);
+                if (!isCurrent(token)) return;
+                if (ok) showToast({ text: "SmartAFK: Welcome back! Rejoined " + action.channelName + "." });
+                else notifyRejoinUnavailable(action.channelName, "The connection could not be verified.");
                 return;
             }
 
-            if (wasDeafenedByPlugin) {
-                if (MediaEngineStore.isSelfDeaf?.()) {
-                    MediaEngineActions.toggleSelfDeaf?.();
-                }
-                wasDeafenedByPlugin = false;
-                wasMutedByPlugin = false;
-                showToast({ text: "SmartAFK: Welcome back! Deafen removed." });
-            } else if (wasMutedByPlugin) {
-                if (MediaEngineStore.isSelfMute?.()) {
-                    MediaEngineActions.toggleSelfMute?.();
-                }
-                wasMutedByPlugin = false;
-                showToast({ text: "SmartAFK: Welcome back! Mute removed." });
+            if (!settings.store.autoRestoreOnReturn) return;
+            if (action.kind === "mute") {
+                const ok = await invokeAndVerify(token,
+                    () => MediaEngineActions.toggleSelfMute(),
+                    () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfMute?.() === false);
+                if (isCurrent(token) && ok) showToast({ text: "SmartAFK: Welcome back! Mute removed." });
+                return;
             }
-        } else {
-            wasMutedByPlugin = false;
-            wasDeafenedByPlugin = false;
+
+            const ok = await invokeAndVerify(token,
+                () => MediaEngineActions.toggleSelfDeaf(),
+                () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfDeaf?.() === false);
+            if (!isCurrent(token) || !ok || currentVoiceId() !== action.channelId) return;
+            if (action.wasMuted && MediaEngineStore.isSelfMute?.() === false) {
+                const mutePreserved = await invokeAndVerify(token,
+                    () => MediaEngineActions.toggleSelfMute(),
+                    () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfMute?.() === true);
+                if (!isCurrent(token) || !mutePreserved) return;
+            }
+            showToast({ text: "SmartAFK: Welcome back! Deafen removed." });
+        } finally {
+            if (isCurrent(token)) isRestoring = false;
         }
     },
 
-    handleUserReturn() {
-        if (isConfirmationModalOpen) return;
+    handleUserReturn(token: number) {
+        if (!isCurrent(token) || isConfirmationModalOpen || isRestoring) return;
+        this.syncManualOverrides();
+        const action = pendingAction;
+        if (!action) return;
 
-        if (wasDisconnectedByPlugin && settings.store.autoRejoinOnReturn && lastDisconnectedChannelId) {
-            const failure = getRejoinFailure(lastDisconnectedChannelId);
-            if (failure) {
-                wasDisconnectedByPlugin = false;
-                lastDisconnectedChannelId = null;
-                notifyRejoinUnavailable(lastDisconnectedChannelName, failure);
+        if (action.kind === "disconnect") {
+            if (!settings.store.autoRejoinOnReturn) {
+                pendingAction = null;
+                return;
             }
-        }
-
-        const hasPendingRejoin = wasDisconnectedByPlugin && settings.store.autoRejoinOnReturn && Boolean(lastDisconnectedChannelId);
-        const hasPendingAudioRestore = (wasMutedByPlugin || wasDeafenedByPlugin) && settings.store.autoRestoreOnReturn;
-
-        if (!hasPendingRejoin && !hasPendingAudioRestore) {
-            this.clearPendingStates();
+            const failure = getRejoinFailure(action.channelId);
+            if (failure) {
+                pendingAction = null;
+                notifyRejoinUnavailable(action.channelName, failure);
+                return;
+            }
+        } else if (!settings.store.autoRestoreOnReturn) {
+            pendingAction = null;
             return;
         }
 
-        if (settings.store.confirmOnReturn) {
-            triggerTaskbarFlash(true);
-            if (isSoundEnabled()) {
-                playReturnAlertChime();
-            }
+        if (!settings.store.confirmOnReturn) {
+            startTaskbarFlash();
+            if (isSoundEnabled()) playReturnAlertChime();
+            void this.executeReturnActions(token);
+            return;
+        }
 
-            const actionsList: string[] = [];
-            if (hasPendingRejoin) {
-                actionsList.push("rejoin " + lastDisconnectedChannelName + " (" + lastDisconnectedChannelType + ")");
-            }
-            if (wasDeafenedByPlugin && settings.store.autoRestoreOnReturn) {
-                actionsList.push("undeafen your audio");
-            } else if (wasMutedByPlugin && settings.store.autoRestoreOnReturn) {
-                actionsList.push("unmute your microphone");
-            }
+        const text = action.kind === "disconnect"
+            ? "rejoin " + action.channelName
+            : action.kind === "mute" ? "unmute your microphone" : "undeafen your audio";
+        const modalToken = ++confirmationToken;
+        isConfirmationModalOpen = true;
 
-            isConfirmationModalOpen = true;
+        const finish = (confirmed: boolean) => {
+            if (!isCurrent(token) || modalToken !== confirmationToken || !isConfirmationModalOpen) return;
+            isConfirmationModalOpen = false;
+            confirmationToken++;
+            stopTaskbarFlash();
+            if (confirmed) void this.executeReturnActions(token);
+            else pendingAction = null;
+        };
 
-            try {
-                Alerts.show({
-                    title: "SmartAFK: Welcome Back!",
-                    body: "Activity was detected. Are you sure you want to " + actionsList.join(" and ") + "?",
-                    confirmText: "Yes, I'm Back",
-                    cancelText: "No, Stay AFK",
-                    onConfirm: () => {
-                        isConfirmationModalOpen = false;
-                        triggerTaskbarFlash(false);
-                        this.executeReturnActions();
-                    },
-                    onCancel: () => {
-                        isConfirmationModalOpen = false;
-                        triggerTaskbarFlash(false);
-                        this.clearPendingStates();
-                    },
-                    onCloseCallback: () => {
-                        isConfirmationModalOpen = false;
-                        triggerTaskbarFlash(false);
-                    }
-                });
-            } catch {
-                isConfirmationModalOpen = false;
-                triggerTaskbarFlash(false);
-                this.executeReturnActions();
+        try {
+            Alerts.show({
+                title: "SmartAFK: Welcome Back!",
+                body: "Activity was detected. Are you sure you want to " + text + "?",
+                confirmText: "Yes, I'm Back",
+                cancelText: "No, Stay AFK",
+                onConfirm: () => finish(true),
+                onCancel: () => finish(false),
+                onCloseCallback: () => finish(false)
+            });
+            if (isConfirmationModalOpen) {
+                startTaskbarFlash();
+                if (isSoundEnabled()) playReturnAlertChime();
             }
-        } else {
-            triggerTaskbarFlash(true);
-            if (isSoundEnabled()) {
-                playReturnAlertChime();
-            }
-            this.executeReturnActions();
+        } catch {
+            finish(false);
         }
     },
 
-    async checkIdleStatus() {
-        if (isChecking) return;
-        isChecking = true;
-
-        try {
-            const idleMs = await getSystemIdleMs();
-            const currentVoiceChannelId = SelectedChannelStore.getVoiceChannelId();
-            this.syncManualOverrides(currentVoiceChannelId);
-
-            if (idleMs < 1500) {
-                triggeredForCurrentIdle = false;
-                lastNormalCountdownSecond = null;
-
-                if (wasMutedByPlugin || wasDeafenedByPlugin || wasDisconnectedByPlugin) {
-                    this.handleUserReturn();
-                }
-                return;
-            }
-
-            if (!currentVoiceChannelId || triggeredForCurrentIdle) {
-                lastNormalCountdownSecond = null;
-                return;
-            }
-
-            const action = settings.store.afkAction;
-            if (!needsAfkAction(action, currentVoiceChannelId)) {
-                lastNormalCountdownSecond = null;
-                return;
-            }
-
-            const { thresholdMs, countdownSec, lastSecondsAlert, timeLabel } = getValidatedDurations();
-
-            if (isSoundEnabled() && idleMs < thresholdMs) {
-                const remainingMs = thresholdMs - idleMs;
-                const remainingWholeSec = Math.ceil(remainingMs / 1000);
-
-                if (remainingWholeSec >= 1 && remainingWholeSec <= countdownSec) {
-                    if (remainingWholeSec <= lastSecondsAlert) {
-                        lastNormalCountdownSecond = null;
-                        playFastCountdownTick();
-                    } else if (remainingWholeSec !== lastNormalCountdownSecond) {
-                        lastNormalCountdownSecond = remainingWholeSec;
-                        playNormalCountdownTick();
-                    }
-                } else {
-                    lastNormalCountdownSecond = null;
-                }
-            }
-
-            if (idleMs >= thresholdMs) {
-                triggeredForCurrentIdle = true;
-                lastNormalCountdownSecond = null;
-                if (!needsAfkAction(action, SelectedChannelStore.getVoiceChannelId())) return;
-                let actionExecuted = false;
-
-                if (action === "mute") {
-                    if (!MediaEngineStore.isSelfMute?.()) {
-                        MediaEngineActions.toggleSelfMute?.();
-                        wasMutedByPlugin = true;
-                        actionExecuted = true;
-                        showToast({ text: "SmartAFK: Muted due to " + timeLabel + " of inactivity." });
-                    }
-                } else if (action === "deafen") {
-                    if (!MediaEngineStore.isSelfDeaf?.()) {
-                        MediaEngineActions.toggleSelfDeaf?.();
-                        wasDeafenedByPlugin = true;
-                        actionExecuted = true;
-                        showToast({ text: "SmartAFK: Deafened due to " + timeLabel + " of inactivity." });
-                    }
-                } else if (action === "disconnect") {
-                    const channel = ChannelStore?.getChannel?.(currentVoiceChannelId);
-                    lastDisconnectedChannelId = currentVoiceChannelId;
-                    lastDisconnectedChannelName = channel?.name || "Unknown Channel";
-                    lastDisconnectedChannelType = channel?.type === 13 ? "Stage Channel" : "Voice Channel";
-
-                    if (typeof ChannelActions?.disconnect === "function") {
-                        ChannelActions.disconnect();
-                    } else if (typeof ChannelActions?.selectVoiceChannel === "function") {
-                        ChannelActions.selectVoiceChannel(null);
-                    }
-
-                    wasDisconnectedByPlugin = true;
-                    actionExecuted = true;
-                    showToast({ text: "SmartAFK: Disconnected after " + timeLabel + " of inactivity." });
-                }
-
-                if (actionExecuted && isSoundEnabled()) {
-                    playActionTriggeredSound();
-                }
-            }
-        } finally {
-            isChecking = false;
+    async checkIdleStatus(token: number): Promise<number> {
+        const idleMs = await getSystemIdleMs();
+        if (!isCurrent(token)) return 1000;
+        if (idleMs === null) {
+            lastNormalCountdownSecond = null;
+            return 5000;
         }
+
+        this.syncManualOverrides();
+        if (isConfirmationModalOpen || isRestoring) return 500;
+
+        if (idleMs < 1500) {
+            triggeredForCurrentIdle = false;
+            lastNormalCountdownSecond = null;
+            if (pendingAction) this.handleUserReturn(token);
+            return pendingAction ? 500 : 1000;
+        }
+
+        const channelId = currentVoiceId();
+        const action = settings.store.afkAction;
+        if (!channelId || triggeredForCurrentIdle || !needsAfkAction(action, channelId)) {
+            lastNormalCountdownSecond = null;
+            return pendingAction ? 500 : 1000;
+        }
+
+        const { thresholdMs, countdownSec, lastSecondsAlert, timeLabel } = getValidatedDurations();
+        const remainingWholeSec = Math.ceil((thresholdMs - idleMs) / 1000);
+
+        if (idleMs < thresholdMs) {
+            if (isSoundEnabled() && remainingWholeSec <= countdownSec) {
+                if (remainingWholeSec <= lastSecondsAlert) {
+                    lastNormalCountdownSecond = null;
+                    playFastCountdownTick();
+                } else if (remainingWholeSec !== lastNormalCountdownSecond) {
+                    lastNormalCountdownSecond = remainingWholeSec;
+                    playNormalCountdownTick();
+                }
+            } else {
+                lastNormalCountdownSecond = null;
+            }
+            return remainingWholeSec <= lastSecondsAlert ? 250 : remainingWholeSec <= countdownSec ? 500 : 1000;
+        }
+
+        triggeredForCurrentIdle = true;
+        lastNormalCountdownSecond = null;
+        if (!isCurrent(token) || currentVoiceId() !== channelId || !needsAfkAction(action, channelId)) return 1000;
+        if (action !== "mute" && action !== "deafen" && action !== "disconnect") return 1000;
+
+        const target: PendingAction = {
+            kind: action,
+            channelId,
+            channelName: action === "disconnect" ? ChannelStore?.getChannel?.(channelId)?.name || "Unknown Channel" : "",
+            wasMuted: action === "deafen" && MediaEngineStore.isSelfMute?.() === true
+        };
+        const ok = await invokeAndVerify(token, () => {
+            if (action === "mute") return MediaEngineActions.toggleSelfMute();
+            if (action === "deafen") return MediaEngineActions.toggleSelfDeaf();
+            if (typeof ChannelActions?.disconnect === "function") return ChannelActions.disconnect();
+            return ChannelActions.selectVoiceChannel(null);
+        }, () => matchesVoiceState(target));
+
+        if (!isCurrent(token) || !ok) return 1000;
+        pendingAction = target;
+        const verb = action === "mute" ? "Muted" : action === "deafen" ? "Deafened" : "Disconnected";
+        showToast({ text: "SmartAFK: " + verb + " after " + timeLabel + " of inactivity." });
+        if (isSoundEnabled()) playActionTriggeredSound();
+        return 500;
     },
 
     start() {
-        lastWindowActivity = Date.now();
-        isConfirmationModalOpen = false;
+        if (running) return;
+        running = true;
+        const token = ++generation;
+        pendingAction = null;
         triggeredForCurrentIdle = false;
         lastNormalCountdownSecond = null;
-        this.clearPendingStates();
+        isConfirmationModalOpen = false;
+        isRestoring = false;
+        window.addEventListener("focus", stopTaskbarFlash);
 
-        this.activityHandler = this.onWindowActivity.bind(this);
-        window.addEventListener("mousemove", this.activityHandler, { passive: true });
-        window.addEventListener("keydown", this.activityHandler, { passive: true });
-        window.addEventListener("mousedown", this.activityHandler, { passive: true });
-        window.addEventListener("wheel", this.activityHandler, { passive: true });
-        window.addEventListener("scroll", this.activityHandler, { passive: true });
-        window.addEventListener("input", this.activityHandler, { passive: true });
-
-        checkInterval = setInterval(() => {
-            this.checkIdleStatus();
-        }, 250);
+        const tick = async () => {
+            if (!isCurrent(token)) return;
+            let delay = 1000;
+            try {
+                delay = await this.checkIdleStatus(token);
+            } catch {
+                // A missing Discord store must not trigger an AFK action.
+                delay = 5000;
+            }
+            if (isCurrent(token)) checkTimer = setTimeout(tick, delay);
+        };
+        checkTimer = setTimeout(tick, 1000);
     },
 
     stop() {
+        running = false;
+        generation++;
+        confirmationToken++;
+        if (checkTimer !== null) clearTimeout(checkTimer);
+        checkTimer = null;
+        window.removeEventListener("focus", stopTaskbarFlash);
+        stopTaskbarFlash();
         clearPreviewTimers();
-
-        if (this.activityHandler) {
-            window.removeEventListener("mousemove", this.activityHandler);
-            window.removeEventListener("keydown", this.activityHandler);
-            window.removeEventListener("mousedown", this.activityHandler);
-            window.removeEventListener("wheel", this.activityHandler);
-            window.removeEventListener("scroll", this.activityHandler);
-            window.removeEventListener("input", this.activityHandler);
-            this.activityHandler = null;
-        }
-
-        if (checkInterval) {
-            clearInterval(checkInterval);
-            checkInterval = null;
-        }
 
         if (sharedAudioContext && sharedAudioContext.state !== "closed") {
             sharedAudioContext.close().catch(() => {});
             sharedAudioContext = null;
         }
 
-        triggerTaskbarFlash(false);
+        pendingAction = null;
         isConfirmationModalOpen = false;
+        isRestoring = false;
         triggeredForCurrentIdle = false;
         lastNormalCountdownSecond = null;
-        this.clearPendingStates();
     }
 });
