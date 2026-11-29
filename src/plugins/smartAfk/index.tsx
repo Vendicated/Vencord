@@ -15,7 +15,6 @@ const MediaEngineActions = findByPropsLazy("toggleSelfMute", "toggleSelfDeaf");
 const ChannelActions = findByPropsLazy("selectVoiceChannel", "disconnect");
 const ChannelStore = findStoreLazy("ChannelStore");
 const PermissionStore = findStoreLazy("PermissionStore");
-const MessageActions = findByPropsLazy("receiveMessage", "sendBotMessage");
 const Alerts = findByPropsLazy("show", "close");
 
 const CONNECT_PERMISSION = BigInt(1) << BigInt(20);
@@ -206,7 +205,7 @@ const settings = definePluginSettings({
     },
     autoRejoinOnReturn: {
         type: OptionType.BOOLEAN,
-        description: "Automatically rejoin the last voice channel you were disconnected from upon returning (sends an ephemeral notice if you lack permissions)",
+        description: "Automatically rejoin the last voice channel you were disconnected from upon returning (shows a local notice if you lack permissions)",
         default: true,
     }
 });
@@ -433,41 +432,23 @@ async function getSystemIdleMs(): Promise<number> {
     return Date.now() - lastWindowActivity;
 }
 
-function sendEphemeralNotice(channelId: string | null, content: string) {
-    const targetChannelId = channelId || SelectedChannelStore.getChannelId();
-    if (!targetChannelId) {
-        showToast({ text: content, variant: "critical" });
-        return;
-    }
-
+function getRejoinFailure(channelId: string): string | null {
     try {
-        if (typeof MessageActions?.sendBotMessage === "function") {
-            MessageActions.sendBotMessage(targetChannelId, content);
-            return;
+        const channel = ChannelStore?.getChannel?.(channelId);
+        if (!channel) return "The channel no longer exists or cannot be accessed.";
+        if (typeof PermissionStore?.can !== "function") return "Channel permissions could not be verified.";
+        if (PermissionStore.can(VIEW_CHANNEL_PERMISSION, channel) !== true
+            || PermissionStore.can(CONNECT_PERMISSION, channel) !== true) {
+            return "You no longer have permission to view or connect to this channel.";
         }
-        if (typeof MessageActions?.receiveMessage === "function") {
-            MessageActions.receiveMessage(targetChannelId, {
-                id: String(Date.now()) + String(Math.floor(Math.random() * 10000)),
-                type: 0,
-                flags: 64,
-                content,
-                channel_id: targetChannelId,
-                author: {
-                    id: "1",
-                    username: "SmartAFK",
-                    discriminator: "0000",
-                    avatar: null,
-                    bot: true
-                },
-                timestamp: new Date().toISOString()
-            });
-            return;
-        }
+        return null;
     } catch {
-        // Fallback to toast if chat injection fails
+        return "Channel permissions could not be verified.";
     }
+}
 
-    showToast({ text: content, variant: "critical" });
+function notifyRejoinUnavailable(channelName: string, reason: string) {
+    showToast({ text: "SmartAFK: Unable to rejoin " + channelName + ". " + reason, variant: "critical" });
 }
 
 function getValidatedDurations() {
@@ -529,34 +510,14 @@ export default definePlugin({
         if (wasDisconnectedByPlugin && settings.store.autoRejoinOnReturn && lastDisconnectedChannelId) {
             const targetId = lastDisconnectedChannelId;
             const targetName = lastDisconnectedChannelName;
-            const targetType = lastDisconnectedChannelType;
 
             wasDisconnectedByPlugin = false;
             lastDisconnectedChannelId = null;
 
-            const channel = ChannelStore?.getChannel?.(targetId);
-            if (!channel) {
-                sendEphemeralNotice(
-                    null,
-                    "SmartAFK: You were disconnected from " + targetName + " (" + targetType + ") due to inactivity, and the channel no longer exists or cannot be accessed."
-                );
-            } else {
-                let canView = true;
-                let canConnect = true;
-                try {
-                    if (typeof PermissionStore?.can === "function") {
-                        canView = PermissionStore.can(VIEW_CHANNEL_PERMISSION, channel);
-                        canConnect = PermissionStore.can(CONNECT_PERMISSION, channel);
-                    }
-                } catch {
-                    // Assume allowed if permission check throws
-                }
-
-                if (!canView || !canConnect) {
-                    sendEphemeralNotice(
-                        targetId,
-                        "SmartAFK: You were disconnected from " + targetName + " (" + targetType + ") due to inactivity. Automatic rejoin failed because you no longer have permission to view or connect to this channel."
-                    );
+            if (!currentVoiceChannelId) {
+                const failure = getRejoinFailure(targetId);
+                if (failure) {
+                    notifyRejoinUnavailable(targetName, failure);
                 } else {
                     ChannelActions?.selectVoiceChannel?.(targetId);
                     showToast({ text: "SmartAFK: Welcome back! Rejoined " + targetName + "." });
@@ -595,6 +556,17 @@ export default definePlugin({
     },
 
     handleUserReturn() {
+        if (isConfirmationModalOpen) return;
+
+        if (wasDisconnectedByPlugin && settings.store.autoRejoinOnReturn && lastDisconnectedChannelId) {
+            const failure = getRejoinFailure(lastDisconnectedChannelId);
+            if (failure) {
+                wasDisconnectedByPlugin = false;
+                lastDisconnectedChannelId = null;
+                notifyRejoinUnavailable(lastDisconnectedChannelName, failure);
+            }
+        }
+
         const hasPendingRejoin = wasDisconnectedByPlugin && settings.store.autoRejoinOnReturn && Boolean(lastDisconnectedChannelId);
         const hasPendingAudioRestore = (wasMutedByPlugin || wasDeafenedByPlugin) && settings.store.autoRestoreOnReturn;
 
@@ -604,8 +576,6 @@ export default definePlugin({
         }
 
         if (settings.store.confirmOnReturn) {
-            if (isConfirmationModalOpen) return;
-
             triggerTaskbarFlash(true);
             if (isSoundEnabled()) {
                 playReturnAlertChime();
