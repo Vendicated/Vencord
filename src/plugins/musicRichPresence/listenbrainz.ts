@@ -70,17 +70,22 @@ async function fetchCoverArt(
     return fallbackToYoutubeThumbnail(originUrl);
 }
 
-async function tryLookup(query: string, dismax: boolean): Promise<Record<string, any> | undefined> {
+async function tryLookup(query: string, dismax: boolean, duration?: number): Promise<Record<string, any> | undefined> {
     const params = new URLSearchParams({
         fmt: "json",
-        limit: "1",
         dismax: `${dismax}`
     });
-    return await fetch("https://musicbrainz.org/ws/2/recording/?" + params + "&query=" + query, {
+    const recordings = await fetch("https://musicbrainz.org/ws/2/recording/?" + params + "&query=" + query, {
         headers: { "User-Agent": VENCORD_USER_AGENT }
     })
         .then(res => res.ok ? res.json() : Promise.reject(new Error(`${res.status} ${res.statusText}`)))
-        .then(json => json.recordings?.[0]);
+        .then(json => json.recordings);
+
+    if (duration != null) {
+        return recordings.find(recording => Math.abs(recording.length - duration) < 1000) ?? recordings[0];
+    }
+
+    return recordings[0];
 }
 
 async function getUrls(
@@ -113,16 +118,21 @@ async function getUrls(
     // If no MBIDs are present, try searching MusicBrainz: first by ISRC (if present), then by name.
     const nameQuery = encodeURIComponent(`${trackName} ${artistName} ${releaseName || ""}`.toLowerCase());
 
-    const queries: { query: string; dismax: boolean; }[] = [
+    const duration = additionalInfo?.duration_ms != null
+        ? parseInt(additionalInfo.duration_ms)
+        : additionalInfo?.duration != null
+            ? parseInt(additionalInfo.duration) * 1000
+            : undefined;
+
+    const queries: { query: string; dismax: boolean; duration?: number; }[] = [
         ...(additionalInfo?.isrc
             ? [{ query: encodeURIComponent(`isrc:${additionalInfo.isrc}`), dismax: false }]
             : []),
-        { query: nameQuery, dismax: true },
+        { query: nameQuery, dismax: true, duration: duration },
     ];
 
-    const getCacheKey = ({ query, dismax }: { query: string; dismax: boolean; }) =>
-        `${dismax ? "dismax:" : ""}${query}`;
-
+    const getCacheKey = ({ query, dismax, duration }: { query: string; dismax: boolean; duration?: number; }) =>
+        `${dismax ? "dismax:" : ""}${query}` + (duration != null ? ` (${duration})` : "");
 
     for (const q of queries) {
         const cacheKey = getCacheKey(q);
@@ -131,7 +141,7 @@ async function getUrls(
             return metadataCache.get(cacheKey) ?? {};
         }
 
-        const metadata = await tryLookup(q.query, q.dismax);
+        const metadata = await tryLookup(q.query, q.dismax, q.duration);
         if (!metadata) continue;
 
         const artist = metadata["artist-credit"]?.[0]?.artist;
