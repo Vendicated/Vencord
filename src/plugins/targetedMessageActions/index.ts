@@ -33,8 +33,8 @@ export default definePlugin({
             find: "searchReplace",
             replacement: [
                 {
-                    match: /=\i\.\i\.getMessages\((\i\.id)\).last\(\);/,
-                    replace: "=$self.getTargetMessage($1, false);"
+                    match: /(?<=anyScopeRegex\(\/\^\\\+:\(\.\+\?\): \*\$\/\),action\(\i,\i\)\{.{10,80}?\i=)(?=.*?(.\.id))/,
+                    replace: "$self.getTargetMessage($1, false)??"
                 },
                 {
                     match: /=\i\.\i\.getLastEditableMessage\((\i\.id)\);/,
@@ -56,7 +56,10 @@ export default definePlugin({
     ],
 
     getTargetMessage(channelId: string, selfOnly: boolean) {
-        const latest = selfOnly ? MessageStore.getLastEditableMessage(channelId) : MessageStore.getLastMessage(channelId);
+        const latest = selfOnly
+            ? MessageStore.getLastEditableMessage(channelId)
+            : MessageStore.getMessages(channelId)._array.findLast(msg => !msg.deleted);
+
         const message = PendingReplyStore.getPendingReply(channelId)?.message || latest;
         const isSelf = message.author.id === UserStore.getCurrentUser().id;
 
