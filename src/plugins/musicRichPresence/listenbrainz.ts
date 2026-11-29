@@ -96,7 +96,7 @@ async function getUrls(
     }
 
     // If no MBIDs are present, try searching MusicBrainz: first by ISRC (if present), then by name.
-    const nameQuery = encodeURIComponent(`${trackName} ${artistName} ${releaseName || ""}`);
+    const nameQuery = encodeURIComponent(`${trackName} ${artistName} ${releaseName || ""}`.toLowerCase());
 
     const queries: { query: string; dismax: boolean; }[] = [
         ...(additionalInfo?.isrc
