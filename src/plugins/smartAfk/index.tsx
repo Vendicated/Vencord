@@ -21,7 +21,8 @@ const Alerts = findByPropsLazy("show", "close");
 const CONNECT_PERMISSION = BigInt(1) << BigInt(20);
 const VIEW_CHANNEL_PERMISSION = BigInt(1) << BigInt(10);
 
-const ALLOWED_IDLE_MINUTES = [5, 10, 15, 20, 25, 30];
+const TEST_IDLE_MINUTES = 10 / 60;
+const ALLOWED_IDLE_MINUTES = [TEST_IDLE_MINUTES, 5, 10, 15, 20, 25, 30];
 const COUNTDOWN_MIN_SECONDS = 15;
 const COUNTDOWN_MAX_SECONDS = 30;
 const FAST_COUNTDOWN_LAST_SECONDS = 10;
@@ -82,12 +83,15 @@ function playCountdownPreviewSequence() {
 const settings = definePluginSettings({
     idleDuration: {
         type: OptionType.SLIDER,
-        description: "Inactivity duration in minutes before triggering the AFK action (5, 10, 15, 20, 25, or 30 minutes)",
+        description: "Inactivity duration before triggering the AFK action (10 seconds for testing, or 5–30 minutes)",
         markers: ALLOWED_IDLE_MINUTES,
         stickToMarkers: true,
         default: 15,
         componentProps: {
-            onValueRender: (v: number) => snapToAllowedMinutes(v) + " mins"
+            onValueRender: (v: number) => {
+                const minutes = snapToAllowedMinutes(v);
+                return minutes === TEST_IDLE_MINUTES ? "10 sec (Test)" : minutes + " mins";
+            }
         },
         onChange(newValue: number) {
             const snapped = snapToAllowedMinutes(newValue);
@@ -475,12 +479,13 @@ function getValidatedDurations() {
         5
     );
 
+    const idleSeconds = Math.round(idleMinutes * 60);
     return {
         idleMinutes,
-        thresholdMs: idleMinutes * 60 * 1000,
-        countdownSec,
+        thresholdMs: idleSeconds * 1000,
+        countdownSec: Math.min(countdownSec, idleSeconds),
         lastSecondsAlert: FAST_COUNTDOWN_LAST_SECONDS,
-        timeLabel: idleMinutes + " minutes"
+        timeLabel: idleMinutes === TEST_IDLE_MINUTES ? "10 seconds" : idleMinutes + " minutes"
     };
 }
 
