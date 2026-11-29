@@ -23,7 +23,7 @@ import { Devs } from "@utils/constants";
 import { openImageModal } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, Guild, User } from "@vencord/discord-types";
-import { GuildMemberStore, IconUtils, Menu } from "@webpack/common";
+import { GuildMemberStore, IconUtils, Menu, UserStore } from "@webpack/common";
 import type { MouseEvent } from "react";
 
 
@@ -150,6 +150,38 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
     ));
 };
 
+const UserEditContext: NavContextMenuPatchCallback = children => {
+    const user = UserStore.getCurrentUser();
+    if (!user) return;
+
+    const avatarDecoration = user.avatarDecorationData ?? user.avatarDecoration;
+
+    children.push(
+        <Menu.MenuGroup>
+            <Menu.MenuItem
+                id="view-avatar"
+                label="View Avatar"
+                action={() => openAvatar(IconUtils.getUserAvatarURL(user, true))}
+                icon={ImageIcon}
+                leadingAccessory={{ type: "icon", icon: ImageIcon }}
+            />
+            {avatarDecoration && (
+                <Menu.MenuItem
+                    id="view-avatar-decoration"
+                    label="View Avatar Decoration"
+                    action={() => openAvatar(IconUtils.getAvatarDecorationURL({
+                        avatarDecoration,
+                        size: 1024,
+                        canAnimate: true
+                    })!)}
+                    icon={ImageIcon}
+                    leadingAccessory={{ type: "icon", icon: ImageIcon }}
+                />
+            )}
+        </Menu.MenuGroup>
+    );
+};
+
 const GuildContext: NavContextMenuPatchCallback = (children, { guild }: GuildContextProps) => {
     if (!guild) return;
 
@@ -221,6 +253,7 @@ export default definePlugin({
 
     contextMenus: {
         "user-context": UserContext,
+        "avatar-edit-context": UserEditContext,
         "guild-context": GuildContext,
         "gdm-context": GroupDMContext
     },
