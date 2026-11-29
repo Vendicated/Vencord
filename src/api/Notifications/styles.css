@@ -15,7 +15,7 @@
     position: absolute;
     z-index: 2147483647;
     right: 1rem;
-    width: 25vw;
+    width: min(25vw, 400px);
     min-height: 10vh;
 }
 
@@ -49,7 +49,9 @@
     cursor: pointer;
     color: var(--interactive-icon-default);
     opacity: 0.5;
-    transition: opacity 0.2s ease-in-out, color 0.2s ease-in-out;
+    transition:
+        opacity 0.2s ease-in-out,
+        color 0.2s ease-in-out;
 }
 
 .vc-notification-close-btn:hover {
@@ -89,12 +91,6 @@
     margin-bottom: 40px;
 }
 
-.vc-notification-log-container {
-    padding: 1em;
-    max-height: min(750px, 75vh);
-    width: 100%;
-}
-
 .vc-notification-log-wrapper {
     height: 120px;
     width: 100%;
@@ -103,7 +99,6 @@
     transition: 200ms ease;
     transition-property: height, opacity;
 
-    /* stylelint-disable-next-line no-descending-specificity */
     .vc-notification-root {
         height: 104px;
     }
