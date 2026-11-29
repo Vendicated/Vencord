@@ -7,16 +7,16 @@
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
+import { sleep } from "@utils/misc";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { findByPropsLazy } from "@webpack";
-import { ChannelStore, closeModal, ConfirmModal, MediaEngineStore, openModal, PermissionStore, SelectedChannelStore, showToast, UserStore, VoiceStateStore } from "@webpack/common";
+import { ChannelStore, closeModal, ConfirmModal, MediaEngineStore, openModal, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, UserStore, VoiceStateStore } from "@webpack/common";
 
 const MediaEngineActions = findByPropsLazy("toggleSelfMute", "toggleSelfDeaf");
 const ChannelActions = findByPropsLazy("selectVoiceChannel", "disconnect");
 const RETURN_MODAL_KEY = "SmartAFKReturn";
 
-const CONNECT_PERMISSION = BigInt(1) << BigInt(20);
-const VIEW_CHANNEL_PERMISSION = BigInt(1) << BigInt(10);
+const Native = VencordNative.pluginHelpers.SmartAFK as PluginNative<typeof import("./native")>;
 
 const ALLOWED_IDLE_MINUTES = [5, 10, 15, 20, 25, 30];
 const COUNTDOWN_MIN_SECONDS = 15;
@@ -196,6 +196,7 @@ type PendingAction = {
 let pendingAction: PendingAction | null = null;
 let triggeredForCurrentIdle = false;
 let lastNormalCountdownSecond: number | null = null;
+let previousIdleMs: number | null = null;
 let sharedAudioContext: AudioContext | null = null;
 
 let running = false;
@@ -214,10 +215,8 @@ function isCurrent(token: number) {
 
 function getAudioContext(): AudioContext | null {
     try {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        if (!AudioCtx) return null;
         if (!sharedAudioContext || sharedAudioContext.state === "closed") {
-            sharedAudioContext = new AudioCtx();
+            sharedAudioContext = new AudioContext();
         }
         if (sharedAudioContext.state === "suspended") {
             sharedAudioContext.resume().catch(() => {});
@@ -268,98 +267,43 @@ function playWarmHarmonicNote(
     overtoneOsc.stop(startTime + durationSec * 0.65 + 0.01);
 }
 
-function playNormalCountdownTick() {
-    const volPercent = getVolumePercent();
-    if (volPercent <= 0) return;
+type Note = [frequency: number, harmonic: number, duration: number, offset?: number];
+
+function playNotes(notes: Note[]) {
+    const volume = getVolumePercent() / 100;
+    if (volume <= 0) return;
 
     const ctx = getAudioContext();
     if (!ctx) return;
 
     try {
-        playWarmHarmonicNote(ctx, ctx.currentTime, 587.33, 2.0, 0.17, volPercent / 100);
+        const now = ctx.currentTime;
+        for (const [frequency, harmonic, duration, offset = 0] of notes) {
+            playWarmHarmonicNote(ctx, now + offset, frequency, harmonic, duration, volume);
+        }
     } catch {
-        // Ignore audio playback errors
+        // Audio failure must not interrupt voice actions.
     }
+}
+
+function playNormalCountdownTick() {
+    playNotes([[587.33, 2, 0.17]]);
 }
 
 function playFastCountdownTick() {
-    const volPercent = getVolumePercent();
-    if (volPercent <= 0) return;
-
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    try {
-        playWarmHarmonicNote(ctx, ctx.currentTime, 659.25, 1.5, 0.13, volPercent / 100);
-    } catch {
-        // Ignore audio playback errors
-    }
+    playNotes([[659.25, 1.5, 0.13]]);
 }
 
 function playActionTriggeredSound() {
-    const volPercent = getVolumePercent();
-    if (volPercent <= 0) return;
-
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    try {
-        const now = ctx.currentTime;
-        const vol = volPercent / 100;
-        playWarmHarmonicNote(ctx, now, 659.25, 1.5, 0.22, vol);
-        playWarmHarmonicNote(ctx, now + 0.13, 440.0, 2.0, 0.32, vol);
-    } catch {
-        // Ignore audio playback errors
-    }
+    playNotes([[659.25, 1.5, 0.22], [440, 2, 0.32, 0.13]]);
 }
 
 function playReturnAlertChime() {
-    const volPercent = getVolumePercent();
-    if (volPercent <= 0) return;
-
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    try {
-        const now = ctx.currentTime;
-        const vol = volPercent / 100;
-        const notes = [440.0, 554.37, 659.25, 880.0];
-
-        notes.forEach((freq, idx) => {
-            const isLast = idx === notes.length - 1;
-            playWarmHarmonicNote(
-                ctx,
-                now + idx * 0.095,
-                freq,
-                1.5,
-                isLast ? 0.42 : 0.24,
-                vol
-            );
-        });
-    } catch {
-        // Ignore audio playback errors
-    }
-}
-
-function getNativeHelper(): PluginNative<typeof import("./native")> | undefined {
-    try {
-        return (window as any).VencordNative?.pluginHelpers?.SmartAFK;
-    } catch {
-        return undefined;
-    }
+    playNotes([[440, 1.5, 0.24], [554.37, 1.5, 0.24, 0.095], [659.25, 1.5, 0.24, 0.19], [880, 1.5, 0.42, 0.285]]);
 }
 
 function setTaskbarFlash(flag: boolean) {
-    try {
-        const native = getNativeHelper();
-        if (typeof native?.flashTaskbar === "function") {
-            Promise.resolve(native.flashTaskbar(flag)).catch(() => {});
-        } else {
-            Promise.resolve((window as any).DiscordNative?.window?.flashFrame?.(flag)).catch(() => {});
-        }
-    } catch {
-        // Flashing is optional.
-    }
+    void Promise.resolve().then(() => Native.flashTaskbar(flag)).catch(() => {});
 }
 
 function stopTaskbarFlash() {
@@ -391,10 +335,8 @@ function readIdleWithTimeout(read: () => unknown, timeoutMs = 200): Promise<numb
 }
 
 async function getSystemIdleMs(): Promise<number | null> {
-    const nativeSec = await readIdleWithTimeout(() => getNativeHelper()?.getSystemIdleSeconds?.());
-    if (nativeSec !== null) return nativeSec * 1000;
-
-    return readIdleWithTimeout(() => (window as any).DiscordNative?.remotePowerMonitor?.getSystemIdleTimeMs?.());
+    const seconds = await readIdleWithTimeout(() => Native.getSystemIdleSeconds());
+    return seconds === null ? null : seconds * 1000;
 }
 
 async function invokeAndVerify(token: number, invoke: () => unknown, check: () => boolean, timeoutMs = 1500): Promise<boolean> {
@@ -405,7 +347,7 @@ async function invokeAndVerify(token: number, invoke: () => unknown, check: () =
         const deadline = Date.now() + timeoutMs;
         while (isCurrent(token) && !rejected && Date.now() <= deadline) {
             if (check()) return true;
-            await new Promise(resolve => setTimeout(resolve, 50));
+            await sleep(50);
         }
     } catch {
         // Never report or restore an unverified action.
@@ -452,8 +394,8 @@ function getRejoinFailure(channelId: string): string | null {
         if (channel.type !== 2) return "Automatic rejoin is supported only for server voice channels.";
         if (typeof ChannelActions?.selectVoiceChannel !== "function") return "Rejoin is unavailable on this client.";
         if (typeof PermissionStore?.can !== "function") return "Channel permissions could not be verified.";
-        if (PermissionStore.can(VIEW_CHANNEL_PERMISSION, channel) !== true
-            || PermissionStore.can(CONNECT_PERMISSION, channel) !== true) {
+        if (PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel) !== true
+            || PermissionStore.can(PermissionsBits.CONNECT, channel) !== true) {
             return "You no longer have permission to view or connect to this channel.";
         }
         return null;
@@ -489,6 +431,10 @@ function needsAfkAction(action: string, channelId: string | undefined | null): b
     }
 }
 
+function hasActivityResumed(idleMs: number, previous: number | null): boolean {
+    return idleMs < 1500 || (previous !== null && idleMs < previous);
+}
+
 function getValidatedDurations() {
     const idleMinutes = snapToAllowedMinutes(Number(settings.store.idleDuration) || 15);
     const countdownSec = snapToStep(
@@ -510,7 +456,7 @@ function getValidatedDurations() {
 
 export default definePlugin({
     name: "SmartAFK",
-    description: "Automatically mutes, deafens, or disconnects you from voice channels after a set period of system-wide inactivity, and restores your state when you return.",
+    description: "Mutes, deafens or disconnects you from voice after system inactivity, with optional restoration on return.",
     authors: [Devs.tazo, Devs.Dashno],
     settings,
 
@@ -665,9 +611,11 @@ export default definePlugin({
             return 5000;
         }
         idleUnavailableNotified = false;
+        const resumed = hasActivityResumed(idleMs, previousIdleMs);
+        previousIdleMs = idleMs;
         if (isConfirmationModalOpen || isRestoring) return 500;
 
-        if (idleMs < 1500) {
+        if (resumed) {
             triggeredForCurrentIdle = false;
             lastNormalCountdownSecond = null;
             if (pendingAction) this.handleUserReturn(token);
@@ -734,6 +682,7 @@ export default definePlugin({
         running = true;
         idleUnavailableNotified = false;
         const token = ++generation;
+        previousIdleMs = null;
         pendingAction = null;
         triggeredForCurrentIdle = false;
         lastNormalCountdownSecond = null;
@@ -773,6 +722,7 @@ export default definePlugin({
         pendingAction = null;
         closeReturnModal();
         idleUnavailableNotified = false;
+        previousIdleMs = null;
         isRestoring = false;
         triggeredForCurrentIdle = false;
         lastNormalCountdownSecond = null;

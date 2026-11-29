@@ -4,7 +4,7 @@ Automatically mutes, deafens, or disconnects you from voice channels after inact
 
 ## Features
 
-- System-wide idle detection when supported by the desktop client.
+- System-wide idle detection using the desktop native helper (not available in the web build).
 - Inactivity timer: 5, 10, 15, 20, 25, or 30 minutes.
 - Countdown reminder: 15–30 seconds, with faster sounds during the final 5 seconds.
 - Adjustable sound volume (0–100%) and sound previews.
@@ -16,7 +16,7 @@ Automatically mutes, deafens, or disconnects you from voice channels after inact
 
 Use the standard 5–30 minute inactivity durations. The temporary 10-second test option is no longer available.
 
-The maintainer reported all 18 runtime checks passing on the test build, followed by successful retesting after removal of the temporary duration.
+The maintainer reported all 18 runtime checks passing on the previous test build, followed by successful retesting after removal of the temporary duration. The desktop-only refactor needs a fresh build and runtime check.
 
 ## Credits
 
