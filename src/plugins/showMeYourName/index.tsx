@@ -102,13 +102,13 @@ export default definePlugin({
             const prefix = withMentionPrefix ? "@" : "";
 
             if (isRepliedMessage && !inReplies || username.toLowerCase() === nick.toLowerCase())
-                return <>{prefix}{nick}</>;
+                return <>{prefix}{wrapEmojis(nick)}</>;
 
             if (mode === "user-nick")
-                return <>{prefix}{username} <span className="vc-smyn-suffix">{nick}</span></>;
+                return <>{prefix}{wrapEmojis(username)} <span className="vc-smyn-suffix">{ }</span></>;
 
             if (mode === "nick-user") {
-                return <>{prefix}{wrapEmojis(nick)} <span className="vc-smyn-suffix">{username}</span></>;
+                return <>{prefix}{wrapEmojis(nick)} <span className="vc-smyn-suffix">{ }</span></>;
             }
 
             return <>{prefix}{username}</>;
