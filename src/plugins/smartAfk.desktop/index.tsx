@@ -26,12 +26,9 @@ const FAST_COUNTDOWN_LAST_SECONDS = 5;
 function snapToAllowedMinutes(value: number): number {
     if (!Number.isFinite(value)) return 15;
     let closest = ALLOWED_IDLE_MINUTES[0];
-    let minDiff = Math.abs(value - closest);
-    for (const m of ALLOWED_IDLE_MINUTES) {
-        const diff = Math.abs(value - m);
-        if (diff < minDiff) {
-            minDiff = diff;
-            closest = m;
+    for (const minutes of ALLOWED_IDLE_MINUTES) {
+        if (Math.abs(value - minutes) < Math.abs(value - closest)) {
+            closest = minutes;
         }
     }
     return closest;
@@ -55,9 +52,7 @@ function isSoundEnabled(): boolean {
 let previewTimers: ReturnType<typeof setTimeout>[] = [];
 
 function clearPreviewTimers() {
-    for (const t of previewTimers) {
-        clearTimeout(t);
-    }
+    for (const timer of previewTimers) clearTimeout(timer);
     previewTimers = [];
 }
 
@@ -69,11 +64,13 @@ function playCountdownPreviewSequence() {
     }
 
     playNormalCountdownTick();
-    previewTimers.push(setTimeout(() => playNormalCountdownTick(), 650));
-    previewTimers.push(setTimeout(() => playFastCountdownTick(), 1300));
-    previewTimers.push(setTimeout(() => playFastCountdownTick(), 1550));
-    previewTimers.push(setTimeout(() => playFastCountdownTick(), 1800));
-    previewTimers.push(setTimeout(() => playActionTriggeredSound(), 2150));
+    previewTimers = [
+        setTimeout(playNormalCountdownTick, 650),
+        setTimeout(playFastCountdownTick, 1300),
+        setTimeout(playFastCountdownTick, 1550),
+        setTimeout(playFastCountdownTick, 1800),
+        setTimeout(playActionTriggeredSound, 2150)
+    ];
 }
 
 const settings = definePluginSettings({
@@ -84,10 +81,7 @@ const settings = definePluginSettings({
         stickToMarkers: true,
         default: 15,
         componentProps: {
-            onValueRender: (v: number) => {
-                const minutes = snapToAllowedMinutes(v);
-                return minutes + " mins";
-            }
+            onValueRender: (v: number) => `${snapToAllowedMinutes(v)} mins`
         },
         onChange(newValue: number) {
             const snapped = snapToAllowedMinutes(newValue);
@@ -142,9 +136,7 @@ const settings = definePluginSettings({
         description: "Preview the balanced countdown and return alert sounds at your selected volume",
         component: () => (
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                <Button
-                    onClick={playCountdownPreviewSequence}
-                >
+                <Button onClick={playCountdownPreviewSequence}>
                     Preview Countdown Sound
                 </Button>
                 <Button
@@ -322,7 +314,12 @@ function playActionTriggeredSound() {
 }
 
 function playReturnAlertChime() {
-    playNotes([[440, 1.5, 0.24], [554.37, 1.5, 0.24, 0.095], [659.25, 1.5, 0.24, 0.19], [880, 1.5, 0.42, 0.285]]);
+    playNotes([
+        [440, 1.5, 0.24],
+        [554.37, 1.5, 0.24, 0.095],
+        [659.25, 1.5, 0.24, 0.19],
+        [880, 1.5, 0.42, 0.285]
+    ]);
 }
 
 function setTaskbarFlash(flag: boolean) {
@@ -437,7 +434,7 @@ function getRejoinFailure(channelId: string): string | null {
 }
 
 function notifyRejoinUnavailable(channelName: string, reason: string) {
-    showToast({ text: "SmartAFK: Unable to rejoin " + channelName + ". " + reason, variant: "critical" });
+    showToast({ text: `SmartAFK: Unable to rejoin ${channelName}. ${reason}`, variant: "critical" });
 }
 
 function needsAfkAction(action: string, channelId: string | undefined | null): boolean {
@@ -479,11 +476,9 @@ function getValidatedDurations() {
 
     const idleSeconds = Math.round(idleMinutes * 60);
     return {
-        idleMinutes,
         thresholdMs: idleSeconds * 1000,
         countdownSec: Math.min(countdownSec, idleSeconds),
-        lastSecondsAlert: FAST_COUNTDOWN_LAST_SECONDS,
-        timeLabel: idleMinutes + " minutes"
+        timeLabel: `${idleMinutes} minutes`
     };
 }
 
@@ -522,7 +517,7 @@ export default definePlugin({
                     () => ChannelActions.selectVoiceChannel(action.channelId),
                     () => UserStore?.getCurrentUser()?.id === action.userId && hasRejoined(action.channelId), 5000);
                 if (!isCurrent(token)) return;
-                if (ok) showToast({ text: "SmartAFK: Welcome back! Rejoined " + action.channelName + "." });
+                if (ok) showToast({ text: `SmartAFK: Welcome back! Rejoined ${action.channelName}.` });
                 else notifyRejoinUnavailable(action.channelName, "The connection could not be verified.");
                 return;
             }
@@ -589,7 +584,7 @@ export default definePlugin({
         }
 
         const text = action.kind === "disconnect"
-            ? "rejoin " + action.channelName
+            ? `rejoin ${action.channelName}`
             : action.kind === "mute" ? "unmute your microphone" : "undeafen your audio";
         const modalToken = ++confirmationToken;
         isConfirmationModalOpen = true;
@@ -614,7 +609,7 @@ export default definePlugin({
                     onConfirm={() => finish(true)}
                     onCancel={() => finish(false)}
                 >
-                    {"Activity was detected. Are you sure you want to " + text + "?"}
+                    {`Activity was detected. Are you sure you want to ${text}?`}
                 </ConfirmModal>
             ), {
                 modalKey: RETURN_MODAL_KEY,
@@ -671,12 +666,12 @@ export default definePlugin({
             return pendingAction ? 500 : 1000;
         }
 
-        const { thresholdMs, countdownSec, lastSecondsAlert, timeLabel } = getValidatedDurations();
+        const { thresholdMs, countdownSec, timeLabel } = getValidatedDurations();
         const remainingWholeSec = Math.ceil((thresholdMs - idleMs) / 1000);
 
         if (idleMs < thresholdMs) {
             if (isSoundEnabled() && remainingWholeSec <= countdownSec) {
-                if (remainingWholeSec <= lastSecondsAlert) {
+                if (remainingWholeSec <= FAST_COUNTDOWN_LAST_SECONDS) {
                     lastNormalCountdownSecond = null;
                     playFastCountdownTick();
                 } else if (remainingWholeSec !== lastNormalCountdownSecond) {
@@ -686,7 +681,7 @@ export default definePlugin({
             } else {
                 lastNormalCountdownSecond = null;
             }
-            return remainingWholeSec <= lastSecondsAlert ? 250 : remainingWholeSec <= countdownSec ? 500 : 1000;
+            return remainingWholeSec <= FAST_COUNTDOWN_LAST_SECONDS ? 250 : remainingWholeSec <= countdownSec ? 500 : 1000;
         }
 
         triggeredForCurrentIdle = true;
@@ -718,7 +713,7 @@ export default definePlugin({
         if (!matchesVoiceState(target)) return 1000;
         pendingAction = target;
         const verb = action === "mute" ? "Muted" : action === "deafen" ? "Deafened" : "Disconnected";
-        showToast({ text: "SmartAFK: " + verb + " after " + timeLabel + " of inactivity." });
+        showToast({ text: `SmartAFK: ${verb} after ${timeLabel} of inactivity.` });
         if (isSoundEnabled()) playActionTriggeredSound();
         return 500;
     },
