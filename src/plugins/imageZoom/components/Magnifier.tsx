@@ -98,7 +98,7 @@ export const Magnifier = ErrorBoundary.wrap<MagnifierProps>(({ instance, size: i
                 }
 
                 updateMousePosition(e);
-                setOpacity(1);
+                if (!settings.store.toggle) setOpacity(1);
             }
         };
 
