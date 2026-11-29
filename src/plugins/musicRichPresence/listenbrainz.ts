@@ -13,7 +13,7 @@ import { ScrobblerBackend, settings, TrackData } from ".";
 const logger = new Logger("AudioScrobblerRichPresence/ListenBrainz");
 
 // 15 minutes
-const coverArtCache = new TTLMap<string, string>(15 * 60 * 1000);
+const coverArtCache = new TTLMap<string, string | null>(15 * 60 * 1000);
 const metadataCache = new TTLMap<string, Partial<TrackData> | null>(15 * 60 * 1000);
 
 const isCustomInstance = () => settings.store.scrobblerBackend === "listenbrainz-compatible";
@@ -34,21 +34,26 @@ function fallbackToYoutubeThumbnail(originUrl: string | undefined): string | und
     return match ? `https://i.ytimg.com/vi/${match[5]}/maxresdefault.jpg` : undefined;
 }
 
-async function fetchCoverArtArchive(id: string, path: string) {
+async function fetchCoverArtArchive(id: string, path: string): Promise<string | null> {
     if (coverArtCache.has(id)) {
-        return coverArtCache.get(id);
+        return coverArtCache.get(id) ?? null;
     }
 
-    const url = await fetch(`https://coverartarchive.org${path}`)
-        .then(res =>
-            res.ok
-                ? res.json()
-                : Promise.reject(new Error(`${res.status} ${res.statusText}`))
-        )
-        .then(json => json.images[0].thumbnails.large);
+    const res = await fetch(`https://coverartarchive.org${path}`);
+    if (res.status === 404) {
+        coverArtCache.set(id, null);
+        return null;
+    }
+    if (!res.ok) {
+        throw new Error(`${res.status} ${res.statusText}`);
+    }
 
-    coverArtCache.set(id, url);
-    return url;
+    const json = await res.json();
+    const image = json.images?.find((img: { front?: boolean; }) => img.front) ?? json.images?.[0];
+    const imageUrl: string | null = image?.thumbnails?.large ?? image?.thumbnails?.["500"] ?? image?.thumbnails?.small ?? image?.image ?? null;
+
+    coverArtCache.set(id, imageUrl);
+    return imageUrl;
 }
 
 async function fetchCoverArt(
@@ -115,12 +120,17 @@ async function getUrls(
         ? [encodeURIComponent(`isrc:${additionalInfo.isrc}`), nameQuery]
         : [nameQuery];
 
+    let hadLookupError = false;
     for (const query of queries) {
         if (metadataCache.has(query)) {
             return metadataCache.get(query) ?? {};
         }
 
-        const metadata = await tryLookup(query);
+        const metadata = await tryLookup(query).catch(e => {
+            logger.warn("MusicBrainz lookup failed", e);
+            hadLookupError = true;
+            return undefined;
+        });
         if (!metadata) continue;
 
         const artist = metadata["artist-credit"]?.[0]?.artist;
@@ -140,7 +150,7 @@ async function getUrls(
                     ? url(`/release-group/${release["release-group"].id}/`)
                     : undefined,
             artistURL: artist?.id ? url(`/artist/${artist.id}/`) : undefined,
-            album: additionalInfo?.release_name ?? release?.title ?? "Unknown",
+            album: releaseName || release?.title || "Unknown",
         };
         metadataCache.set(query, data);
         return data;
@@ -148,7 +158,9 @@ async function getUrls(
 
     const imageURL = await fetchCoverArt(caaReleaseMBID, releaseMBID, releaseGroupMBID, originUrl);
     const fallback: Partial<TrackData> = imageURL ? { imageURL } : {};
-    metadataCache.set(queries.at(-1)!, fallback);
+    if (!hadLookupError) {
+        metadataCache.set(queries.at(-1)!, fallback);
+    }
 
     return fallback;
 }
@@ -162,7 +174,7 @@ export const ListenBrainzScrobbler: ScrobblerBackend = {
             const res = await fetch(apiUrl(`/1/user/${settings.store.username}/playing-now`));
             if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
 
-            const data = await res.json().then(json => json.payload?.listens[0]);
+            const data = await res.json().then(json => json.payload?.listens?.[0]);
             if (!data?.playing_now || !data?.track_metadata)
                 return null;
 
