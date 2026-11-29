@@ -125,9 +125,12 @@ const settings = definePluginSettings({
             }
         },
         onChange(newValue: number) {
-            const clamped = Math.max(0, Math.min(100, Math.round(newValue)));
+            const clamped = Number.isFinite(newValue) ? Math.max(0, Math.min(100, Math.round(newValue))) : 80;
             if (settings.store.soundVolume !== clamped) {
                 settings.store.soundVolume = clamped;
+            }
+            if (masterGain && sharedAudioContext) {
+                masterGain.gain.setValueAtTime(clamped / 100, sharedAudioContext.currentTime);
             }
             if (clamped === 0) {
                 clearPreviewTimers();
@@ -188,6 +191,7 @@ const settings = definePluginSettings({
 
 type PendingAction = {
     kind: "mute" | "deafen" | "disconnect";
+    userId: string;
     channelId: string;
     channelName: string;
     wasMuted: boolean;
@@ -198,6 +202,10 @@ let triggeredForCurrentIdle = false;
 let lastNormalCountdownSecond: number | null = null;
 let previousIdleMs: number | null = null;
 let sharedAudioContext: AudioContext | null = null;
+let masterGain: GainNode | null = null;
+let audioSuspendTimer: ReturnType<typeof setTimeout> | undefined;
+let idleReadPending = false;
+let unsubscribeVoiceChanges: (() => void) | undefined;
 
 let running = false;
 let generation = 0;
@@ -217,10 +225,13 @@ function getAudioContext(): AudioContext | null {
     try {
         if (!sharedAudioContext || sharedAudioContext.state === "closed") {
             sharedAudioContext = new AudioContext();
+            masterGain = sharedAudioContext.createGain();
+            masterGain.connect(sharedAudioContext.destination);
         }
         if (sharedAudioContext.state === "suspended") {
             sharedAudioContext.resume().catch(() => {});
         }
+        masterGain?.gain.setValueAtTime(getVolumePercent() / 100, sharedAudioContext.currentTime);
         return sharedAudioContext;
     } catch {
         return null;
@@ -233,9 +244,9 @@ function playWarmHarmonicNote(
     baseFreq: number,
     harmonicRatio: number,
     durationSec: number,
-    volumeMultiplier: number
+    destination: GainNode
 ) {
-    const peakGain = Math.max(0.002, 0.22 * volumeMultiplier);
+    const peakGain = 0.22;
 
     const mainOsc = ctx.createOscillator();
     const mainGain = ctx.createGain();
@@ -248,7 +259,11 @@ function playWarmHarmonicNote(
     mainGain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
 
     mainOsc.connect(mainGain);
-    mainGain.connect(ctx.destination);
+    mainGain.connect(destination);
+    mainOsc.onended = () => {
+        mainOsc.disconnect();
+        mainGain.disconnect();
+    };
     mainOsc.start(startTime);
     mainOsc.stop(startTime + durationSec + 0.01);
 
@@ -262,7 +277,11 @@ function playWarmHarmonicNote(
     overtoneGain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec * 0.65);
 
     overtoneOsc.connect(overtoneGain);
-    overtoneGain.connect(ctx.destination);
+    overtoneGain.connect(destination);
+    overtoneOsc.onended = () => {
+        overtoneOsc.disconnect();
+        overtoneGain.disconnect();
+    };
     overtoneOsc.start(startTime);
     overtoneOsc.stop(startTime + durationSec * 0.65 + 0.01);
 }
@@ -270,16 +289,20 @@ function playWarmHarmonicNote(
 type Note = [frequency: number, harmonic: number, duration: number, offset?: number];
 
 function playNotes(notes: Note[]) {
-    const volume = getVolumePercent() / 100;
-    if (volume <= 0) return;
+    if (!isSoundEnabled()) return;
 
     const ctx = getAudioContext();
-    if (!ctx) return;
+    const gain = masterGain;
+    if (!ctx || !gain) return;
+    clearTimeout(audioSuspendTimer);
+    audioSuspendTimer = setTimeout(() => {
+        if (ctx.state === "running") ctx.suspend().catch(() => {});
+    }, 10000);
 
     try {
         const now = ctx.currentTime;
         for (const [frequency, harmonic, duration, offset = 0] of notes) {
-            playWarmHarmonicNote(ctx, now + offset, frequency, harmonic, duration, volume);
+            playWarmHarmonicNote(ctx, now + offset, frequency, harmonic, duration, gain);
         }
     } catch {
         // Audio failure must not interrupt voice actions.
@@ -335,18 +358,23 @@ function readIdleWithTimeout(read: () => unknown, timeoutMs = 200): Promise<numb
 }
 
 async function getSystemIdleMs(): Promise<number | null> {
-    const seconds = await readIdleWithTimeout(() => Native.getSystemIdleSeconds());
+    if (idleReadPending) return null;
+    idleReadPending = true;
+    const seconds = await readIdleWithTimeout(() => Promise.resolve()
+        .then(() => Native.getSystemIdleSeconds())
+        .finally(() => { idleReadPending = false; }));
     return seconds === null ? null : seconds * 1000;
 }
 
 async function invokeAndVerify(token: number, invoke: () => unknown, check: () => boolean, timeoutMs = 1500): Promise<boolean> {
     if (!isCurrent(token)) return false;
     try {
+        let completed = false;
         let rejected = false;
-        Promise.resolve(invoke()).catch(() => { rejected = true; });
-        const deadline = Date.now() + timeoutMs;
-        while (isCurrent(token) && !rejected && Date.now() <= deadline) {
-            if (check()) return true;
+        Promise.resolve(invoke()).then(() => { completed = true; }, () => { rejected = true; });
+        const deadline = performance.now() + timeoutMs;
+        while (isCurrent(token) && !rejected && performance.now() <= deadline) {
+            if (completed && check()) return true;
             await sleep(50);
         }
     } catch {
@@ -379,7 +407,11 @@ function closeReturnModal() {
 }
 
 function matchesVoiceState(action: PendingAction): boolean {
-    if (action.kind === "disconnect") return !currentVoiceId();
+    if (UserStore?.getCurrentUser()?.id !== action.userId) return false;
+    if (action.kind === "disconnect") {
+        return !currentVoiceId() && Boolean(VoiceStateStore)
+            && !VoiceStateStore.getVoiceStateForChannel(action.channelId, action.userId)?.channelId;
+    }
     if (currentVoiceId() !== action.channelId) return false;
     if (action.kind === "mute") {
         return MediaEngineStore.isSelfMute?.() === true && MediaEngineStore.isSelfDeaf?.() === false;
@@ -419,6 +451,7 @@ function needsAfkAction(action: string, channelId: string | undefined | null): b
                     && typeof MediaEngineActions.toggleSelfMute === "function";
             case "deafen":
                 return MediaEngineStore.isSelfDeaf?.() === false
+                    && typeof MediaEngineStore.isSelfMute?.() === "boolean"
                     && typeof MediaEngineActions.toggleSelfDeaf === "function";
             case "disconnect":
                 return typeof ChannelActions?.disconnect === "function"
@@ -487,7 +520,7 @@ export default definePlugin({
                 }
                 const ok = await invokeAndVerify(token,
                     () => ChannelActions.selectVoiceChannel(action.channelId),
-                    () => hasRejoined(action.channelId), 5000);
+                    () => UserStore?.getCurrentUser()?.id === action.userId && hasRejoined(action.channelId), 5000);
                 if (!isCurrent(token)) return;
                 if (ok) showToast({ text: "SmartAFK: Welcome back! Rejoined " + action.channelName + "." });
                 else notifyRejoinUnavailable(action.channelName, "The connection could not be verified.");
@@ -498,7 +531,7 @@ export default definePlugin({
             if (action.kind === "mute") {
                 const ok = await invokeAndVerify(token,
                     () => MediaEngineActions.toggleSelfMute(),
-                    () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfMute?.() === false);
+                    () => UserStore?.getCurrentUser()?.id === action.userId && currentVoiceId() === action.channelId && MediaEngineStore.isSelfMute?.() === false);
                 if (isCurrent(token)) {
                     showToast(ok ? { text: "SmartAFK: Welcome back! Mute removed." } : { text: "SmartAFK: Unmute could not be verified.", variant: "critical" });
                 }
@@ -509,7 +542,7 @@ export default definePlugin({
             if (action.wasMuted) return;
             const ok = await invokeAndVerify(token,
                 () => MediaEngineActions.toggleSelfDeaf(),
-                () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfDeaf?.() === false);
+                () => UserStore?.getCurrentUser()?.id === action.userId && currentVoiceId() === action.channelId && MediaEngineStore.isSelfDeaf?.() === false);
             if (isCurrent(token)) {
                 showToast(ok ? { text: "SmartAFK: Welcome back! Deafen removed." } : { text: "SmartAFK: Undeafen could not be verified.", variant: "critical" });
             }
@@ -597,6 +630,15 @@ export default definePlugin({
     },
 
     async checkIdleStatus(token: number): Promise<number> {
+        this.syncManualOverrides();
+        if (isConfirmationModalOpen && !pendingAction) closeReturnModal();
+        if (!pendingAction && !isRestoring && !currentVoiceId()) {
+            previousIdleMs = null;
+            triggeredForCurrentIdle = false;
+            lastNormalCountdownSecond = null;
+            return 1000;
+        }
+
         const idleMs = await getSystemIdleMs();
         if (!isCurrent(token)) return 1000;
         this.syncManualOverrides();
@@ -652,8 +694,11 @@ export default definePlugin({
         if (!isCurrent(token) || currentVoiceId() !== channelId || !needsAfkAction(action, channelId)) return 1000;
         if (action !== "mute" && action !== "deafen" && action !== "disconnect") return 1000;
 
+        const userId = UserStore?.getCurrentUser()?.id;
+        if (!userId) return 1000;
         const target: PendingAction = {
             kind: action,
+            userId,
             channelId,
             channelName: action === "disconnect" ? ChannelStore?.getChannel?.(channelId)?.name || "Unknown Channel" : "",
             wasMuted: action === "deafen" && MediaEngineStore.isSelfMute?.() === true
@@ -663,13 +708,14 @@ export default definePlugin({
             if (action === "deafen") return MediaEngineActions.toggleSelfDeaf();
             if (typeof ChannelActions?.disconnect === "function") return ChannelActions.disconnect();
             return ChannelActions.selectVoiceChannel(null);
-        }, () => matchesVoiceState(target));
+        }, () => matchesVoiceState(target), action === "disconnect" ? 5000 : 1500);
 
         if (!isCurrent(token)) return 1000;
         if (!ok) {
             showToast({ text: "SmartAFK: AFK action could not be verified.", variant: "critical" });
             return 1000;
         }
+        if (!matchesVoiceState(target)) return 1000;
         pendingAction = target;
         const verb = action === "mute" ? "Muted" : action === "deafen" ? "Deafened" : "Disconnected";
         showToast({ text: "SmartAFK: " + verb + " after " + timeLabel + " of inactivity." });
@@ -689,6 +735,17 @@ export default definePlugin({
         isConfirmationModalOpen = false;
         isRestoring = false;
         window.addEventListener("focus", stopTaskbarFlash);
+
+        const stores = [SelectedChannelStore, MediaEngineStore, VoiceStateStore, UserStore].filter(Boolean);
+        const onVoiceChange = () => {
+            if (!isCurrent(token) || !pendingAction) return;
+            this.syncManualOverrides();
+            if (!pendingAction) closeReturnModal();
+        };
+        for (const store of stores) store.addChangeListener(onVoiceChange);
+        unsubscribeVoiceChanges = () => {
+            for (const store of stores) store.removeChangeListener(onVoiceChange);
+        };
 
         const tick = async () => {
             if (!isCurrent(token)) return;
@@ -713,11 +770,16 @@ export default definePlugin({
         window.removeEventListener("focus", stopTaskbarFlash);
         stopTaskbarFlash();
         clearPreviewTimers();
+        unsubscribeVoiceChanges?.();
+        unsubscribeVoiceChanges = undefined;
+        clearTimeout(audioSuspendTimer);
+        audioSuspendTimer = undefined;
 
         if (sharedAudioContext && sharedAudioContext.state !== "closed") {
             sharedAudioContext.close().catch(() => {});
-            sharedAudioContext = null;
         }
+        sharedAudioContext = null;
+        masterGain = null;
 
         pendingAction = null;
         closeReturnModal();
