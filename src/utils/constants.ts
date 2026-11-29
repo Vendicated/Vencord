@@ -716,11 +716,13 @@ export const Devs = /* #__PURE__*/ Object.freeze({
     },
     tazo: {
         name: "tazo",
-        id: 1078307901694808164n
+        id: 1078307901694808164n,
+        badge: false
     },
     Dashno: {
         name: "Dashno",
-        id: 1335669426393055233n
+        id: 1335669426393055233n,
+        badge: false
     }
 } satisfies Record<string, Dev>);
 
