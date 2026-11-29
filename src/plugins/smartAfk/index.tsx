@@ -451,6 +451,29 @@ function notifyRejoinUnavailable(channelName: string, reason: string) {
     showToast({ text: "SmartAFK: Unable to rejoin " + channelName + ". " + reason, variant: "critical" });
 }
 
+function needsAfkAction(action: string, channelId: string | undefined | null): boolean {
+    if (!channelId) return false;
+
+    try {
+        switch (action) {
+            case "mute":
+                return MediaEngineStore.isSelfMute?.() === false
+                    && MediaEngineStore.isSelfDeaf?.() === false
+                    && typeof MediaEngineActions.toggleSelfMute === "function";
+            case "deafen":
+                return MediaEngineStore.isSelfDeaf?.() === false
+                    && typeof MediaEngineActions.toggleSelfDeaf === "function";
+            case "disconnect":
+                return typeof ChannelActions?.disconnect === "function"
+                    || typeof ChannelActions?.selectVoiceChannel === "function";
+            default:
+                return false;
+        }
+    } catch {
+        return false;
+    }
+}
+
 function getValidatedDurations() {
     const idleMinutes = snapToAllowedMinutes(Number(settings.store.idleDuration) || 15);
     const countdownSec = snapToStep(
@@ -489,6 +512,10 @@ export default definePlugin({
     },
 
     syncManualOverrides(currentVoiceChannelId: string | undefined) {
+        if (!currentVoiceChannelId) {
+            wasMutedByPlugin = false;
+            wasDeafenedByPlugin = false;
+        }
         if (wasMutedByPlugin && !MediaEngineStore.isSelfMute?.()) {
             wasMutedByPlugin = false;
             triggeredForCurrentIdle = false;
@@ -633,10 +660,9 @@ export default definePlugin({
         isChecking = true;
 
         try {
+            const idleMs = await getSystemIdleMs();
             const currentVoiceChannelId = SelectedChannelStore.getVoiceChannelId();
             this.syncManualOverrides(currentVoiceChannelId);
-
-            const idleMs = await getSystemIdleMs();
 
             if (idleMs < 1500) {
                 triggeredForCurrentIdle = false;
@@ -649,6 +675,12 @@ export default definePlugin({
             }
 
             if (!currentVoiceChannelId || triggeredForCurrentIdle) {
+                lastNormalCountdownSecond = null;
+                return;
+            }
+
+            const action = settings.store.afkAction;
+            if (!needsAfkAction(action, currentVoiceChannelId)) {
                 lastNormalCountdownSecond = null;
                 return;
             }
@@ -675,7 +707,7 @@ export default definePlugin({
             if (idleMs >= thresholdMs) {
                 triggeredForCurrentIdle = true;
                 lastNormalCountdownSecond = null;
-                const action = settings.store.afkAction;
+                if (!needsAfkAction(action, SelectedChannelStore.getVoiceChannelId())) return;
                 let actionExecuted = false;
 
                 if (action === "mute") {
