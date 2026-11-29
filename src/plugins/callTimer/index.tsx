@@ -62,7 +62,7 @@ export default definePlugin({
     name: "CallTimer",
     description: "Adds a timer to vcs",
     tags: ["Voice", "Utility"],
-    authors: [Devs.Ven],
+    authors: [Devs.Ven, Devs.acer, Devs.yagiz],
     managedStyle: alignedChatInputFix,
     settings,
 
