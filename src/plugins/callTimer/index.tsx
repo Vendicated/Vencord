@@ -22,6 +22,7 @@ import { Devs } from "@utils/constants";
 import { useTimer } from "@utils/react";
 import { formatDuration } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
+import { findComponentByCodeLazy } from "@webpack";
 import { useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 import alignedChatInputFix from "./alignedChatInputFix.css?managed";
@@ -41,11 +42,19 @@ const settings = definePluginSettings({
                 value: "human"
             }
         ] as const
+    },
+    showForAllUsers: {
+        type: OptionType.BOOLEAN,
+        description: "Show how long each user has been in the voice channel",
+        default: false,
+        restartNeeded: true
     }
 });
 
-function useConnectedAt(channelId: string) {
-    const connectedAt = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStateForChannel(channelId)?.connectedAt);
+const ActivityTimer = findComponentByCodeLazy<{ entry: { start: number; }; textColor: string; }>("a11yTimeStamp", "textTabularNumbers");
+
+function useConnectedAt(channelId: string, userId?: string) {
+    const connectedAt = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStateForChannel(channelId, userId)?.connectedAt);
     return connectedAt ? connectedAt * 1000 : null;
 }
 
@@ -68,6 +77,15 @@ export default definePlugin({
                 replace: "$1[$2,$self.renderTimer({ channelId: this?.props?.channel?.id })]"
             }
         },
+        // Add a timer to the icons of each user in voice channel lists
+        {
+            find: ',"ring")',
+            predicate: () => settings.store.showForAllUsers,
+            replacement: {
+                match: /(\i)\.push\(.{0,300}?stopRinging\((\i),\[(\i)\.id\]\).{0,300}?"ring"\)\)/,
+                replace: "$&,$1.push($self.renderUserTimer({ channelId: $2, userId: $3.id }))"
+            }
+        }
     ],
 
     renderTimer: ErrorBoundary.wrap(({ channelId }: { channelId: string; }) => {
@@ -80,5 +98,12 @@ export default definePlugin({
                 {formatDuration(connectedAt ? Math.max(0, Date.now() - connectedAt) : time, settings.store.format === "human")}
             </p>
         );
+    }, { noop: true }),
+
+    renderUserTimer: ErrorBoundary.wrap(({ channelId, userId }: { channelId: string; userId: string; }) => {
+        const connectedAt = useConnectedAt(channelId, userId);
+        if (!connectedAt) return null;
+
+        return <ActivityTimer entry={{ start: connectedAt }} textColor="text-voice-connected" />;
     }, { noop: true }),
 });
