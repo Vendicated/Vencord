@@ -5,16 +5,14 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
-import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { closeModal, ConfirmModal, openModal, SelectedChannelStore, showToast } from "@webpack/common";
+import { findByPropsLazy } from "@webpack";
+import { ChannelStore, closeModal, ConfirmModal, MediaEngineStore, openModal, PermissionStore, SelectedChannelStore, showToast, UserStore, VoiceStateStore } from "@webpack/common";
 
-const MediaEngineStore = findByPropsLazy("isSelfMute", "isSelfDeaf");
 const MediaEngineActions = findByPropsLazy("toggleSelfMute", "toggleSelfDeaf");
 const ChannelActions = findByPropsLazy("selectVoiceChannel", "disconnect");
-const ChannelStore = findStoreLazy("ChannelStore");
-const PermissionStore = findStoreLazy("PermissionStore");
 const RETURN_MODAL_KEY = "SmartAFKReturn";
 
 const CONNECT_PERMISSION = BigInt(1) << BigInt(20);
@@ -141,25 +139,14 @@ const settings = definePluginSettings({
         type: OptionType.COMPONENT,
         description: "Preview the balanced countdown and return alert sounds at your selected volume",
         component: () => (
-            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
-                <button
-                    type="button"
-                    onClick={() => playCountdownPreviewSequence()}
-                    style={{
-                        backgroundColor: "var(--button-filled-brand-background, #5865f2)",
-                        color: "var(--button-filled-brand-text, #ffffff)",
-                        border: "none",
-                        borderRadius: "4px",
-                        padding: "8px 14px",
-                        fontSize: "13px",
-                        fontWeight: 500,
-                        cursor: "pointer"
-                    }}
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                <Button
+                    onClick={playCountdownPreviewSequence}
                 >
                     Preview Countdown Sound
-                </button>
-                <button
-                    type="button"
+                </Button>
+                <Button
+                    variant="secondary"
                     onClick={() => {
                         clearPreviewTimers();
                         if (!isSoundEnabled()) {
@@ -168,19 +155,9 @@ const settings = definePluginSettings({
                         }
                         playReturnAlertChime();
                     }}
-                    style={{
-                        backgroundColor: "var(--button-secondary-background, #4e5058)",
-                        color: "var(--button-secondary-text, #ffffff)",
-                        border: "none",
-                        borderRadius: "4px",
-                        padding: "8px 14px",
-                        fontSize: "13px",
-                        fontWeight: 500,
-                        cursor: "pointer"
-                    }}
                 >
                     Preview Return Alert
-                </button>
+                </Button>
             </div>
         )
     },
@@ -200,12 +177,12 @@ const settings = definePluginSettings({
     },
     autoRestoreOnReturn: {
         type: OptionType.BOOLEAN,
-        description: "Automatically unmute or undeafen when you become active again",
+        description: "Restore audio when you become active again; a previous manual mute requires manual undeafen.",
         default: true,
     },
     autoRejoinOnReturn: {
         type: OptionType.BOOLEAN,
-        description: "Automatically rejoin the last voice channel you were disconnected from upon returning (shows a local notice if you lack permissions)",
+        description: "Rejoin the last server voice channel on return, if permissions allow.",
         default: true,
     }
 });
@@ -230,6 +207,7 @@ let flashActive = false;
 let isRestoring = false;
 let confirmationToken = 0;
 let isConfirmationModalOpen = false;
+let idleUnavailableNotified = false;
 
 function isCurrent(token: number) {
     return running && generation === token;
@@ -420,12 +398,12 @@ async function getSystemIdleMs(): Promise<number | null> {
     return readIdleWithTimeout(() => (window as any).DiscordNative?.remotePowerMonitor?.getSystemIdleTimeMs?.());
 }
 
-async function invokeAndVerify(token: number, invoke: () => unknown, check: () => boolean): Promise<boolean> {
+async function invokeAndVerify(token: number, invoke: () => unknown, check: () => boolean, timeoutMs = 1500): Promise<boolean> {
     if (!isCurrent(token)) return false;
     try {
         let rejected = false;
         Promise.resolve(invoke()).catch(() => { rejected = true; });
-        const deadline = Date.now() + 1500;
+        const deadline = Date.now() + timeoutMs;
         while (isCurrent(token) && !rejected && Date.now() <= deadline) {
             if (check()) return true;
             await new Promise(resolve => setTimeout(resolve, 50));
@@ -438,6 +416,25 @@ async function invokeAndVerify(token: number, invoke: () => unknown, check: () =
 
 function currentVoiceId() {
     return SelectedChannelStore.getVoiceChannelId();
+}
+
+function hasRejoined(channelId: string): boolean {
+    const userId = UserStore?.getCurrentUser()?.id;
+    return Boolean(userId
+        && currentVoiceId() === channelId
+        && VoiceStateStore?.getVoiceStateForChannel(channelId, userId)?.channelId === channelId);
+}
+
+function closeReturnModal() {
+    if (!isConfirmationModalOpen) return;
+    isConfirmationModalOpen = false;
+    confirmationToken++;
+    stopTaskbarFlash();
+    try {
+        closeModal(RETURN_MODAL_KEY);
+    } catch {
+        // Callbacks have already been invalidated.
+    }
 }
 
 function matchesVoiceState(action: PendingAction): boolean {
@@ -545,7 +542,7 @@ export default definePlugin({
                 }
                 const ok = await invokeAndVerify(token,
                     () => ChannelActions.selectVoiceChannel(action.channelId),
-                    () => currentVoiceId() === action.channelId);
+                    () => hasRejoined(action.channelId), 5000);
                 if (!isCurrent(token)) return;
                 if (ok) showToast({ text: "SmartAFK: Welcome back! Rejoined " + action.channelName + "." });
                 else notifyRejoinUnavailable(action.channelName, "The connection could not be verified.");
@@ -557,7 +554,9 @@ export default definePlugin({
                 const ok = await invokeAndVerify(token,
                     () => MediaEngineActions.toggleSelfMute(),
                     () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfMute?.() === false);
-                if (isCurrent(token) && ok) showToast({ text: "SmartAFK: Welcome back! Mute removed." });
+                if (isCurrent(token)) {
+                    showToast(ok ? { text: "SmartAFK: Welcome back! Mute removed." } : { text: "SmartAFK: Unmute could not be verified.", variant: "critical" });
+                }
                 return;
             }
 
@@ -566,7 +565,11 @@ export default definePlugin({
             const ok = await invokeAndVerify(token,
                 () => MediaEngineActions.toggleSelfDeaf(),
                 () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfDeaf?.() === false);
-            if (isCurrent(token) && ok) showToast({ text: "SmartAFK: Welcome back! Deafen removed." });
+            if (isCurrent(token)) {
+                showToast(ok ? { text: "SmartAFK: Welcome back! Deafen removed." } : { text: "SmartAFK: Undeafen could not be verified.", variant: "critical" });
+            }
+        } catch {
+            if (isCurrent(token)) showToast({ text: "SmartAFK: Return action could not be verified.", variant: "critical" });
         } finally {
             if (isCurrent(token)) isRestoring = false;
         }
@@ -651,18 +654,18 @@ export default definePlugin({
     async checkIdleStatus(token: number): Promise<number> {
         const idleMs = await getSystemIdleMs();
         if (!isCurrent(token)) return 1000;
+        this.syncManualOverrides();
+        if (isConfirmationModalOpen && !pendingAction) closeReturnModal();
+
         if (idleMs === null) {
             lastNormalCountdownSecond = null;
+            if (!idleUnavailableNotified && currentVoiceId()) {
+                idleUnavailableNotified = true;
+                showToast({ text: "SmartAFK: System idle detection is unavailable. AFK automation is paused.", variant: "critical" });
+            }
             return 5000;
         }
-
-        this.syncManualOverrides();
-        if (isConfirmationModalOpen && !pendingAction) {
-            isConfirmationModalOpen = false;
-            confirmationToken++;
-            stopTaskbarFlash();
-            closeModal(RETURN_MODAL_KEY);
-        }
+        idleUnavailableNotified = false;
         if (isConfirmationModalOpen || isRestoring) return 500;
 
         if (idleMs < 1500) {
@@ -715,7 +718,11 @@ export default definePlugin({
             return ChannelActions.selectVoiceChannel(null);
         }, () => matchesVoiceState(target));
 
-        if (!isCurrent(token) || !ok) return 1000;
+        if (!isCurrent(token)) return 1000;
+        if (!ok) {
+            showToast({ text: "SmartAFK: AFK action could not be verified.", variant: "critical" });
+            return 1000;
+        }
         pendingAction = target;
         const verb = action === "mute" ? "Muted" : action === "deafen" ? "Deafened" : "Disconnected";
         showToast({ text: "SmartAFK: " + verb + " after " + timeLabel + " of inactivity." });
@@ -726,6 +733,7 @@ export default definePlugin({
     start() {
         if (running) return;
         running = true;
+        idleUnavailableNotified = false;
         const token = ++generation;
         pendingAction = null;
         triggeredForCurrentIdle = false;
@@ -764,10 +772,8 @@ export default definePlugin({
         }
 
         pendingAction = null;
-        if (isConfirmationModalOpen) {
-            isConfirmationModalOpen = false;
-            closeModal(RETURN_MODAL_KEY);
-        }
+        closeReturnModal();
+        idleUnavailableNotified = false;
         isRestoring = false;
         triggeredForCurrentIdle = false;
         lastNormalCountdownSecond = null;
