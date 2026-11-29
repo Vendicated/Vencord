@@ -54,14 +54,20 @@ const settings = definePluginSettings({
         description: "Random characters length",
         type: OptionType.NUMBER,
         default: 7,
-        disabled: () => settings.store.method !== Methods.Random,
+        min: 1
     },
     consistent: {
         description: "Consistent filename",
         type: OptionType.STRING,
-        default: "image",
-        disabled: () => settings.store.method !== Methods.Consistent,
+        default: "image"
     },
+}, {
+    randomisedLength: {
+        disabled() { return this.store.method !== Methods.Random; },
+    },
+    consistent: {
+        disabled() { return this.store.method !== Methods.Consistent; },
+    }
 });
 
 export default definePlugin({
