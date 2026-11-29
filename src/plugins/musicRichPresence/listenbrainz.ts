@@ -82,7 +82,7 @@ async function tryLookup(query: string, dismax: boolean, duration?: number): Pro
         .then(json => json.recordings);
 
     if (duration != null) {
-        return recordings.find(recording => Math.abs(recording.length - duration) < 1000) ?? recordings[0];
+        return recordings.find(recording => Math.abs(recording.length - duration) <= 1000) ?? recordings[0];
     }
 
     return recordings[0];
