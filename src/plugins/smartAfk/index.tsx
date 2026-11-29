@@ -487,7 +487,7 @@ function getValidatedDurations() {
 export default definePlugin({
     name: "SmartAFK",
     description: "Automatically mutes, deafens, or disconnects you from voice channels after a set period of system-wide inactivity, and restores your state when you return.",
-    authors: [Devs.tazo, Devs.coAuthor],
+    authors: [Devs.tazo, Devs.Dashno],
     settings,
     activityHandler: null as (() => void) | null,
 
