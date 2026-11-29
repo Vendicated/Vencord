@@ -4,28 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { BrowserWindow, powerMonitor } from "electron";
+import { BrowserWindow, type IpcMainInvokeEvent, powerMonitor } from "electron";
 
-export function getSystemIdleSeconds(): number {
-    try {
-        if (powerMonitor && typeof powerMonitor.getSystemIdleTime === "function") {
-            return powerMonitor.getSystemIdleTime();
-        }
-    } catch {
-        // Ignore if unavailable
-    }
-    return -1;
+export function getSystemIdleSeconds(_event: IpcMainInvokeEvent): number {
+    return powerMonitor.getSystemIdleTime();
 }
 
-export function flashTaskbar(flag = true): void {
-    try {
-        const windows = BrowserWindow.getAllWindows();
-        for (const win of windows) {
-            if (!win.isDestroyed()) {
-                win.flashFrame(flag);
-            }
-        }
-    } catch {
-        // Ignore if unavailable
-    }
+export function flashTaskbar(event: IpcMainInvokeEvent, flag: boolean): void {
+    if (typeof flag !== "boolean") return;
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) win.flashFrame(flag);
 }
