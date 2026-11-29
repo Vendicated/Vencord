@@ -10,11 +10,13 @@ Automatically mutes, deafens, or disconnects you from voice channels after inact
 - Adjustable sound volume (0–100%) and sound previews.
 - Mute, deafen, or disconnect actions; unnecessary actions and their countdowns are skipped.
 - Optional restore/rejoin on return, confirmation, and taskbar and audio alerts.
-- Rejoin permission checks before return alerts and before reconnecting; inaccessible channels produce a local notice instead.
+- Rejoin permission checks before return alerts and before reconnecting; inaccessible channels produce a local notice instead. Automatic rejoin is limited to server voice channels. A previous manual mute requires manual undeafen to avoid opening the microphone.
 
 ## Testing
 
-The temporary 10-second inactivity option has been removed. Test using the standard 5–30 minute inactivity durations.
+Use the standard 5–30 minute inactivity durations. The temporary 10-second test option is no longer available.
+
+The maintainer reported all 18 runtime checks passing on the test build, followed by successful retesting after removal of the temporary duration.
 
 ## Credits
 
@@ -29,7 +31,7 @@ The contributors confirmed the above attribution. Related implementation changes
 - [e4a2000](https://github.com/Vencord-Georgia/Vencord/commit/e4a2000cc6fc550105bf1359bf212dafd6aadf21) — skip unnecessary actions and countdowns.
 - [2c1fc07](https://github.com/Vencord-Georgia/Vencord/commit/2c1fc071f596d710f3e959258c818c3df4b3e1d1) — final five-second fast countdown.
 
-This record documents feedback and testing, not authorship of the implementation commits. The latest refactor still requires a fresh build and runtime verification.
+This record documents feedback and testing, not authorship of the earlier implementation commits. Later AI-assisted commits retain their original GitHub authorship.
 
 ## AI assistance
 
