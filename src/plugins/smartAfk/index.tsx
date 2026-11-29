@@ -24,7 +24,7 @@ const TEST_IDLE_MINUTES = 10 / 60;
 const ALLOWED_IDLE_MINUTES = [TEST_IDLE_MINUTES, 5, 10, 15, 20, 25, 30];
 const COUNTDOWN_MIN_SECONDS = 15;
 const COUNTDOWN_MAX_SECONDS = 30;
-const FAST_COUNTDOWN_LAST_SECONDS = 10;
+const FAST_COUNTDOWN_LAST_SECONDS = 5;
 
 function snapToAllowedMinutes(value: number): number {
     if (!Number.isFinite(value)) return 15;
@@ -101,7 +101,7 @@ const settings = definePluginSettings({
     },
     countdownSoundSeconds: {
         type: OptionType.SLIDER,
-        description: "How many seconds before going AFK the countdown reminder starts (minimum 15s, up to 30s; final 10s speed up automatically)",
+        description: "How many seconds before going AFK the countdown reminder starts (minimum 15s, up to 30s; final 5s speed up automatically)",
         markers: [15, 20, 25, 30],
         stickToMarkers: true,
         default: 15,
