@@ -8,14 +8,14 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { SelectedChannelStore, showToast } from "@webpack/common";
+import { closeModal, ConfirmModal, openModal, SelectedChannelStore, showToast } from "@webpack/common";
 
 const MediaEngineStore = findByPropsLazy("isSelfMute", "isSelfDeaf");
 const MediaEngineActions = findByPropsLazy("toggleSelfMute", "toggleSelfDeaf");
 const ChannelActions = findByPropsLazy("selectVoiceChannel", "disconnect");
 const ChannelStore = findStoreLazy("ChannelStore");
 const PermissionStore = findStoreLazy("PermissionStore");
-const Alerts = findByPropsLazy("show", "close");
+const RETURN_MODAL_KEY = "SmartAFKReturn";
 
 const CONNECT_PERMISSION = BigInt(1) << BigInt(20);
 const VIEW_CHANNEL_PERMISSION = BigInt(1) << BigInt(10);
@@ -561,17 +561,12 @@ export default definePlugin({
                 return;
             }
 
+            // Do not risk briefly opening a microphone that was manually muted.
+            if (action.wasMuted) return;
             const ok = await invokeAndVerify(token,
                 () => MediaEngineActions.toggleSelfDeaf(),
                 () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfDeaf?.() === false);
-            if (!isCurrent(token) || !ok || currentVoiceId() !== action.channelId) return;
-            if (action.wasMuted && MediaEngineStore.isSelfMute?.() === false) {
-                const mutePreserved = await invokeAndVerify(token,
-                    () => MediaEngineActions.toggleSelfMute(),
-                    () => currentVoiceId() === action.channelId && MediaEngineStore.isSelfMute?.() === true);
-                if (!isCurrent(token) || !mutePreserved) return;
-            }
-            showToast({ text: "SmartAFK: Welcome back! Deafen removed." });
+            if (isCurrent(token) && ok) showToast({ text: "SmartAFK: Welcome back! Deafen removed." });
         } finally {
             if (isCurrent(token)) isRestoring = false;
         }
@@ -599,6 +594,12 @@ export default definePlugin({
             return;
         }
 
+        if (action.kind === "deafen" && action.wasMuted) {
+            pendingAction = null;
+            showToast({ text: "SmartAFK: Undeafen manually to preserve your previous mute state." });
+            return;
+        }
+
         if (!settings.store.confirmOnReturn) {
             startTaskbarFlash();
             if (isSoundEnabled()) playReturnAlertChime();
@@ -622,13 +623,20 @@ export default definePlugin({
         };
 
         try {
-            Alerts.show({
-                title: "SmartAFK: Welcome Back!",
-                body: "Activity was detected. Are you sure you want to " + text + "?",
-                confirmText: "Yes, I'm Back",
-                cancelText: "No, Stay AFK",
-                onConfirm: () => finish(true),
-                onCancel: () => finish(false),
+            openModal(modalProps => (
+                <ConfirmModal
+                    {...modalProps}
+                    title="SmartAFK: Welcome Back!"
+                    confirmText="Yes, I'm Back"
+                    cancelText="No, Stay AFK"
+                    variant="primary"
+                    onConfirm={() => finish(true)}
+                    onCancel={() => finish(false)}
+                >
+                    {"Activity was detected. Are you sure you want to " + text + "?"}
+                </ConfirmModal>
+            ), {
+                modalKey: RETURN_MODAL_KEY,
                 onCloseCallback: () => finish(false)
             });
             if (isConfirmationModalOpen) {
@@ -649,6 +657,12 @@ export default definePlugin({
         }
 
         this.syncManualOverrides();
+        if (isConfirmationModalOpen && !pendingAction) {
+            isConfirmationModalOpen = false;
+            confirmationToken++;
+            stopTaskbarFlash();
+            closeModal(RETURN_MODAL_KEY);
+        }
         if (isConfirmationModalOpen || isRestoring) return 500;
 
         if (idleMs < 1500) {
@@ -750,7 +764,10 @@ export default definePlugin({
         }
 
         pendingAction = null;
-        isConfirmationModalOpen = false;
+        if (isConfirmationModalOpen) {
+            isConfirmationModalOpen = false;
+            closeModal(RETURN_MODAL_KEY);
+        }
         isRestoring = false;
         triggeredForCurrentIdle = false;
         lastNormalCountdownSecond = null;
