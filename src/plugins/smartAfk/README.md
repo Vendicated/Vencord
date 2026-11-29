@@ -14,7 +14,7 @@ Automatically mutes, deafens, or disconnects you from voice channels after inact
 
 ## Testing
 
-The test branch includes a 10-second inactivity option for quick testing. This option is not intended for upstream submission.
+The temporary 10-second inactivity option has been removed. Test using the standard 5–30 minute inactivity durations.
 
 ## Credits
 
