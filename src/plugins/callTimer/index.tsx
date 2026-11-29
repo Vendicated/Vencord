@@ -53,10 +53,17 @@ const settings = definePluginSettings({
 
 const ActivityTimer = findComponentByCodeLazy<{ entry: { start: number; }; textColor: string; }>("a11yTimeStamp", "textTabularNumbers");
 
-function useConnectedAt(channelId: string, userId?: string) {
-    const connectedAt = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStateForChannel(channelId, userId)?.connectedAt);
+function useConnectedAt(channelId: string | null | undefined, userId?: string) {
+    const connectedAt = useStateFromStores([VoiceStateStore], () => channelId ? VoiceStateStore.getVoiceStateForChannel(channelId, userId)?.connectedAt : null);
     return connectedAt ? connectedAt * 1000 : null;
 }
+
+const UserTimer = ErrorBoundary.wrap(({ channelId, userId }: { channelId: string | null; userId: string; }) => {
+    const connectedAt = useConnectedAt(channelId, userId);
+    if (!connectedAt) return null;
+
+    return <ActivityTimer entry={{ start: connectedAt }} textColor="text-voice-connected" />;
+}, { noop: true });
 
 export default definePlugin({
     name: "CallTimer",
@@ -100,10 +107,7 @@ export default definePlugin({
         );
     }, { noop: true }),
 
-    renderUserTimer: ErrorBoundary.wrap(({ channelId, userId }: { channelId: string; userId: string; }) => {
-        const connectedAt = useConnectedAt(channelId, userId);
-        if (!connectedAt) return null;
-
-        return <ActivityTimer entry={{ start: connectedAt }} textColor="text-voice-connected" />;
-    }, { noop: true }),
+    renderUserTimer({ channelId, userId }: { channelId: string | null; userId: string; }) {
+        return <UserTimer key="vc-call-timer" channelId={channelId} userId={userId} />;
+    },
 });
