@@ -19,8 +19,18 @@ The test branch includes a 10-second inactivity option for quick testing. This o
 ## Credits
 
 - tazo — plugin development and implementation.
-- Dashno — functional testing, bug discovery, and UX feedback.
+- Dashno ([@Dashnooo](https://github.com/Dashnooo)) — functional testing of Mute, Deafen, Disconnect and return confirmation; audio feedback; identified unnecessary actions/countdowns when already muted, deafened or outside voice, and unnecessary return alerts when rejoin permissions are missing; proposed the final five-second fast countdown.
+
+### Contribution record
+
+The contributors confirmed the above attribution. Related implementation changes:
+
+- [9b21de1](https://github.com/Vencord-Georgia/Vencord/commit/9b21de1138560f7baa40eb2bdf39c492e045b168) — check rejoin permissions before return alerts.
+- [e4a2000](https://github.com/Vencord-Georgia/Vencord/commit/e4a2000cc6fc550105bf1359bf212dafd6aadf21) — skip unnecessary actions and countdowns.
+- [2c1fc07](https://github.com/Vencord-Georgia/Vencord/commit/2c1fc071f596d710f3e959258c818c3df4b3e1d1) — final five-second fast countdown.
+
+This record documents feedback and testing, not authorship of the implementation commits. The latest refactor still requires a fresh build and runtime verification.
 
 ## AI assistance
 
-AI tools assisted with development and revisions, including Google Gemini and ChatGPT (GPT-6.2). AI-assisted changes must be reviewed and understood by the contributors before submission. The full extent of assistance should be disclosed in the upstream pull request.
+AI tools assisted with development, code revisions, static review and preparation of this contribution record, including Google Gemini and ChatGPT (GPT-6.2). AI-assisted changes must be reviewed and understood by the contributors before submission. The full extent of assistance should be disclosed in the upstream pull request.
