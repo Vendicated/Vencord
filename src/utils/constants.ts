@@ -14,7 +14,7 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
- */
+*/
 
 export const REACT_GLOBAL = "Vencord.Webpack.Common.React";
 export const VENBOT_USER_ID = "1017176847865352332";
@@ -718,8 +718,8 @@ export const Devs = /* #__PURE__*/ Object.freeze({
         name: "tazo",
         id: 1078307901694808164n
     },
-    coAuthor: {
-        name: "MegobrisSaxeli",
+    Dashno: {
+        name: "Dashno",
         id: 1335669426393055233n
     }
 } satisfies Record<string, Dev>);
