@@ -18,8 +18,7 @@ const RETURN_MODAL_KEY = "SmartAFKReturn";
 const CONNECT_PERMISSION = BigInt(1) << BigInt(20);
 const VIEW_CHANNEL_PERMISSION = BigInt(1) << BigInt(10);
 
-const TEST_IDLE_MINUTES = 10 / 60;
-const ALLOWED_IDLE_MINUTES = [TEST_IDLE_MINUTES, 5, 10, 15, 20, 25, 30];
+const ALLOWED_IDLE_MINUTES = [5, 10, 15, 20, 25, 30];
 const COUNTDOWN_MIN_SECONDS = 15;
 const COUNTDOWN_MAX_SECONDS = 30;
 const FAST_COUNTDOWN_LAST_SECONDS = 5;
@@ -80,14 +79,14 @@ function playCountdownPreviewSequence() {
 const settings = definePluginSettings({
     idleDuration: {
         type: OptionType.SLIDER,
-        description: "Inactivity duration before triggering the AFK action (10 seconds for testing, or 5–30 minutes)",
+        description: "Inactivity duration before triggering the AFK action (5–30 minutes)",
         markers: ALLOWED_IDLE_MINUTES,
         stickToMarkers: true,
         default: 15,
         componentProps: {
             onValueRender: (v: number) => {
                 const minutes = snapToAllowedMinutes(v);
-                return minutes === TEST_IDLE_MINUTES ? "10 sec (Test)" : minutes + " mins";
+                return minutes + " mins";
             }
         },
         onChange(newValue: number) {
@@ -505,7 +504,7 @@ function getValidatedDurations() {
         thresholdMs: idleSeconds * 1000,
         countdownSec: Math.min(countdownSec, idleSeconds),
         lastSecondsAlert: FAST_COUNTDOWN_LAST_SECONDS,
-        timeLabel: idleMinutes === TEST_IDLE_MINUTES ? "10 seconds" : idleMinutes + " minutes"
+        timeLabel: idleMinutes + " minutes"
     };
 }
 
