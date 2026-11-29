@@ -16,7 +16,7 @@ Automatically mutes, deafens, or disconnects you from voice channels after inact
 
 Use the standard 5–30 minute inactivity durations. The temporary 10-second test option is no longer available.
 
-The maintainer reported all 18 runtime checks passing on the previous test build, followed by successful retesting after removal of the temporary duration. The desktop-only refactor needs a fresh build and runtime check.
+The maintainer reported 23/23 checks passing on the desktop-only refactor (`d65d310`), including TypeScript, lint, build and manual Windows runtime checks. The subsequent polling, voice-state and audio lifecycle changes require fresh build and runtime verification. Linux and macOS have not been verified.
 
 ## Credits
 
@@ -35,4 +35,4 @@ This record documents feedback and testing, not authorship of the earlier implem
 
 ## AI assistance
 
-AI tools assisted with development, code revisions, static review and preparation of this contribution record, including Google Gemini and ChatGPT (GPT-6.2). AI-assisted changes must be reviewed and understood by the contributors before submission. The full extent of assistance should be disclosed in the upstream pull request.
+AI tools assisted extensively with implementation, refactoring, isolated tests, static review and documentation, including Google Gemini and ChatGPT (GPT-6.2). AI-assisted changes must be reviewed and understood by the contributors before submission. The full extent of assistance should be disclosed in the upstream pull request.
