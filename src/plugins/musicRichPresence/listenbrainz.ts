@@ -51,12 +51,23 @@ async function fetchCoverArtArchive(id: string, path: string) {
     return url;
 }
 
-async function fetchCoverArt(releaseMBID: string, releaseGroupMBID: string, originUrl?: string): Promise<string | undefined> {
-    return (
-        (releaseMBID && await fetchCoverArtArchive(releaseMBID, `/release/${releaseMBID}`).catch(() => null)) ||
-        (releaseGroupMBID && await fetchCoverArtArchive(releaseGroupMBID, `/release-group/${releaseGroupMBID}`).catch(() => null)) ||
-        fallbackToYoutubeThumbnail(originUrl)
-    );
+async function fetchCoverArt(
+    { releaseMBID, releaseGroupMBID, originUrl }: { releaseMBID: string; releaseGroupMBID: string; originUrl?: string; },
+    preferReleaseGroup: boolean = false,
+): Promise<string | undefined> {
+    const sources = [
+        { mbid: releaseMBID, path: `/release/${releaseMBID}` },
+        { mbid: releaseGroupMBID, path: `/release-group/${releaseGroupMBID}` },
+    ];
+    if (preferReleaseGroup) sources.reverse();
+
+    for (const { mbid, path } of sources) {
+        if (!mbid) continue;
+        const url = await fetchCoverArtArchive(mbid, path).catch(() => null);
+        if (url) return url;
+    }
+
+    return fallbackToYoutubeThumbnail(originUrl);
 }
 
 async function tryLookup(query: string, dismax: boolean): Promise<Record<string, any> | undefined> {
@@ -84,7 +95,11 @@ async function getUrls(
         const { release_group_mbid, release_mbid, recording_mbid, artist_mbids, origin_url } = additionalInfo;
 
         return {
-            imageURL: await fetchCoverArt(release_mbid, release_group_mbid, origin_url),
+            imageURL: await fetchCoverArt({
+                releaseMBID: release_mbid,
+                releaseGroupMBID: release_group_mbid,
+                originUrl: origin_url,
+            }),
             trackURL: url(`/track/${recording_mbid}`),
             albumURL: release_mbid
                 ? url(`/release/${release_mbid}`)
@@ -123,7 +138,11 @@ async function getUrls(
         const release = metadata.releases?.find((release: { title: string; }) => release.title === releaseName) || metadata.releases?.[0];
 
         const data: Partial<TrackData> = {
-            imageURL: await fetchCoverArt(release?.id, release?.["release-group"]?.id, additionalInfo?.origin_url),
+            imageURL: await fetchCoverArt({
+                releaseMBID: release?.id,
+                releaseGroupMBID: release?.["release-group"]?.id,
+                originUrl: additionalInfo?.origin_url,
+            }, true),
             trackURL: url(`/track/${metadata.id}/`),
             albumURL: release?.id
                 ? url(`/release/${release.id}/`)
