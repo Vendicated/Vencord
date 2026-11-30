@@ -7,14 +7,18 @@
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
 import definePlugin, { OptionType, type PluginNative } from "@utils/types";
+import { ChannelType } from "@vencord/discord-types/enums";
 import { findByPropsLazy } from "@webpack";
 import { ChannelStore, closeModal, ConfirmModal, MediaEngineStore, openModal, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, UserStore, VoiceStateStore } from "@webpack/common";
 
 const MediaEngineActions = findByPropsLazy("toggleSelfMute", "toggleSelfDeaf");
-const ChannelActions = findByPropsLazy("selectVoiceChannel", "disconnect");
+const DisconnectActions = findByPropsLazy("selectVoiceChannel", "disconnect");
+const ChannelActions = findByPropsLazy("selectVoiceChannel", "selectChannel");
 const RETURN_MODAL_KEY = "SmartAFKReturn";
+const logger = new Logger("SmartAFK");
 
 const Native = VencordNative.pluginHelpers.SmartAFK as PluginNative<typeof import("./native")>;
 
@@ -22,6 +26,7 @@ const ALLOWED_IDLE_MINUTES = [5, 10, 15, 20, 25, 30];
 const COUNTDOWN_MIN_SECONDS = 15;
 const COUNTDOWN_MAX_SECONDS = 30;
 const FAST_COUNTDOWN_LAST_SECONDS = 5;
+const AUDIO_RESUME_MAX_DELAY_MS = 250;
 
 function snapToAllowedMinutes(value: number): number {
     if (!Number.isFinite(value)) return 15;
@@ -128,6 +133,7 @@ const settings = definePluginSettings({
             }
             if (clamped === 0) {
                 clearPreviewTimers();
+                waitingNotes = undefined;
             }
         }
     },
@@ -187,6 +193,7 @@ type PendingAction = {
     channelId: string;
     channelName: string;
     wasMuted: boolean;
+    mutedAfterDeafen?: boolean;
 };
 
 let pendingAction: PendingAction | null = null;
@@ -196,8 +203,12 @@ let previousIdleMs: number | null = null;
 let sharedAudioContext: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let audioSuspendTimer: ReturnType<typeof setTimeout> | undefined;
+let resumingAudioContext: AudioContext | undefined;
+let waitingNotes: { notes: Note[]; requestedAt: number; } | undefined;
 let idleReadPending = false;
 let unsubscribeVoiceChanges: (() => void) | undefined;
+let observeVoiceTransition: (() => void) | undefined;
+let voiceContextVersion = 0;
 
 let running = false;
 let generation = 0;
@@ -214,18 +225,16 @@ function isCurrent(token: number) {
 }
 
 function getAudioContext(): AudioContext | null {
+    if (sharedAudioContext && sharedAudioContext.state !== "closed") return sharedAudioContext;
+    let context: AudioContext | undefined;
     try {
-        if (!sharedAudioContext || sharedAudioContext.state === "closed") {
-            sharedAudioContext = new AudioContext();
-            masterGain = sharedAudioContext.createGain();
-            masterGain.connect(sharedAudioContext.destination);
-        }
-        if (sharedAudioContext.state === "suspended") {
-            sharedAudioContext.resume().catch(() => {});
-        }
-        masterGain?.gain.setValueAtTime(getVolumePercent() / 100, sharedAudioContext.currentTime);
-        return sharedAudioContext;
+        context = new AudioContext();
+        const gain = context.createGain();
+        gain.connect(context.destination);
+        masterGain = gain;
+        return sharedAudioContext = context;
     } catch {
+        context?.close().catch(() => {});
         return null;
     }
 }
@@ -284,15 +293,44 @@ function playNotes(notes: Note[]) {
     if (!isSoundEnabled()) return;
 
     const ctx = getAudioContext();
-    const gain = masterGain;
-    if (!ctx || !gain) return;
+    if (!ctx) return;
+    if (ctx.state === "running") {
+        waitingNotes = undefined;
+        resetAudioSuspendTimer(ctx);
+        scheduleNotes(ctx, notes);
+        return;
+    }
+
+    waitingNotes = { notes, requestedAt: performance.now() };
+    if (resumingAudioContext === ctx) return;
+    resumingAudioContext = ctx;
+    void ctx.resume().then(() => {
+        if (sharedAudioContext !== ctx || ctx.state !== "running") return;
+        resetAudioSuspendTimer(ctx);
+        const pending = waitingNotes;
+        if (pending && isSoundEnabled() && performance.now() - pending.requestedAt <= AUDIO_RESUME_MAX_DELAY_MS) {
+            scheduleNotes(ctx, pending.notes);
+        }
+    }).catch(() => {}).finally(() => {
+        if (resumingAudioContext !== ctx) return;
+        resumingAudioContext = undefined;
+        waitingNotes = undefined;
+    });
+}
+
+function resetAudioSuspendTimer(ctx: AudioContext) {
     clearTimeout(audioSuspendTimer);
     audioSuspendTimer = setTimeout(() => {
         if (ctx.state === "running") ctx.suspend().catch(() => {});
     }, 10000);
+}
 
+function scheduleNotes(ctx: AudioContext, notes: Note[]) {
+    const gain = masterGain;
+    if (!gain) return;
     try {
         const now = ctx.currentTime;
+        gain.gain.setValueAtTime(getVolumePercent() / 100, now);
         for (const [frequency, harmonic, duration, offset = 0] of notes) {
             playWarmHarmonicNote(ctx, now + offset, frequency, harmonic, duration, gain);
         }
@@ -363,32 +401,81 @@ async function getSystemIdleMs(): Promise<number | null> {
     return seconds === null ? null : seconds * 1000;
 }
 
-async function invokeAndVerify(token: number, invoke: () => unknown, check: () => boolean, timeoutMs = 1500): Promise<boolean> {
-    if (!isCurrent(token)) return false;
+async function invokeAndVerify(
+    token: number,
+    action: PendingAction,
+    invoke: () => unknown,
+    restoring: boolean,
+    onVerified: () => void
+): Promise<"verified" | "failed" | "cancelled"> {
+    if (!isCurrent(token)) return "cancelled";
+
+    let progress: boolean[] = [];
+    let cancelled = false;
+    const observe = () => {
+        if (cancelled) return;
+        try {
+            const next = readVoiceProgress(action, restoring);
+            // Once a store reaches the target, going back invalidates this operation.
+            if (!next || progress.some((reached, i) => reached && !next[i])) {
+                cancelled = true;
+                return;
+            }
+            progress = next;
+        } catch {
+            cancelled = true;
+        }
+    };
+
+    observeVoiceTransition = observe;
     try {
+        observe();
+        if (cancelled || progress.some(Boolean)) return "cancelled";
+
         let completed = false;
         let rejected = false;
         Promise.resolve(invoke()).then(() => { completed = true; }, () => { rejected = true; });
+        const timeoutMs = action.kind === "disconnect" ? 5000 : 1500;
         const deadline = performance.now() + timeoutMs;
-        while (isCurrent(token) && !rejected && performance.now() <= deadline) {
-            if (completed && check()) return true;
+        while (isCurrent(token) && !cancelled && !rejected && performance.now() <= deadline) {
+            observe();
+            if (!cancelled && completed && progress.every(Boolean)) {
+                onVerified();
+                return "verified";
+            }
             await sleep(50);
         }
     } catch {
         // Never report or restore an unverified action.
+    } finally {
+        if (observeVoiceTransition === observe) observeVoiceTransition = undefined;
     }
-    return false;
+    return cancelled || !isCurrent(token) ? "cancelled" : "failed";
 }
 
 function currentVoiceId() {
     return SelectedChannelStore.getVoiceChannelId();
 }
 
-function hasRejoined(channelId: string): boolean {
-    const userId = UserStore?.getCurrentUser()?.id;
-    return Boolean(userId
-        && currentVoiceId() === channelId
-        && VoiceStateStore?.getVoiceStateForChannel(channelId, userId)?.channelId === channelId);
+function readVoiceProgress(action: PendingAction, restoring: boolean): boolean[] | null {
+    if (UserStore.getCurrentUser()?.id !== action.userId) return null;
+    const channelId = currentVoiceId();
+    if (action.kind === "disconnect") {
+        if (channelId && channelId !== action.channelId) return null;
+        // Discord may update the selection and voice membership in either order.
+        const inVoice = VoiceStateStore.getVoiceStateForChannel(action.channelId, action.userId)?.channelId === action.channelId;
+        return [Boolean(channelId) === restoring, inVoice === restoring];
+    }
+    if (channelId !== action.channelId) return null;
+
+    const muted = MediaEngineStore.isSelfMute?.();
+    const deafened = MediaEngineStore.isSelfDeaf?.();
+    if (typeof muted !== "boolean" || typeof deafened !== "boolean") return null;
+    if (action.kind === "mute") return deafened ? null : [muted !== restoring];
+    if (restoring) return deafened && muted !== action.mutedAfterDeafen ? null : [!deafened];
+    if (!deafened) return muted === action.wasMuted ? [false] : null;
+    action.mutedAfterDeafen ??= muted;
+    return muted === action.mutedAfterDeafen ? [true] : null;
 }
 
 function closeReturnModal() {
@@ -413,14 +500,15 @@ function matchesVoiceState(action: PendingAction): boolean {
     if (action.kind === "mute") {
         return MediaEngineStore.isSelfMute?.() === true && MediaEngineStore.isSelfDeaf?.() === false;
     }
-    return MediaEngineStore.isSelfDeaf?.() === true;
+    return MediaEngineStore.isSelfDeaf?.() === true
+        && MediaEngineStore.isSelfMute?.() === action.mutedAfterDeafen;
 }
 
 function getRejoinFailure(channelId: string): string | null {
     try {
         const channel = ChannelStore?.getChannel?.(channelId);
         if (!channel) return "The channel no longer exists or cannot be accessed.";
-        if (channel.type !== 2) return "Automatic rejoin is supported only for server voice channels.";
+        if (channel.type !== ChannelType.GUILD_VOICE) return "Automatic rejoin is supported only for server voice channels.";
         if (typeof ChannelActions?.selectVoiceChannel !== "function") return "Rejoin is unavailable on this client.";
         if (typeof PermissionStore?.can !== "function") return "Channel permissions could not be verified.";
         if (PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel) !== true
@@ -451,8 +539,7 @@ function needsAfkAction(action: string, channelId: string | undefined | null): b
                     && typeof MediaEngineStore.isSelfMute?.() === "boolean"
                     && typeof MediaEngineActions.toggleSelfDeaf === "function";
             case "disconnect":
-                return typeof ChannelActions?.disconnect === "function"
-                    || typeof ChannelActions?.selectVoiceChannel === "function";
+                return typeof DisconnectActions?.disconnect === "function";
             default:
                 return false;
         }
@@ -513,33 +600,33 @@ export default definePlugin({
                     notifyRejoinUnavailable(action.channelName, failure);
                     return;
                 }
-                const ok = await invokeAndVerify(token,
+                const result = await invokeAndVerify(token, action,
                     () => ChannelActions.selectVoiceChannel(action.channelId),
-                    () => UserStore?.getCurrentUser()?.id === action.userId && hasRejoined(action.channelId), 5000);
-                if (!isCurrent(token)) return;
-                if (ok) showToast({ text: `SmartAFK: Welcome back! Rejoined ${action.channelName}.` });
-                else notifyRejoinUnavailable(action.channelName, "The connection could not be verified.");
+                    true, () => showToast({ text: `SmartAFK: Welcome back! Rejoined ${action.channelName}.` }));
+                if (isCurrent(token) && result === "failed") {
+                    notifyRejoinUnavailable(action.channelName, "The connection could not be verified.");
+                }
                 return;
             }
 
             if (!settings.store.autoRestoreOnReturn) return;
             if (action.kind === "mute") {
-                const ok = await invokeAndVerify(token,
+                const result = await invokeAndVerify(token, action,
                     () => MediaEngineActions.toggleSelfMute(),
-                    () => UserStore?.getCurrentUser()?.id === action.userId && currentVoiceId() === action.channelId && MediaEngineStore.isSelfMute?.() === false);
-                if (isCurrent(token)) {
-                    showToast(ok ? { text: "SmartAFK: Welcome back! Mute removed." } : { text: "SmartAFK: Unmute could not be verified.", variant: "critical" });
+                    true, () => showToast({ text: "SmartAFK: Welcome back! Mute removed." }));
+                if (isCurrent(token) && result === "failed") {
+                    showToast({ text: "SmartAFK: Unmute could not be verified.", variant: "critical" });
                 }
                 return;
             }
 
             // Do not risk briefly opening a microphone that was manually muted.
             if (action.wasMuted) return;
-            const ok = await invokeAndVerify(token,
+            const result = await invokeAndVerify(token, action,
                 () => MediaEngineActions.toggleSelfDeaf(),
-                () => UserStore?.getCurrentUser()?.id === action.userId && currentVoiceId() === action.channelId && MediaEngineStore.isSelfDeaf?.() === false);
-            if (isCurrent(token)) {
-                showToast(ok ? { text: "SmartAFK: Welcome back! Deafen removed." } : { text: "SmartAFK: Undeafen could not be verified.", variant: "critical" });
+                true, () => showToast({ text: "SmartAFK: Welcome back! Deafen removed." }));
+            if (isCurrent(token) && result === "failed") {
+                showToast({ text: "SmartAFK: Undeafen could not be verified.", variant: "critical" });
             }
         } catch {
             if (isCurrent(token)) showToast({ text: "SmartAFK: Return action could not be verified.", variant: "critical" });
@@ -634,8 +721,17 @@ export default definePlugin({
             return 1000;
         }
 
+        const contextVersion = voiceContextVersion;
+        const userBeforeRead = UserStore.getCurrentUser()?.id;
+        const channelBeforeRead = currentVoiceId();
         const idleMs = await getSystemIdleMs();
         if (!isCurrent(token)) return 1000;
+        if (contextVersion !== voiceContextVersion
+            || userBeforeRead !== UserStore.getCurrentUser()?.id
+            || channelBeforeRead !== currentVoiceId()) {
+            lastNormalCountdownSecond = null;
+            return 1000;
+        }
         this.syncManualOverrides();
         if (isConfirmationModalOpen && !pendingAction) closeReturnModal();
 
@@ -684,7 +780,6 @@ export default definePlugin({
             return remainingWholeSec <= FAST_COUNTDOWN_LAST_SECONDS ? 250 : remainingWholeSec <= countdownSec ? 500 : 1000;
         }
 
-        triggeredForCurrentIdle = true;
         lastNormalCountdownSecond = null;
         if (!isCurrent(token) || currentVoiceId() !== channelId || !needsAfkAction(action, channelId)) return 1000;
         if (action !== "mute" && action !== "deafen" && action !== "disconnect") return 1000;
@@ -698,20 +793,18 @@ export default definePlugin({
             channelName: action === "disconnect" ? ChannelStore?.getChannel?.(channelId)?.name || "Unknown Channel" : "",
             wasMuted: action === "deafen" && MediaEngineStore.isSelfMute?.() === true
         };
-        const ok = await invokeAndVerify(token, () => {
+        const result = await invokeAndVerify(token, target, () => {
+            triggeredForCurrentIdle = true;
             if (action === "mute") return MediaEngineActions.toggleSelfMute();
             if (action === "deafen") return MediaEngineActions.toggleSelfDeaf();
-            if (typeof ChannelActions?.disconnect === "function") return ChannelActions.disconnect();
-            return ChannelActions.selectVoiceChannel(null);
-        }, () => matchesVoiceState(target), action === "disconnect" ? 5000 : 1500);
+            return DisconnectActions.disconnect();
+        }, false, () => { pendingAction = target; });
 
         if (!isCurrent(token)) return 1000;
-        if (!ok) {
+        if (result === "failed") {
             showToast({ text: "SmartAFK: AFK action could not be verified.", variant: "critical" });
-            return 1000;
         }
-        if (!matchesVoiceState(target)) return 1000;
-        pendingAction = target;
+        if (pendingAction !== target) return 1000;
         const verb = action === "mute" ? "Muted" : action === "deafen" ? "Deafened" : "Disconnected";
         showToast({ text: `SmartAFK: ${verb} after ${timeLabel} of inactivity.` });
         if (isSoundEnabled()) playActionTriggeredSound();
@@ -720,7 +813,10 @@ export default definePlugin({
 
     start() {
         if (running) return;
-        running = true;
+        const stores = [SelectedChannelStore, MediaEngineStore, VoiceStateStore, UserStore];
+        if (stores.some(store => !store)) throw new Error("Discord voice stores are unavailable.");
+        let lastUserId = UserStore.getCurrentUser()?.id;
+        let lastChannelId = currentVoiceId();
         idleUnavailableNotified = false;
         const token = ++generation;
         previousIdleMs = null;
@@ -729,26 +825,51 @@ export default definePlugin({
         lastNormalCountdownSecond = null;
         isConfirmationModalOpen = false;
         isRestoring = false;
-        window.addEventListener("focus", stopTaskbarFlash);
-
-        const stores = [SelectedChannelStore, MediaEngineStore, VoiceStateStore, UserStore].filter(Boolean);
         const onVoiceChange = () => {
-            if (!isCurrent(token) || !pendingAction) return;
+            if (!isCurrent(token)) return;
+            observeVoiceTransition?.();
+            try {
+                const userId = UserStore.getCurrentUser()?.id;
+                const channelId = currentVoiceId();
+                if (userId !== lastUserId || channelId !== lastChannelId) {
+                    voiceContextVersion++;
+                    lastUserId = userId;
+                    lastChannelId = channelId;
+                }
+            } catch {
+                voiceContextVersion++;
+            }
             this.syncManualOverrides();
-            if (!pendingAction) closeReturnModal();
-        };
-        for (const store of stores) store.addChangeListener(onVoiceChange);
-        unsubscribeVoiceChanges = () => {
-            for (const store of stores) store.removeChangeListener(onVoiceChange);
+            if (isConfirmationModalOpen && !pendingAction) closeReturnModal();
         };
 
+        const subscribed: typeof stores = [];
+        unsubscribeVoiceChanges = () => {
+            for (const store of subscribed) store.removeChangeListener(onVoiceChange);
+        };
+        try {
+            for (const store of stores) {
+                store.addChangeListener(onVoiceChange);
+                subscribed.push(store);
+            }
+            window.addEventListener("focus", stopTaskbarFlash);
+        } catch (error) {
+            unsubscribeVoiceChanges();
+            unsubscribeVoiceChanges = undefined;
+            throw error;
+        }
+        running = true;
+
+        let pollFailed = false;
         const tick = async () => {
             if (!isCurrent(token)) return;
             let delay = 1000;
             try {
                 delay = await this.checkIdleStatus(token);
-            } catch {
-                // A missing Discord store must not trigger an AFK action.
+                pollFailed = false;
+            } catch (error) {
+                if (isCurrent(token) && !pollFailed) logger.warn("Could not check the voice state.", error);
+                pollFailed = true;
                 delay = 5000;
             }
             if (isCurrent(token)) checkTimer = setTimeout(tick, delay);
@@ -767,8 +888,11 @@ export default definePlugin({
         clearPreviewTimers();
         unsubscribeVoiceChanges?.();
         unsubscribeVoiceChanges = undefined;
+        observeVoiceTransition = undefined;
         clearTimeout(audioSuspendTimer);
         audioSuspendTimer = undefined;
+        waitingNotes = undefined;
+        resumingAudioContext = undefined;
 
         if (sharedAudioContext && sharedAudioContext.state !== "closed") {
             sharedAudioContext.close().catch(() => {});
