@@ -24,21 +24,20 @@ import { getIntlMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { FluxDispatcher, Menu, showToast, UserGuildSettingsStore } from "@webpack/common";
+import { FluxDispatcher, Menu, showToast, SortedGuildStore, UserGuildSettingsStore } from "@webpack/common";
 import { ReactNode } from "react";
 
 import FolderSideBar from "./FolderSideBar";
 import { GuildFolder } from "@vencord/discord-types";
 import { UserNotificationSetting } from "@vencord/discord-types/enums";
+import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 
 enum FolderIconDisplay {
     Never,
     Always,
     MoreThanOneFolderExpanded
 }
-
 export const ExpandedGuildFolderStore = findStoreLazy("ExpandedGuildFolderStore");
-export const SortedGuildStore = findStoreLazy("SortedGuildStore");
 const FolderUtils = findByPropsLazy("move", "toggleGuildFolderExpand");
 const { updateGuildNotificationSettings } = findByPropsLazy("updateGuildNotificationSettings");
 
@@ -143,9 +142,23 @@ const IS_BETTER_FOLDERS_VAR = "typeof isBetterFolders!=='undefined'?isBetterFold
 const BETTER_FOLDERS_EXPANDED_IDS_VAR = "typeof betterFoldersExpandedIds!=='undefined'?betterFoldersExpandedIds:arguments[0]?.betterFoldersExpandedIds";
 const GRID_STYLE_NAME = "vc-betterFolders-sidebar-grid";
 
-const notificationSettingsContext = (children, props) => {
-    if (props.folderId) {
-        const folder: GuildFolder = SortedGuildStore.getGuildFolderById(props.folderId);
+const muteFolder = (muteValue: boolean, folder: GuildFolder) => {
+    let guildsMuted = 0;
+    folder.guildIds.forEach(guildId => {
+        if (UserGuildSettingsStore.isMuted(guildId) !== muteValue) {
+            updateGuildNotificationSettings(guildId, { muted: muteValue });
+            guildsMuted += 1;
+        };
+    });
+    showToast({
+        text: `${muteValue ? 'Muted' : 'Unmuted'} ${guildsMuted} servers in ${folder.folderName ?? "1 folder"}`,
+        variant: guildsMuted > 0 ? "success" : "default"
+    });
+};
+
+const notificationSettingsContext: NavContextMenuPatchCallback = (children, { folderId }) => {
+    if (folderId) {
+        const folder: GuildFolder = SortedGuildStore.getGuildFolderById(folderId);
 
         children.push(
             <Menu.MenuSeparator />,
@@ -155,19 +168,7 @@ const notificationSettingsContext = (children, props) => {
                 <Menu.MenuItem
                     id="vc-folderNotifications-muteFolder"
                     label="Mute Folder"
-                    action={() => {
-                        let guildsMuted = 0;
-                        folder.guildIds.forEach(guildId => {
-                            if (!UserGuildSettingsStore.isMuted(guildId)) {
-                                updateGuildNotificationSettings(guildId, { muted: true });
-                                guildsMuted += 1;
-                            };
-                        });
-                        showToast({
-                            text: `Muted ${guildsMuted} servers in ${folder.folderName ?? "1 folder"}`,
-                            variant: guildsMuted > 0 ? "success" : "default"
-                        });
-                    }}
+                    action={() => { muteFolder(true, folder); }}
                 />
             );
         };
@@ -176,19 +177,7 @@ const notificationSettingsContext = (children, props) => {
                 <Menu.MenuItem
                     id="vc-folderNotifications-unmuteFolder"
                     label="Unmute Folder"
-                    action={() => {
-                        let guildsUnmuted = 0;
-                        folder.guildIds.forEach(guildId => {
-                            if (UserGuildSettingsStore.isMuted(guildId)) {
-                                updateGuildNotificationSettings(guildId, { muted: false });
-                                guildsUnmuted += 1;
-                            };
-                        });
-                        showToast({
-                            text: `Unmuted ${guildsUnmuted} servers in ${folder.folderName ?? "1 folder"}`,
-                            variant: guildsUnmuted > 0 ? "success" : "default"
-                        });
-                    }}
+                    action={() => { muteFolder(false, folder); }}
                 />
             );
         }

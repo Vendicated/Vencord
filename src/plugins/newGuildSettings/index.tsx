@@ -93,12 +93,8 @@ const makeContextMenuPatch: (shouldAddIcon: boolean) => NavContextMenuPatchCallb
             icon={shouldAddIcon ? CogWheel : void 0}
             leadingAccessory={shouldAddIcon ? { type: "icon", icon: CogWheel } : void 0}
             action={() => {
-                let guildsChanged = 0;
-                guildIds.forEach(id => {
-                    applyDefaultSettings(id);
-                    guildsChanged += 1;
-                });
-                showToast({ text: guildsChanged > 1 ? `Applied NewGuildSettings to ${guildsChanged} servers` : "Applied NewGuildSettings", variant: "success" });
+                guildIds.forEach(id => { applyDefaultSettings(id); });
+                showToast({ text: guildIds.length > 1 ? `Applied NewGuildSettings to ${guildIds.length} servers` : "Applied NewGuildSettings", variant: "success" });
             }}
         />
     );
