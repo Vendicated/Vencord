@@ -155,7 +155,7 @@ const muteFolder = (muteValue: boolean, folder: GuildFolder) => {
     });
 };
 
-const notificationSettingsContext: NavContextMenuPatchCallback = (children, { folderId }: { folderId: number; }) => {
+const notificationSettingsContext: NavContextMenuPatchCallback = (children, { folderId }: { folderId?: number; }) => {
     if (folderId) {
         const folder: GuildFolder = SortedGuildStore.getGuildFolderById(folderId);
 
