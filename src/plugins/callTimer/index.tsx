@@ -58,13 +58,6 @@ function useConnectedAt(channelId: string | null | undefined, userId?: string) {
     return connectedAt ? connectedAt * 1000 : null;
 }
 
-const UserTimer = ErrorBoundary.wrap(({ channelId, userId }: { channelId: string | null; userId: string; }) => {
-    const connectedAt = useConnectedAt(channelId, userId);
-    if (!connectedAt) return null;
-
-    return <ActivityTimer entry={{ start: connectedAt }} textColor="text-voice-connected" />;
-}, { noop: true });
-
 export default definePlugin({
     name: "CallTimer",
     description: "Adds a timer to vcs",
@@ -86,11 +79,11 @@ export default definePlugin({
         },
         // Add a timer to the icons of each user in voice channel lists
         {
-            find: ',"ring")',
+            find: "#{intl::GUEST_NAME_SUFFIX})]",
             predicate: () => settings.store.showForAllUsers,
             replacement: {
-                match: /(\i)\.push\(.{0,300}?stopRinging\((\i),\[(\i)\.id\]\).{0,300}?"ring"\)\)/,
-                replace: "$&,$1.push($self.renderUserTimer({ channelId: $2, userId: $3.id }))"
+                match: /(\i)\.push\((\(0,\i\.jsx\)).{0,250}?stopRinging\((\i),\[(\i)\.id\]\).{0,200}?"ring"\)\)/,
+                replace: '$&,$1.push($2($self.renderUserTimer,{ channelId: $3, userId: $4.id },"vc-call-timer"))'
             }
         }
     ],
@@ -107,7 +100,10 @@ export default definePlugin({
         );
     }, { noop: true }),
 
-    renderUserTimer({ channelId, userId }: { channelId: string | null; userId: string; }) {
-        return <UserTimer key="vc-call-timer" channelId={channelId} userId={userId} />;
-    },
+    renderUserTimer: ErrorBoundary.wrap(({ channelId, userId }: { channelId: string | null; userId: string; }) => {
+        const connectedAt = useConnectedAt(channelId, userId);
+        if (!connectedAt) return null;
+
+        return <ActivityTimer entry={{ start: connectedAt }} textColor="text-voice-connected" />;
+    }, { noop: true }),
 });
