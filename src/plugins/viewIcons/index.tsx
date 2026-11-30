@@ -286,7 +286,7 @@ export default definePlugin({
                 replace: "null!=($1&&=$self.openAvatar.bind(undefined,$2.src))",
             }
         },
-        // User Editor
+        // Avatar editor context used in the Profile Editor this passes user & guildId to the context
         {
             find: '"avatar-edit-context"',
             replacement: {
