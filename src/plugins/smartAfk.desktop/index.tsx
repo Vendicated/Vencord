@@ -4,15 +4,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { definePluginSettings } from "@api/Settings";
-import { Button } from "@components/Button";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import { sleep } from "@utils/misc";
-import definePlugin, { OptionType, type PluginNative } from "@utils/types";
+import definePlugin, { type PluginNative } from "@utils/types";
 import { ChannelType } from "@vencord/discord-types/enums";
 import { findByPropsLazy } from "@webpack";
 import { ChannelStore, closeModal, ConfirmModal, MediaEngineStore, openModal, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, UserStore, VoiceStateStore } from "@webpack/common";
+
+import { clearPreviewTimers, getValidatedDurations, isSoundEnabled, playAlert, settings } from "./settings";
+import { closeAudio } from "./sounds";
 
 const MediaEngineActions = findByPropsLazy("toggleSelfMute", "toggleSelfDeaf");
 const DisconnectActions = findByPropsLazy("selectVoiceChannel", "disconnect");
@@ -22,170 +23,7 @@ const logger = new Logger("SmartAFK");
 
 const Native = VencordNative.pluginHelpers.SmartAFK as PluginNative<typeof import("./native")>;
 
-const ALLOWED_IDLE_MINUTES = [5, 10, 15, 20, 25, 30];
-const COUNTDOWN_MIN_SECONDS = 15;
-const COUNTDOWN_MAX_SECONDS = 30;
 const FAST_COUNTDOWN_LAST_SECONDS = 5;
-const AUDIO_RESUME_MAX_DELAY_MS = 250;
-
-function snapToAllowedMinutes(value: number): number {
-    if (!Number.isFinite(value)) return 15;
-    let closest = ALLOWED_IDLE_MINUTES[0];
-    for (const minutes of ALLOWED_IDLE_MINUTES) {
-        if (Math.abs(value - minutes) < Math.abs(value - closest)) {
-            closest = minutes;
-        }
-    }
-    return closest;
-}
-
-function snapToStep(value: number, min: number, max: number, step: number): number {
-    if (!Number.isFinite(value)) return min;
-    const snapped = Math.round(value / step) * step;
-    return Math.max(min, Math.min(max, snapped));
-}
-
-function getVolumePercent(): number {
-    const raw = Number(settings.store.soundVolume);
-    return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 80;
-}
-
-function isSoundEnabled(): boolean {
-    return getVolumePercent() > 0;
-}
-
-let previewTimers: ReturnType<typeof setTimeout>[] = [];
-
-function clearPreviewTimers() {
-    for (const timer of previewTimers) clearTimeout(timer);
-    previewTimers = [];
-}
-
-function playCountdownPreviewSequence() {
-    clearPreviewTimers();
-    if (!isSoundEnabled()) {
-        showToast({ text: "SmartAFK: Sound volume is at 0% (Off). Increase volume to 1% or higher to enable sounds." });
-        return;
-    }
-
-    playNormalCountdownTick();
-    previewTimers = [
-        setTimeout(playNormalCountdownTick, 650),
-        setTimeout(playFastCountdownTick, 1300),
-        setTimeout(playFastCountdownTick, 1550),
-        setTimeout(playFastCountdownTick, 1800),
-        setTimeout(playActionTriggeredSound, 2150)
-    ];
-}
-
-const settings = definePluginSettings({
-    idleDuration: {
-        type: OptionType.SLIDER,
-        description: "Inactivity duration before triggering the AFK action (5–30 minutes)",
-        markers: ALLOWED_IDLE_MINUTES,
-        stickToMarkers: true,
-        default: 15,
-        componentProps: {
-            onValueRender: (v: number) => `${snapToAllowedMinutes(v)} mins`
-        },
-        onChange(newValue: number) {
-            const snapped = snapToAllowedMinutes(newValue);
-            if (settings.store.idleDuration !== snapped) {
-                settings.store.idleDuration = snapped;
-            }
-        }
-    },
-    countdownSoundSeconds: {
-        type: OptionType.SLIDER,
-        description: "How many seconds before going AFK the countdown reminder starts (minimum 15s, up to 30s; final 5s speed up automatically)",
-        markers: [15, 20, 25, 30],
-        stickToMarkers: true,
-        default: 15,
-        componentProps: {
-            onValueRender: (v: number) => snapToStep(v, COUNTDOWN_MIN_SECONDS, COUNTDOWN_MAX_SECONDS, 5) + "s"
-        },
-        onChange(newValue: number) {
-            const snappedCountdown = snapToStep(newValue, COUNTDOWN_MIN_SECONDS, COUNTDOWN_MAX_SECONDS, 5);
-            if (settings.store.countdownSoundSeconds !== snappedCountdown) {
-                settings.store.countdownSoundSeconds = snappedCountdown;
-            }
-        }
-    },
-    soundVolume: {
-        type: OptionType.SLIDER,
-        description: "Master volume for countdown and return alert sounds (0% disables all sounds; 1% to 100% enables them)",
-        markers: [0, 25, 50, 75, 100],
-        stickToMarkers: false,
-        default: 80,
-        componentProps: {
-            onValueRender: (v: number) => {
-                const vol = Math.max(0, Math.min(100, Math.round(v)));
-                return vol === 0 ? "0% (Off)" : vol + "%";
-            }
-        },
-        onChange(newValue: number) {
-            const clamped = Number.isFinite(newValue) ? Math.max(0, Math.min(100, Math.round(newValue))) : 80;
-            if (settings.store.soundVolume !== clamped) {
-                settings.store.soundVolume = clamped;
-            }
-            if (masterGain && sharedAudioContext) {
-                masterGain.gain.setValueAtTime(clamped / 100, sharedAudioContext.currentTime);
-            }
-            if (clamped === 0) {
-                clearPreviewTimers();
-                waitingNotes = undefined;
-            }
-        }
-    },
-    soundPreview: {
-        type: OptionType.COMPONENT,
-        description: "Preview the balanced countdown and return alert sounds at your selected volume",
-        component: () => (
-            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                <Button onClick={playCountdownPreviewSequence}>
-                    Preview Countdown Sound
-                </Button>
-                <Button
-                    variant="secondary"
-                    onClick={() => {
-                        clearPreviewTimers();
-                        if (!isSoundEnabled()) {
-                            showToast({ text: "SmartAFK: Sound volume is at 0% (Off). Increase volume to 1% or higher to enable sounds." });
-                            return;
-                        }
-                        playReturnAlertChime();
-                    }}
-                >
-                    Preview Return Alert
-                </Button>
-            </div>
-        )
-    },
-    afkAction: {
-        type: OptionType.SELECT,
-        description: "Action to perform when inactive",
-        options: [
-            { label: "Mute Microphone", value: "mute", default: true },
-            { label: "Deafen (Mute Audio & Mic)", value: "deafen" },
-            { label: "Disconnect from Voice Channel", value: "disconnect" }
-        ]
-    },
-    confirmOnReturn: {
-        type: OptionType.BOOLEAN,
-        description: "Show an 'Are you sure?' confirmation dialog upon returning before unmuting, undeafening, or rejoining",
-        default: true,
-    },
-    autoRestoreOnReturn: {
-        type: OptionType.BOOLEAN,
-        description: "Restore audio when you become active again; a previous manual mute requires manual undeafen.",
-        default: true,
-    },
-    autoRejoinOnReturn: {
-        type: OptionType.BOOLEAN,
-        description: "Rejoin the last server voice channel on return, if permissions allow.",
-        default: true,
-    }
-});
 
 type PendingAction = {
     kind: "mute" | "deafen" | "disconnect";
@@ -200,11 +38,6 @@ let pendingAction: PendingAction | null = null;
 let triggeredForCurrentIdle = false;
 let lastNormalCountdownSecond: number | null = null;
 let previousIdleMs: number | null = null;
-let sharedAudioContext: AudioContext | null = null;
-let masterGain: GainNode | null = null;
-let audioSuspendTimer: ReturnType<typeof setTimeout> | undefined;
-let resumingAudioContext: AudioContext | undefined;
-let waitingNotes: { notes: Note[]; requestedAt: number; } | undefined;
 let idleReadPending = false;
 let unsubscribeVoiceChanges: (() => void) | undefined;
 let observeVoiceTransition: (() => void) | undefined;
@@ -222,142 +55,6 @@ let idleUnavailableNotified = false;
 
 function isCurrent(token: number) {
     return running && generation === token;
-}
-
-function getAudioContext(): AudioContext | null {
-    if (sharedAudioContext && sharedAudioContext.state !== "closed") return sharedAudioContext;
-    let context: AudioContext | undefined;
-    try {
-        context = new AudioContext();
-        const gain = context.createGain();
-        gain.connect(context.destination);
-        masterGain = gain;
-        return sharedAudioContext = context;
-    } catch {
-        context?.close().catch(() => {});
-        return null;
-    }
-}
-
-function playWarmHarmonicNote(
-    ctx: AudioContext,
-    startTime: number,
-    baseFreq: number,
-    harmonicRatio: number,
-    durationSec: number,
-    destination: GainNode
-) {
-    const peakGain = 0.22;
-
-    const mainOsc = ctx.createOscillator();
-    const mainGain = ctx.createGain();
-    mainOsc.type = "sine";
-    mainOsc.frequency.setValueAtTime(baseFreq * 0.992, startTime);
-    mainOsc.frequency.exponentialRampToValueAtTime(baseFreq, startTime + 0.025);
-
-    mainGain.gain.setValueAtTime(0.0001, startTime);
-    mainGain.gain.exponentialRampToValueAtTime(peakGain, startTime + 0.014);
-    mainGain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
-
-    mainOsc.connect(mainGain);
-    mainGain.connect(destination);
-    mainOsc.onended = () => {
-        mainOsc.disconnect();
-        mainGain.disconnect();
-    };
-    mainOsc.start(startTime);
-    mainOsc.stop(startTime + durationSec + 0.01);
-
-    const overtoneOsc = ctx.createOscillator();
-    const overtoneGain = ctx.createGain();
-    overtoneOsc.type = "sine";
-    overtoneOsc.frequency.setValueAtTime(baseFreq * harmonicRatio, startTime);
-
-    overtoneGain.gain.setValueAtTime(0.0001, startTime);
-    overtoneGain.gain.exponentialRampToValueAtTime(Math.max(0.001, peakGain * 0.18), startTime + 0.01);
-    overtoneGain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec * 0.65);
-
-    overtoneOsc.connect(overtoneGain);
-    overtoneGain.connect(destination);
-    overtoneOsc.onended = () => {
-        overtoneOsc.disconnect();
-        overtoneGain.disconnect();
-    };
-    overtoneOsc.start(startTime);
-    overtoneOsc.stop(startTime + durationSec * 0.65 + 0.01);
-}
-
-type Note = [frequency: number, harmonic: number, duration: number, offset?: number];
-
-function playNotes(notes: Note[]) {
-    if (!isSoundEnabled()) return;
-
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === "running") {
-        waitingNotes = undefined;
-        resetAudioSuspendTimer(ctx);
-        scheduleNotes(ctx, notes);
-        return;
-    }
-
-    waitingNotes = { notes, requestedAt: performance.now() };
-    if (resumingAudioContext === ctx) return;
-    resumingAudioContext = ctx;
-    void ctx.resume().then(() => {
-        if (sharedAudioContext !== ctx || ctx.state !== "running") return;
-        resetAudioSuspendTimer(ctx);
-        const pending = waitingNotes;
-        if (pending && isSoundEnabled() && performance.now() - pending.requestedAt <= AUDIO_RESUME_MAX_DELAY_MS) {
-            scheduleNotes(ctx, pending.notes);
-        }
-    }).catch(() => {}).finally(() => {
-        if (resumingAudioContext !== ctx) return;
-        resumingAudioContext = undefined;
-        waitingNotes = undefined;
-    });
-}
-
-function resetAudioSuspendTimer(ctx: AudioContext) {
-    clearTimeout(audioSuspendTimer);
-    audioSuspendTimer = setTimeout(() => {
-        if (ctx.state === "running") ctx.suspend().catch(() => {});
-    }, 10000);
-}
-
-function scheduleNotes(ctx: AudioContext, notes: Note[]) {
-    const gain = masterGain;
-    if (!gain) return;
-    try {
-        const now = ctx.currentTime;
-        gain.gain.setValueAtTime(getVolumePercent() / 100, now);
-        for (const [frequency, harmonic, duration, offset = 0] of notes) {
-            playWarmHarmonicNote(ctx, now + offset, frequency, harmonic, duration, gain);
-        }
-    } catch {
-        // Audio failure must not interrupt voice actions.
-    }
-}
-
-function playNormalCountdownTick() {
-    playNotes([[587.33, 2, 0.17]]);
-}
-
-function playFastCountdownTick() {
-    playNotes([[659.25, 1.5, 0.13]]);
-}
-
-function playActionTriggeredSound() {
-    playNotes([[659.25, 1.5, 0.22], [440, 2, 0.32, 0.13]]);
-}
-
-function playReturnAlertChime() {
-    playNotes([
-        [440, 1.5, 0.24],
-        [554.37, 1.5, 0.24, 0.095],
-        [659.25, 1.5, 0.24, 0.19],
-        [880, 1.5, 0.42, 0.285]
-    ]);
 }
 
 function setTaskbarFlash(flag: boolean) {
@@ -552,27 +249,11 @@ function hasActivityResumed(idleMs: number, previous: number | null): boolean {
     return idleMs < 1500 || (previous !== null && idleMs < previous);
 }
 
-function getValidatedDurations() {
-    const idleMinutes = snapToAllowedMinutes(Number(settings.store.idleDuration) || 15);
-    const countdownSec = snapToStep(
-        Number(settings.store.countdownSoundSeconds) || COUNTDOWN_MIN_SECONDS,
-        COUNTDOWN_MIN_SECONDS,
-        COUNTDOWN_MAX_SECONDS,
-        5
-    );
-
-    const idleSeconds = Math.round(idleMinutes * 60);
-    return {
-        thresholdMs: idleSeconds * 1000,
-        countdownSec: Math.min(countdownSec, idleSeconds),
-        timeLabel: `${idleMinutes} minutes`
-    };
-}
-
 export default definePlugin({
     name: "SmartAFK",
     description: "Mutes, deafens or disconnects you from voice after system inactivity, with optional restoration on return.",
     authors: [Devs.tazo, Devs.Dashno],
+    tags: ["Voice", "Activity"],
     settings,
 
     syncManualOverrides() {
@@ -665,7 +346,7 @@ export default definePlugin({
 
         if (!settings.store.confirmOnReturn) {
             startTaskbarFlash();
-            if (isSoundEnabled()) playReturnAlertChime();
+            playAlert("returned");
             void this.executeReturnActions(token);
             return;
         }
@@ -704,7 +385,7 @@ export default definePlugin({
             });
             if (isConfirmationModalOpen) {
                 startTaskbarFlash();
-                if (isSoundEnabled()) playReturnAlertChime();
+                playAlert("returned");
             }
         } catch {
             finish(false);
@@ -769,10 +450,10 @@ export default definePlugin({
             if (isSoundEnabled() && remainingWholeSec <= countdownSec) {
                 if (remainingWholeSec <= FAST_COUNTDOWN_LAST_SECONDS) {
                     lastNormalCountdownSecond = null;
-                    playFastCountdownTick();
+                    playAlert("fastTick");
                 } else if (remainingWholeSec !== lastNormalCountdownSecond) {
                     lastNormalCountdownSecond = remainingWholeSec;
-                    playNormalCountdownTick();
+                    playAlert("tick");
                 }
             } else {
                 lastNormalCountdownSecond = null;
@@ -807,7 +488,7 @@ export default definePlugin({
         if (pendingAction !== target) return 1000;
         const verb = action === "mute" ? "Muted" : action === "deafen" ? "Deafened" : "Disconnected";
         showToast({ text: `SmartAFK: ${verb} after ${timeLabel} of inactivity.` });
-        if (isSoundEnabled()) playActionTriggeredSound();
+        playAlert("action");
         return 500;
     },
 
@@ -889,16 +570,7 @@ export default definePlugin({
         unsubscribeVoiceChanges?.();
         unsubscribeVoiceChanges = undefined;
         observeVoiceTransition = undefined;
-        clearTimeout(audioSuspendTimer);
-        audioSuspendTimer = undefined;
-        waitingNotes = undefined;
-        resumingAudioContext = undefined;
-
-        if (sharedAudioContext && sharedAudioContext.state !== "closed") {
-            sharedAudioContext.close().catch(() => {});
-        }
-        sharedAudioContext = null;
-        masterGain = null;
+        closeAudio();
 
         pendingAction = null;
         closeReturnModal();
