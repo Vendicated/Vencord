@@ -334,11 +334,11 @@ export default definePlugin({
             }
         },
         {
-            find: '["strong","em","u","text","inlineCode","s","spoiler"]',
+            find: "let{ExperimentEmbed",
             predicate: () => settings.store.transformEmojis || settings.store.transformStickers,
             replacement: {
-                match: /\(\{ast:(\i)(?=,inline:\i)/,
-                replace: "({ast:$self.transformAst($1)"
+                match: /\i\?\.ast??\i\?\?\i/,
+                replace: "$self.transformAst($&)"
             }
         },
         {
@@ -525,44 +525,56 @@ export default definePlugin({
             }
             // Filter out sticker links. These are transformed into actual stickers later, so we don't want duplicate links
             if (settings.store.transformStickers) {
-                ast = ast.filter(node => {
-                    const { type, target } = node;
+                ast.forEach(node => {
+                    if (node.type !== "paragraph") return;
 
-                    if (type !== "link") return true;
-                    if (fakeNitroStickerRegex.test(target)) return false;
+                    node.value = node.value.filter(v => {
+                        const { type, value } = v;
 
-                    const gifStickerLinkMatch = target.match(fakeNitroGifStickerRegex);
-                    const isGifStickerLink = gifStickerLinkMatch && StickersStore.getStickerById(gifStickerLinkMatch[1]);
+                        if (type !== "link") return true;
+                        if (fakeNitroStickerRegex.test(value.url)) return false;
 
-                    return !isGifStickerLink;
+                        const gifStickerLinkMatch = value.url.match(fakeNitroGifStickerRegex);
+                        const isGifStickerLink = gifStickerLinkMatch && StickersStore.getStickerById(gifStickerLinkMatch[1]);
+
+                        return !isGifStickerLink;
+                    });
                 });
             }
 
             if (settings.store.transformEmojis) {
-                ast = ast.map(node => {
-                    const { type, target } = node;
+                ast.forEach(node => {
+                    if (node.type !== "paragraph") return;
 
-                    if (type !== "link") return node;
+                    node.value = node.value.map(v => {
+                        const { type, value } = v;
+                        if (type !== "link") return v;
 
-                    const fakeNitroMatch = target.match(fakeNitroEmojiRegex);
-                    if (!fakeNitroMatch) return node;
+                        const fakeNitroMatch = value.url.match(fakeNitroEmojiRegex);
+                        if (!fakeNitroMatch) return v;
 
-                    let url: URL | null = null;
-                    try {
-                        url = new URL(target);
-                    } catch { }
+                        let url: URL | null = null;
+                        try {
+                            url = new URL(value.url);
+                        } catch { }
 
-                    const emojiId = fakeNitroMatch[1];
-                    const emojiName = EmojiStore.getCustomEmojiById(emojiId)?.name ?? url?.searchParams.get("name") ?? "FakeNitroEmoji";
-                    const animated = fakeNitroMatch[2] === "gif" || url?.searchParams.get("animated") === "true";
+                        const id = fakeNitroMatch[1];
+                        const name = EmojiStore.getCustomEmojiById(id)?.name ?? url?.searchParams.get("name") ?? "FakeNitroEmoji";
+                        const animated = fakeNitroMatch[2] === "gif" || url?.searchParams.get("animated") === "true";
 
-                    return {
-                        animated,
-                        emojiId,
-                        name: `:${emojiName}:`,
-                        type: "customEmoji",
-                        fake: true
-                    };
+                        return {
+                            type: "emoji",
+                            value: {
+                                type: "custom",
+                                value: {
+                                    animated,
+                                    name: `:${name}:`,
+                                    id,
+                                    fake: true
+                                },
+                            },
+                        };
+                    });
                 });
             }
         } catch (e) {
