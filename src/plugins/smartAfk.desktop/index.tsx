@@ -344,13 +344,6 @@ export default definePlugin({
             return;
         }
 
-        if (!settings.store.confirmOnReturn) {
-            startTaskbarFlash();
-            playAlert("returned");
-            void this.executeReturnActions(token);
-            return;
-        }
-
         const text = action.kind === "disconnect"
             ? `rejoin ${action.channelName}`
             : action.kind === "mute" ? "unmute your microphone" : "undeafen your audio";

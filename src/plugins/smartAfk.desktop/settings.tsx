@@ -156,19 +156,14 @@ export const settings = definePluginSettings({
             { label: "Disconnect from Voice Channel", value: "disconnect" }
         ]
     },
-    confirmOnReturn: {
-        type: OptionType.BOOLEAN,
-        description: "Ask before unmuting, undeafening, or rejoining when you return.",
-        default: true,
-    },
     autoRestoreOnReturn: {
         type: OptionType.BOOLEAN,
-        description: "Restore audio when you return. If you were already muted, undeafen manually.",
+        description: "Ask to restore audio when you return. If you were already muted, undeafen manually.",
         default: true,
     },
     autoRejoinOnReturn: {
         type: OptionType.BOOLEAN,
-        description: "Rejoin the last server voice channel on return, if permissions allow.",
+        description: "Ask to rejoin your last server voice channel when you return.",
         default: true,
     }
 });
