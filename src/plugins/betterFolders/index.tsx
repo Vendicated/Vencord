@@ -158,7 +158,6 @@ const muteFolder = (muteValue: boolean, folder: GuildFolder) => {
 const notificationSettingsContext: NavContextMenuPatchCallback = (children, { folderId }) => {
     if (folderId) {
         const folder: GuildFolder = SortedGuildStore.getGuildFolderById(folderId);
-        const ids: string[] = SortedGuildStore.getGuildFolderById(folderId)?.guildIds;
 
         children.push(
             <Menu.MenuSeparator />,
@@ -183,11 +182,14 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
         }
 
         const folderSettings = useStateFromStores([SortedGuildStore, UserGuildSettingsStore], () => {
+            const ids: string[] = SortedGuildStore.getGuildFolderById(folderId)?.guildIds;
+
             const first = {
                 notifSetting: UserGuildSettingsStore.getMessageNotifications(ids[0]),
                 suppressEveryone: UserGuildSettingsStore.isSuppressEveryoneEnabled(ids[0]),
                 suppressRoles: UserGuildSettingsStore.isSuppressRolesEnabled(ids[0])
             };
+
             const notifSetting = ids.every(id => UserGuildSettingsStore.getMessageNotifications(id) === first.notifSetting)
                 ? first.notifSetting
                 : undefined;
@@ -207,7 +209,7 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
             [folderId]
         );
 
-        const changeNotifSetting = (target: UserNotificationSetting, folder: GuildFolder) => {
+        const changeNotifSetting = (target: UserNotificationSetting) => {
             let guildsChanged = 0;
             folder.guildIds.forEach(guildId => {
                 if (UserGuildSettingsStore.getMessageNotifications(guildId) !== target) {
@@ -221,31 +223,20 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
             });
         };
 
-        const toggleSuppression = (type: "everyone" | "role", folder: GuildFolder) => {
-            let guildsChanged = 0;
-            switch (type) {
-                case "everyone":
-                    folder.guildIds.forEach(guildId => {
-                        if (UserGuildSettingsStore.isSuppressEveryoneEnabled(guildId) !== !folderSettings.suppressEveryone) {
-                            updateGuildNotificationSettings(guildId, { suppress_everyone: !folderSettings.suppressEveryone });
-                            guildsChanged += 1;
-                        }
-                    });
-                    break;
+        const toggleSuppression = (type: "everyone" | "role") => {
+            const toChange = folder.guildIds.filter(id => type === "everyone"
+                ? UserGuildSettingsStore.isSuppressEveryoneEnabled(id) === folderSettings.suppressEveryone
+                : UserGuildSettingsStore.isSuppressRolesEnabled(id) === folderSettings.suppressRoles
+            );
+            const update = type === "everyone"
+                ? { suppress_everyone: !folderSettings.suppressEveryone }
+                : { suppress_roles: !folderSettings.suppressRoles };
 
-                case "role":
-                    folder.guildIds.forEach(guildId => {
-                        if (UserGuildSettingsStore.isSuppressRolesEnabled(guildId) !== !folderSettings.suppressRoles) {
-                            updateGuildNotificationSettings(guildId, { suppress_roles: !folderSettings.suppressRoles });
-                            guildsChanged += 1;
-                        }
-                    });
-                    break;
-            }
+            toChange.forEach(id => { updateGuildNotificationSettings(id, update); });
 
             showToast({
-                text: `Updated suppression settings for ${guildsChanged} servers in ${folder.folderName ?? "1 folder"}`,
-                variant: guildsChanged > 0 ? "success" : "default"
+                text: `Updated suppression settings for ${toChange.length} servers in ${folder.folderName ?? "1 folder"}`,
+                variant: toChange.length > 0 ? "success" : "default"
             });
         };
 
@@ -257,18 +248,18 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
                     group="notificationType"
                     label="All Messages"
                     checked={folderSettings.notifSetting === UserNotificationSetting.ALL_MESSAGES}
-                    action={() => changeNotifSetting(0, folder)} />
+                    action={() => changeNotifSetting(UserNotificationSetting.ALL_MESSAGES)} />
                 <Menu.MenuRadioItem
                     id="vc-folderNotifications-onlyMentions"
                     group="notificationType"
                     label="Only @mentions"
                     checked={folderSettings.notifSetting === UserNotificationSetting.ONLY_MENTIONS}
-                    action={() => changeNotifSetting(1, folder)} />
+                    action={() => changeNotifSetting(UserNotificationSetting.ONLY_MENTIONS)} />
                 <Menu.MenuRadioItem
                     id="vc-folderNotifications-nothing"
                     group="notificationType"
                     label="Nothing" checked={folderSettings.notifSetting === UserNotificationSetting.NO_MESSAGES}
-                    action={() => changeNotifSetting(2, folder)} />
+                    action={() => changeNotifSetting(UserNotificationSetting.NO_MESSAGES)} />
 
                 <Menu.MenuSeparator />
 
@@ -276,13 +267,13 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
                     id="vc-folderNotifications-suppressEveryone"
                     label="Suppress @everyone and @here"
                     checked={folderSettings.suppressEveryone}
-                    action={() => toggleSuppression("everyone", folder)}
+                    action={() => toggleSuppression("everyone")}
                 />
                 <Menu.MenuCheckboxItem
                     id="vc-folderNotifications-suppressRoleMentions"
                     label="Suppress @role mentions"
                     checked={folderSettings.suppressRoles}
-                    action={() => toggleSuppression("role", folder)}
+                    action={() => toggleSuppression("role")}
                 />
             </Menu.MenuItem>
         );
