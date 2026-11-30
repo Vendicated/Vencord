@@ -77,7 +77,7 @@ function playCountdownPreviewSequence() {
 export const settings = definePluginSettings({
     idleDuration: {
         type: OptionType.SLIDER,
-        description: "Inactivity duration before triggering the AFK action (5–30 minutes)",
+        description: "How long to wait before the AFK action (5 to 30 minutes)",
         markers: ALLOWED_IDLE_MINUTES,
         stickToMarkers: true,
         default: 15,
@@ -158,12 +158,12 @@ export const settings = definePluginSettings({
     },
     confirmOnReturn: {
         type: OptionType.BOOLEAN,
-        description: "Show an 'Are you sure?' confirmation dialog upon returning before unmuting, undeafening, or rejoining",
+        description: "Ask before unmuting, undeafening, or rejoining when you return.",
         default: true,
     },
     autoRestoreOnReturn: {
         type: OptionType.BOOLEAN,
-        description: "Restore audio when you become active again; a previous manual mute requires manual undeafen.",
+        description: "Restore audio when you return. If you were already muted, undeafen manually.",
         default: true,
     },
     autoRejoinOnReturn: {
