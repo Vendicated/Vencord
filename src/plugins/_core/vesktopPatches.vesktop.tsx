@@ -11,9 +11,9 @@
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
 
-// Reporter ignores plugin targets, so we need to mock VesktopPatchGlobals & Vesktop version for it to work
+import { IS_UNSUPPORTED_VESKTOP_VERSION, isVesktopVersionAtLeast, showUnsupportedVesktopVersionModal } from "./supportHelper";
 
-const vesktopVersion: string = IS_VESKTOP ? VesktopNative.app.getVersion() : "0";
+// Reporter ignores plugin targets, so we need to mock VesktopPatchGlobals & Vesktop version for it to work
 
 if (IS_REPORTER && !IS_VESKTOP) {
     window.VesktopPatchGlobals = new Proxy({}, {
@@ -23,15 +23,17 @@ if (IS_REPORTER && !IS_VESKTOP) {
     });
 }
 
-function isVesktopVersionAtLeast(version: string) {
-    return vesktopVersion.localeCompare(version, undefined, { numeric: true }) >= 0;
-}
-
 export default definePlugin({
     name: "VesktopPatches",
     description: "Contains patches for Vesktop",
     required: true,
     authors: [Devs.Ven],
+
+    start() {
+        if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+            showUnsupportedVesktopVersionModal();
+        }
+    },
 
     patches: [
         {
