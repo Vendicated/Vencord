@@ -33,7 +33,7 @@ import { Constants, EmojiStore, GuildStore, Menu, PermissionsBits, PermissionSto
 import { ReactElement } from "react";
 
 import { buildCloneEmojiItem, editEmoji, EmojiURLRegex, openEmojiUploadModal, resolveEmojiName } from "./emojis";
-import { buildCloneStickerItem, buildStickerLinkItems, editSticker } from "./stickers";
+import { buildCloneStickerItem, buildStickerLinkItems, editSticker, openStickerUploadModal } from "./stickers";
 
 const StickersPersistedStore = findStoreLazy("StickersPersistedStore") as FluxStore & { stickerFrecencyWithoutFetchingLatest: { frequently: Sticker[]; }; };
 
@@ -323,6 +323,13 @@ const patchMessageContextMenu: NavContextMenuPatchCallback = (children, props: R
                 label="Upload as Emoji"
                 leadingAccessory={{ type: "icon", icon: PlusIcon }}
                 action={() => openEmojiUploadModal(mediaItem.url)}
+            />,
+            <Menu.MenuItem
+                key="vc-em-upload-as-sticker"
+                id="vc-em-upload-as-sticker"
+                label="Upload as Sticker"
+                leadingAccessory={{ type: "icon", icon: PlusIcon }}
+                action={() => openStickerUploadModal(mediaItem.url)}
             />
         );
     }
@@ -350,7 +357,7 @@ export default definePlugin({
     description: "Clone Emotes & Stickers. Adds context menu options to quickly clone, edit, or delete them. Also adds Copy & Save options for stickers",
     tags: ["Emotes", "Servers"],
     searchTerms: ["StickerCloner", "ExpressionCloner", "EmoteCloner", "EmojiCloner"],
-    authors: [Devs.Ven, Devs.Nuckyz, Devs.scattagain, Devs.sadan],
+    authors: [Devs.Ven, Devs.Nuckyz, Devs.scattagain, Devs.sadan, Devs.baiat],
 
     settings,
 

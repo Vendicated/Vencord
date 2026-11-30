@@ -13,10 +13,10 @@ import { Span } from "@components/Span";
 import { classNameFactory } from "@utils/css";
 import { copyWithToast, getGuildAcronym } from "@utils/discord";
 import { useForceUpdater } from "@utils/react";
-import { Guild, GuildSticker, Sticker, StickerItem } from "@vencord/discord-types";
+import { Guild, GuildSticker, RenderModalProps, Sticker, StickerItem } from "@vencord/discord-types";
 import { StickerFormatType } from "@vencord/discord-types/enums";
 import { DefaultExtractAndLoadChunksRegex, extractAndLoadChunksLazy, findComponentByCodeLazy } from "@webpack";
-import { AuthenticationStore, Clickable, Constants, FluxDispatcher, GuildStore, IconUtils, Menu, Modal, openModalLazy, PermissionsBits, PermissionStore, React, RestAPI, showToast, StickersStore, Tooltip, useMemo, UserStore, useState } from "@webpack/common";
+import { AuthenticationStore, Clickable, Constants, FluxDispatcher, GuildStore, IconUtils, Menu, Modal, openModalLazy, PermissionsBits, PermissionStore, React, RestAPI, Select, SelectedGuildStore, showToast, StickersStore, TextInput, Tooltip, useMemo, UserStore, useState } from "@webpack/common";
 
 import { buildCloneItem, logger, settings } from ".";
 
@@ -27,6 +27,7 @@ const loadCreateStickerModal = extractAndLoadChunksLazy(
     new RegExp(`\\.CREATE_STICKER_MODAL.{0,100}?${DefaultExtractAndLoadChunksRegex.source}`)
 );
 const CreateStickerModal = findComponentByCodeLazy("#{intl::GUILD_STICKER_INVALID_STICKER}");
+const RelatedEmojiPicker = findComponentByCodeLazy("shouldUpdateBothEmojiFields", "pickerIntention:");
 
 type PartialSticker = StickerItem & Partial<Sticker>;
 
@@ -45,6 +46,7 @@ const PremiumTierStickerLimitMap = {
 } as const;
 
 const MAX_STICKER_SIZE_BYTES = 512 * 1024;
+const STICKER_SIZE = 320;
 
 export const formatStickerURL = (sticker: StickerItem, size: number) =>
     `${location.protocol}${window.GLOBAL_ENV.MEDIA_PROXY_ENDPOINT}/stickers/${sticker.id}.${StickerExtMap[sticker.format_type]}?size=${size}&lossless=true&animated=true`;
@@ -92,11 +94,31 @@ async function fetchBlob(sticker: PartialSticker) {
     throw new Error(`Failed to fetch sticker within size limit of ${MAX_STICKER_SIZE_BYTES / 1024}KiB`);
 }
 
-async function doClone(guildId: string, sticker: PartialSticker) {
+// stickers have to be png and 320x320
+async function imageToStickerBlob(url: string) {
+    const res = await fetch(url);
+    if (!res.ok)
+        throw new Error(`Failed to fetch ${url}: ${res.status}`);
+
+    const image = await createImageBitmap(await res.blob());
+    const scale = STICKER_SIZE / Math.max(image.width, image.height);
+    const width = image.width * scale;
+    const height = image.height * scale;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = STICKER_SIZE;
+    canvas.getContext("2d")!.drawImage(image, (STICKER_SIZE - width) / 2, (STICKER_SIZE - height) / 2, width, height);
+
+    return new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), "image/png"));
+}
+
+async function doClone(guildId: string, sticker: PartialSticker, imageUrl?: string) {
+    const verb = imageUrl ? "upload" : "clone";
+
     try {
         const data = new FormData();
         data.append("name", sticker.name);
-        data.append("file", await fetchBlob(sticker));
+        data.append("file", imageUrl ? await imageToStickerBlob(imageUrl) : await fetchBlob(sticker));
         data.append("tags", sticker.tags ?? "👻"); // cannot be empty
         data.append("description", sticker.description ?? "");
 
@@ -114,15 +136,17 @@ async function doClone(guildId: string, sticker: PartialSticker) {
             }
         });
 
-        showToast({ text: `Successfully cloned ${sticker.name} to ${GuildStore.getGuild(guildId)?.name ?? "your server"}!`, variant: "success" });
+        showToast({ text: `Successfully ${verb}d ${sticker.name} to ${GuildStore.getGuild(guildId)?.name ?? "your server"}!`, variant: "success" });
+        return true;
     } catch (e: any) {
         let message = "Something went wrong (check console!)";
         try {
             message = JSON.parse(e.text).message;
         } catch { }
 
-        logger.error(`Failed to clone ${sticker.name} to guild ${guildId}`, e);
-        showToast({ text: `Failed to clone: ${message}`, variant: "critical" });
+        logger.error(`Failed to ${verb} ${sticker.name} to guild ${guildId}`, e);
+        showToast({ text: `Failed to ${verb}: ${message}`, variant: "critical" });
+        return false;
     }
 }
 
@@ -240,6 +264,84 @@ function openCloneStickerModal(stickerData: PartialSticker) {
         );
     });
 }
+
+function UploadModal({ url, modalProps }: { url: string; modalProps: RenderModalProps; }) {
+    const guilds = useMemo(() => getGuildCandidates(), []);
+    const [guildId, setGuildId] = useState(() => {
+        const current = SelectedGuildStore.getGuildId();
+        return guilds.some(g => g.id === current) ? current : guilds[0]?.id;
+    });
+    const [name, setName] = useState(() => new URL(url).pathname.split("/").pop()!.split(".")[0].slice(0, 30));
+    const [emojiId, setEmojiId] = useState<string>();
+    const [emojiName, setEmojiName] = useState<string>();
+    const [description, setDescription] = useState("");
+    const [isUploading, setIsUploading] = useState(false);
+
+    const tags = emojiId ?? emojiName;
+    const canUpload = guildId && tags && name.length >= 2 && description.length !== 1;
+
+    async function upload() {
+        setIsUploading(true);
+
+        const sticker = { name, tags, description } as PartialSticker;
+        if (await doClone(guildId!, sticker, url))
+            modalProps.onClose();
+        else
+            setIsUploading(false);
+    }
+
+    return (
+        <Modal
+            {...modalProps}
+            title="Upload as Sticker"
+            actions={[
+                { text: "Cancel", variant: "secondary", onClick: modalProps.onClose },
+                { text: "Upload", variant: "primary", onClick: upload, loading: isUploading, disabled: !canUpload }
+            ]}
+        >
+            <Flex flexDirection="column" gap="1em">
+                <img className={cl("preview")} src={url} alt="" />
+
+                <RelatedEmojiPicker
+                    guildId={guildId}
+                    emojiId={emojiId}
+                    emojiName={emojiName}
+                    setEmojiId={setEmojiId}
+                    setEmojiName={setEmojiName}
+                    shouldUpdateBothEmojiFields
+                />
+
+                <div>
+                    <Heading tag="h4" className={Margins.bottom8}>Sticker Name</Heading>
+                    <TextInput value={name} onChange={setName} maxLength={30} />
+                </div>
+
+                <div>
+                    <Heading tag="h4" className={Margins.bottom8}>Description</Heading>
+                    <TextInput value={description} onChange={setDescription} maxLength={100} />
+                </div>
+
+                <div>
+                    <Heading tag="h4" className={Margins.bottom8}>Server</Heading>
+                    <Select
+                        placeholder="Select a server"
+                        options={guilds.map(g => ({ label: g.name, value: g.id }))}
+                        select={setGuildId}
+                        isSelected={v => v === guildId}
+                        serialize={String}
+                    />
+                </div>
+            </Flex>
+        </Modal>
+    );
+}
+
+export const openStickerUploadModal = (url: string) =>
+    openModalLazy(async () => {
+        // the related emoji picker is part of the same chunks
+        await loadCreateStickerModal();
+        return modalProps => <UploadModal url={url} modalProps={modalProps} />;
+    });
 
 export const buildCloneStickerItem = (sticker: StickerItem) =>
     buildCloneItem("Sticker", () => openCloneStickerModal(sticker));
