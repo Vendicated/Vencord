@@ -24,7 +24,7 @@ import { getIntlMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
-import { FluxDispatcher, Menu, showToast, SortedGuildStore, UserGuildSettingsStore } from "@webpack/common";
+import { FluxDispatcher, Menu, showToast, SortedGuildStore, UserGuildSettingsStore, useStateFromStores } from "@webpack/common";
 import { ReactNode } from "react";
 import FolderSideBar from "./FolderSideBar";
 import { GuildFolder } from "@vencord/discord-types";
@@ -158,6 +158,7 @@ const muteFolder = (muteValue: boolean, folder: GuildFolder) => {
 const notificationSettingsContext: NavContextMenuPatchCallback = (children, { folderId }) => {
     if (folderId) {
         const folder: GuildFolder = SortedGuildStore.getGuildFolderById(folderId);
+        const ids: string[] = SortedGuildStore.getGuildFolderById(folderId)?.guildIds;
 
         children.push(
             <Menu.MenuSeparator />,
@@ -181,12 +182,31 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
             );
         }
 
+        const folderSettings = useStateFromStores([SortedGuildStore, UserGuildSettingsStore], () => {
+            const first = {
+                notifSetting: UserGuildSettingsStore.getMessageNotifications(ids[0]),
+                suppressEveryone: UserGuildSettingsStore.isSuppressEveryoneEnabled(ids[0]),
+                suppressRoles: UserGuildSettingsStore.isSuppressRolesEnabled(ids[0])
+            };
+            const notifSetting = ids.every(id => UserGuildSettingsStore.getMessageNotifications(id) === first.notifSetting)
+                ? first.notifSetting
+                : undefined;
+            const suppressEveryone = ids.every(id => UserGuildSettingsStore.isSuppressEveryoneEnabled(id) === first.suppressEveryone)
+                ? first.suppressEveryone
+                : false;
+            const suppressRoles = ids.every(id => UserGuildSettingsStore.isSuppressRolesEnabled(id) === first.suppressRoles)
+                ? first.suppressRoles
+                : false;
 
-        const firstNotifSetting = UserGuildSettingsStore.getMessageNotifications(folder.guildIds[0]);
-        const singleNotifSetting = folder.guildIds.every(guildId => {
-            return UserGuildSettingsStore.getMessageNotifications(guildId) === firstNotifSetting;
-        });
-        let notifSetting = singleNotifSetting ? firstNotifSetting : undefined;
+            return {
+                notifSetting: notifSetting,
+                suppressEveryone: suppressEveryone,
+                suppressRoles: suppressRoles
+            };
+        },
+            [folderId]
+        );
+
         const changeNotifSetting = (target: UserNotificationSetting, folder: GuildFolder) => {
             let guildsChanged = 0;
             folder.guildIds.forEach(guildId => {
@@ -195,47 +215,31 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
                     guildsChanged += 1;
                 }
             });
-            notifSetting = target;
             showToast({
                 text: `Updated notification settings for ${guildsChanged} servers in ${folder.folderName ?? "1 folder"}`,
                 variant: guildsChanged > 0 ? "success" : "default"
             });
         };
 
-
-        const firstSuppressEveryone = UserGuildSettingsStore.isSuppressEveryoneEnabled(folder.guildIds[0]);
-        const singleSuppressEveryone = folder.guildIds.every(guildId => {
-            return UserGuildSettingsStore.isSuppressEveryoneEnabled(guildId) === firstSuppressEveryone;
-        });
-        let suppressEveryone = singleSuppressEveryone ? firstSuppressEveryone : false;
-
-        const firstSuppressRoles = UserGuildSettingsStore.isSuppressRolesEnabled(folder.guildIds[0]);
-        const singleSuppressRoles = folder.guildIds.every(guildId => {
-            return UserGuildSettingsStore.isSuppressRolesEnabled(guildId) === firstSuppressRoles;
-        });
-        let suppressRoles = singleSuppressRoles ? firstSuppressRoles : false;
-
         const toggleSuppression = (type: "everyone" | "role", folder: GuildFolder) => {
             let guildsChanged = 0;
             switch (type) {
                 case "everyone":
                     folder.guildIds.forEach(guildId => {
-                        if (UserGuildSettingsStore.isSuppressEveryoneEnabled(guildId) !== !suppressEveryone) {
-                            updateGuildNotificationSettings(guildId, { suppress_everyone: !suppressEveryone });
+                        if (UserGuildSettingsStore.isSuppressEveryoneEnabled(guildId) !== !folderSettings.suppressEveryone) {
+                            updateGuildNotificationSettings(guildId, { suppress_everyone: !folderSettings.suppressEveryone });
                             guildsChanged += 1;
                         }
                     });
-                    suppressEveryone = !suppressEveryone;
                     break;
 
                 case "role":
                     folder.guildIds.forEach(guildId => {
-                        if (UserGuildSettingsStore.isSuppressRolesEnabled(guildId) !== !suppressRoles) {
-                            updateGuildNotificationSettings(guildId, { suppress_roles: !suppressRoles });
+                        if (UserGuildSettingsStore.isSuppressRolesEnabled(guildId) !== !folderSettings.suppressRoles) {
+                            updateGuildNotificationSettings(guildId, { suppress_roles: !folderSettings.suppressRoles });
                             guildsChanged += 1;
                         }
                     });
-                    suppressRoles = !suppressRoles;
                     break;
             }
 
@@ -252,18 +256,18 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
                     id="vc-folderNotifications-allMessages"
                     group="notificationType"
                     label="All Messages"
-                    checked={notifSetting === 0}
+                    checked={folderSettings.notifSetting === UserNotificationSetting.ALL_MESSAGES}
                     action={() => changeNotifSetting(0, folder)} />
                 <Menu.MenuRadioItem
                     id="vc-folderNotifications-onlyMentions"
                     group="notificationType"
                     label="Only @mentions"
-                    checked={notifSetting === 1}
+                    checked={folderSettings.notifSetting === UserNotificationSetting.ONLY_MENTIONS}
                     action={() => changeNotifSetting(1, folder)} />
                 <Menu.MenuRadioItem
                     id="vc-folderNotifications-nothing"
                     group="notificationType"
-                    label="Nothing" checked={notifSetting === 2}
+                    label="Nothing" checked={folderSettings.notifSetting === UserNotificationSetting.NO_MESSAGES}
                     action={() => changeNotifSetting(2, folder)} />
 
                 <Menu.MenuSeparator />
@@ -271,13 +275,13 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
                 <Menu.MenuCheckboxItem
                     id="vc-folderNotifications-suppressEveryone"
                     label="Suppress @everyone and @here"
-                    checked={suppressEveryone}
+                    checked={folderSettings.suppressEveryone}
                     action={() => toggleSuppression("everyone", folder)}
                 />
                 <Menu.MenuCheckboxItem
                     id="vc-folderNotifications-suppressRoleMentions"
                     label="Suppress @role mentions"
-                    checked={suppressRoles}
+                    checked={folderSettings.suppressRoles}
                     action={() => toggleSuppression("role", folder)}
                 />
             </Menu.MenuItem>
