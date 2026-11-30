@@ -23,7 +23,7 @@ import { Devs } from "@utils/constants";
 import { openImageModal } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, Guild, User } from "@vencord/discord-types";
-import { GuildMemberStore, IconUtils, Menu, UserStore } from "@webpack/common";
+import { GuildMemberStore, IconUtils, Menu } from "@webpack/common";
 import type { MouseEvent } from "react";
 
 
@@ -31,6 +31,11 @@ interface UserContextProps {
     channel: Channel;
     guildId?: string;
     user: User;
+}
+
+interface AvatarEditContextProps {
+    guildId?: string;
+    user?: User;
 }
 
 interface GuildContextProps {
@@ -150,9 +155,9 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
     ));
 };
 
-const UserEditContext: NavContextMenuPatchCallback = children => {
-    const user = UserStore.getCurrentUser();
+const AvatarEditContext: NavContextMenuPatchCallback = (children, { user, guildId }: AvatarEditContextProps) => {
     if (!user) return;
+    const memberAvatar = GuildMemberStore.getMember(guildId!, user.id)?.avatar || null;
 
     const avatarDecoration = user.avatarDecorationData ?? user.avatarDecoration;
 
@@ -165,6 +170,20 @@ const UserEditContext: NavContextMenuPatchCallback = children => {
                 icon={ImageIcon}
                 leadingAccessory={{ type: "icon", icon: ImageIcon }}
             />
+            {memberAvatar && (
+                <Menu.MenuItem
+                    id="view-server-avatar"
+                    label="View Server Avatar"
+                    action={() => openAvatar(IconUtils.getGuildMemberAvatarURLSimple({
+                        userId: user.id,
+                        avatar: memberAvatar,
+                        guildId: guildId!,
+                        canAnimate: true
+                    }))}
+                    icon={ImageIcon}
+                    leadingAccessory={{ type: "icon", icon: ImageIcon }}
+                />
+            )}
             {avatarDecoration && (
                 <Menu.MenuItem
                     id="view-avatar-decoration"
@@ -253,7 +272,7 @@ export default definePlugin({
 
     contextMenus: {
         "user-context": UserContext,
-        "avatar-edit-context": UserEditContext,
+        "avatar-edit-context": AvatarEditContext,
         "guild-context": GuildContext,
         "gdm-context": GroupDMContext
     },
@@ -265,6 +284,14 @@ export default definePlugin({
             replacement: {
                 match: /(?<=onClick:.{0,30}?)null!=(\i)(?=.{0,200}children:.{0,50}...(\i),imageClassName:)/,
                 replace: "null!=($1&&=$self.openAvatar.bind(undefined,$2.src))",
+            }
+        },
+        // User Editor
+        {
+            find: '"avatar-edit-context"',
+            replacement: {
+                match: /(?<=renderPopout:\i=>\(0,\i\.\i\)\(\i,\{\.\.\.\i,items:\i,onMenuClose:\i)(?=\}\))/,
+                replace: ",...arguments[0]"
             }
         },
         // Banners
