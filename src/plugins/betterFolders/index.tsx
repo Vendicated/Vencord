@@ -26,7 +26,6 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
 import { FluxDispatcher, Menu, showToast, SortedGuildStore, UserGuildSettingsStore } from "@webpack/common";
 import { ReactNode } from "react";
-
 import FolderSideBar from "./FolderSideBar";
 import { GuildFolder } from "@vencord/discord-types";
 import { UserNotificationSetting } from "@vencord/discord-types/enums";
