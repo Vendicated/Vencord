@@ -18,18 +18,19 @@
 
 import "./style.css";
 
+import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { getIntlMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+import { GuildFolder } from "@vencord/discord-types";
+import { UserNotificationSetting } from "@vencord/discord-types/enums";
 import { findByPropsLazy, findStoreLazy } from "@webpack";
 import { FluxDispatcher, Menu, showToast, SortedGuildStore, UserGuildSettingsStore, useStateFromStores } from "@webpack/common";
 import { ReactNode } from "react";
+
 import FolderSideBar from "./FolderSideBar";
-import { GuildFolder } from "@vencord/discord-types";
-import { UserNotificationSetting } from "@vencord/discord-types/enums";
-import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 
 enum FolderIconDisplay {
     Never,
@@ -147,10 +148,10 @@ const muteFolder = (muteValue: boolean, folder: GuildFolder) => {
         if (UserGuildSettingsStore.isMuted(guildId) !== muteValue) {
             updateGuildNotificationSettings(guildId, { muted: muteValue });
             guildsMuted += 1;
-        };
+        }
     });
     showToast({
-        text: `${muteValue ? 'Muted' : 'Unmuted'} ${guildsMuted} servers in ${folder.folderName ?? "1 folder"}`,
+        text: `${muteValue ? "Muted" : "Unmuted"} ${guildsMuted} servers in ${folder.folderName ?? "1 folder"}`,
         variant: guildsMuted > 0 ? "success" : "default"
     });
 };
@@ -176,7 +177,7 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
                     action={() => { muteFolder(true, folder); }}
                 />
             );
-        };
+        }
         if (folder.guildIds.find(guildId => UserGuildSettingsStore.isMuted(guildId))) {
             children.push(
                 <Menu.MenuItem
