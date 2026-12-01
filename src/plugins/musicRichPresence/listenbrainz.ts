@@ -206,7 +206,7 @@ export const ListenBrainzScrobbler: ScrobblerBackend = {
             const { track_name, artist_name, release_name, additional_info } = data.track_metadata;
 
             const trackData = {
-                name: track_name || "Unknown",
+                name: track_name,
                 artist: artist_name,
                 album: release_name || "Unknown",
                 serviceName: additional_info?.music_service_name || additional_info?.submission_client,
