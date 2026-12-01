@@ -148,8 +148,10 @@ async function getUrls(
     ).replace(/[!()*\-~]/g, "\\$&");
 
     const queries = additionalInfo?.isrc
-        ? [encodeURIComponent(`isrc:${additionalInfo.isrc}`), nameQuery]
-        : [nameQuery];
+        ? [
+            encodeURIComponent(`isrc:${additionalInfo.isrc}${releaseName ? ` AND release:"${releaseName}"` : ""}`), nameQuery,
+            encodeURIComponent(`isrc:${additionalInfo.isrc}`),
+        ] : [nameQuery];
 
     let hadLookupError = false;
     for (const query of queries) {
