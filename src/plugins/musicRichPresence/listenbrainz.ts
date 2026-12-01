@@ -56,15 +56,9 @@ async function fetchCoverArtArchive(id: string, path: string): Promise<string | 
     return imageUrl;
 }
 
-async function fetchCoverArt(
-    caaReleaseMBID?: string,
-    releaseMBID?: string,
-    releaseGroupMBID?: string,
-    originUrl?: string
-): Promise<string | undefined> {
+async function fetchCoverArt(releaseMBID: string, releaseGroupMBID: string, originUrl?: string): Promise<string | undefined> {
     return (
-        (caaReleaseMBID && await fetchCoverArtArchive(caaReleaseMBID, `/release/${caaReleaseMBID}`).catch(() => null)) ||
-        (releaseMBID && releaseMBID !== caaReleaseMBID && await fetchCoverArtArchive(releaseMBID, `/release/${releaseMBID}`).catch(() => null)) ||
+        (releaseMBID && await fetchCoverArtArchive(releaseMBID, `/release/${releaseMBID}`).catch(() => null)) ||
         (releaseGroupMBID && await fetchCoverArtArchive(releaseGroupMBID, `/release-group/${releaseGroupMBID}`).catch(() => null)) ||
         fallbackToYoutubeThumbnail(originUrl)
     );
@@ -83,31 +77,25 @@ async function tryLookup(query: string): Promise<Record<string, any> | undefined
 }
 
 async function getUrls(
-    additionalInfo: Record<string, any> | undefined,
-    mbidMapping: Record<string, any> | undefined,
+    additionalInfo: Record<string, string> | undefined,
     trackName: string,
     artistName: string,
     releaseName: string
 ): Promise<Partial<TrackData>> {
-    const recordingMBID: string | undefined = additionalInfo?.recording_mbid || mbidMapping?.recording_mbid;
-    const caaReleaseMBID: string | undefined = mbidMapping?.caa_release_mbid || additionalInfo?.caa_release_mbid;
-    const releaseMBID: string | undefined = additionalInfo?.release_mbid || mbidMapping?.release_mbid;
-    const releaseGroupMBID: string | undefined = additionalInfo?.release_group_mbid || mbidMapping?.release_group_mbid;
-    const artistMBIDs: unknown = additionalInfo?.artist_mbids?.length ? additionalInfo.artist_mbids : mbidMapping?.artist_mbids;
-    const originUrl: string | undefined = additionalInfo?.origin_url;
-
     // Well tagged music will have MBIDs which we can use directly. These are optional but highly recommended in ListenBrainz scrobbles.
     // If your music doesn't have these, it's highly recommended to use https://picard.musicbrainz.org/ to automatically add them
-    if (recordingMBID) {
+    if (additionalInfo?.recording_mbid) {
+        const { release_group_mbid, release_mbid, recording_mbid, artist_mbids, origin_url } = additionalInfo;
+
         return {
-            imageURL: await fetchCoverArt(caaReleaseMBID, releaseMBID, releaseGroupMBID, originUrl),
-            trackURL: url(`/track/${recordingMBID}`),
-            albumURL: releaseMBID
-                ? url(`/release/${releaseMBID}`)
-                : releaseGroupMBID
-                    ? url(`/release-group/${releaseGroupMBID}`)
+            imageURL: await fetchCoverArt(release_mbid, release_group_mbid, origin_url),
+            trackURL: url(`/track/${recording_mbid}`),
+            albumURL: release_mbid
+                ? url(`/release/${release_mbid}`)
+                : release_group_mbid
+                    ? url(`/release-group/${release_group_mbid}`)
                     : undefined,
-            artistURL: Array.isArray(artistMBIDs) && artistMBIDs.length ? url(`/artist/${artistMBIDs[0]}`) : undefined,
+            artistURL: artist_mbids?.length ? url(`/artist/${artist_mbids[0]}`) : undefined,
         };
     }
 
@@ -137,12 +125,7 @@ async function getUrls(
         const release = metadata.releases?.find((release: { title: string; }) => release.title === releaseName) || metadata.releases?.[0];
 
         const data: Partial<TrackData> = {
-            imageURL: await fetchCoverArt(
-                caaReleaseMBID,
-                release?.id || releaseMBID,
-                release?.["release-group"]?.id || releaseGroupMBID,
-                originUrl
-            ),
+            imageURL: await fetchCoverArt(release?.id, release?.["release-group"]?.id, additionalInfo?.origin_url),
             trackURL: url(`/track/${metadata.id}/`),
             albumURL: release?.id
                 ? url(`/release/${release.id}/`)
@@ -156,11 +139,10 @@ async function getUrls(
         return data;
     }
 
-    const imageURL = await fetchCoverArt(caaReleaseMBID, releaseMBID, releaseGroupMBID, originUrl);
-    const fallback: Partial<TrackData> = imageURL ? { imageURL } : {};
-    if (!hadLookupError) {
-        metadataCache.set(queries.at(-1)!, fallback);
-    }
+    const fallback: Partial<TrackData> = additionalInfo?.origin_url
+        ? { imageURL: fallbackToYoutubeThumbnail(additionalInfo.origin_url) }
+        : {};
+    metadataCache.set(queries.at(-1)!, fallback);
 
     return fallback;
 }
@@ -178,14 +160,14 @@ export const ListenBrainzScrobbler: ScrobblerBackend = {
             if (!data?.playing_now || !data?.track_metadata)
                 return null;
 
-            const { track_name, artist_name, release_name, additional_info, mbid_mapping } = data.track_metadata;
+            const { track_name, artist_name, release_name, additional_info } = data.track_metadata;
 
             const trackData = {
                 name: track_name || "Unknown",
                 artist: artist_name,
                 album: release_name || "Unknown",
                 serviceName: additional_info?.music_service_name || additional_info?.submission_client,
-                ...await getUrls(additional_info, mbid_mapping, track_name, artist_name, release_name)
+                ...await getUrls(additional_info, track_name, artist_name, release_name)
             } as TrackData;
 
             return trackData;
