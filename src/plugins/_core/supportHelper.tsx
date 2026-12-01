@@ -27,7 +27,7 @@ import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
 import { openSettingsTabModal, UpdaterTab } from "@components/settings";
 import { CONTRIB_ROLE_ID, Devs, DONOR_ROLE_ID, KNOWN_ISSUES_CHANNEL_ID, REGULAR_ROLE_ID, SUPPORT_CATEGORY_ID, SUPPORT_CHANNEL_ID, VENBOT_USER_ID, VENCORD_GUILD_ID } from "@utils/constants";
-import { sendMessage } from "@utils/discord";
+import { confirmAction, sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
 import { isPluginDev, tryOrElse } from "@utils/misc";
@@ -37,7 +37,7 @@ import { makeCodeblock } from "@utils/text";
 import definePlugin from "@utils/types";
 import { checkForUpdates, isOutdated, update } from "@utils/updater";
 import { Channel, RenderModalProps } from "@vencord/discord-types";
-import { ChannelStore, ConfirmModal, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, showToast, UserStore } from "@webpack/common";
+import { AuthenticationStore, ChannelStore, ConfirmModal, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, showToast, UserStore } from "@webpack/common";
 import { JSX } from "react";
 
 import gitHash from "~git-hash";
@@ -53,11 +53,26 @@ const TrustedRolesIds = [
     CONTRIB_ROLE_ID, // contributor
     REGULAR_ROLE_ID, // regular
     DONOR_ROLE_ID, // donor
+    "1564808439241375764", // new cotd role
+    "1136687385434918992" // image sender = decently active member
 ];
 
 const ShowCurrentGame = getUserSettingLazy<boolean>("status", "showCurrentGame")!;
 
+const vesktopVersion: string = IS_VESKTOP ? VesktopNative.app.getVersion() : "0";
+
+export function isVesktopVersionAtLeast(version: string) {
+    return vesktopVersion.localeCompare(version, undefined, { numeric: true }) >= 0;
+}
+
+export const IS_UNSUPPORTED_INSTALL = !IS_WEB && IS_UPDATER_DISABLED;
+export const IS_UNSUPPORTED_VESKTOP_VERSION = IS_VESKTOP && !isVesktopVersionAtLeast("1.6.9");
+
 const isSupportAllowedChannel = (channel: Channel) => channel.parent_id === SUPPORT_CATEGORY_ID || AdditionalAllowedChannelIds.includes(channel.id);
+const isSupportChannel = (channelId: string) => ChannelStore.getChannel(channelId)?.parent_id === SUPPORT_CATEGORY_ID;
+const isContributor = () => isPluginDev(AuthenticationStore.getId());
+const isTrustedMember = () => TrustedRolesIds.some(roleId => GuildMemberStore.getSelfMember(VENCORD_GUILD_ID)?.roles.includes(roleId));
+const canAccessSupport = () => !(IS_UNSUPPORTED_INSTALL || IS_UNSUPPORTED_VESKTOP_VERSION) || isContributor() || isTrustedMember();
 
 async function forceUpdate() {
     const outdated = await checkForUpdates();
@@ -162,6 +177,41 @@ function DevBuildConfirmModal(props: RenderModalProps) {
     );
 }
 
+function showUnsupportedBuildModal() {
+    openModal(props => (
+        <ConfirmModal
+            {...props}
+            title="Hold on!"
+            confirmText="OK"
+            variant="primary"
+        >
+            <div>
+                <Paragraph>You are using an externally updated Vencord version, which we do not provide support for!</Paragraph>
+                <Paragraph className={Margins.top8}>
+                    Please either switch to an <Link href="https://vencord.dev/download">officially supported version of Vencord</Link>, or
+                    contact your package maintainer for support instead.
+                </Paragraph>
+            </div>
+        </ConfirmModal>
+    ));
+}
+
+export function showUnsupportedVesktopVersionModal() {
+    confirmAction({
+        title: "Outdated Vesktop",
+        subtitle:
+            <Flex flexDirection="column">
+                <Paragraph>Your Vesktop is severely outdated. You will run into many issues. It is vital to keep your Vesktop up to date.</Paragraph>
+                <Paragraph>If you are on <strong>NixOS</strong>, we can't help you. NixOs ships an ancient, broken Vesktop version. The only advice I can give you is to not use Vesktop on NixOs.</Paragraph>
+            </Flex>,
+        confirmText: "Update now",
+        variant: "primary",
+        onConfirm() {
+            VencordNative.native.openExternal("https://vesktop.dev/install");
+        }
+    });
+}
+
 export default definePlugin({
     name: "SupportHelper",
     required: true,
@@ -194,13 +244,31 @@ export default definePlugin({
         }
     ],
 
+    // Denies support message sending to users on unsupported installs (NixOs or severely outdated Vesktop)
+    // All their issues are caused by being severely outdated, and the only solution is for them to update. Which they can't do because
+    // NixOs ships an ancient broken Vesktop version. "Unstable" is 3 versions behind, "Stable" is SEVEN versions behind.
+    // Until NixOs does something about this, NixOs users are banned from support.
+    // Because this is extreme noise we can't do ANYTHING about.
+
+    onBeforeMessageSend(channelId) {
+        if (!isSupportChannel(channelId) || canAccessSupport()) return;
+
+        if (IS_UNSUPPORTED_INSTALL) {
+            showUnsupportedBuildModal();
+
+            return { cancel: true };
+        }
+
+        if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+            showUnsupportedVesktopVersionModal();
+
+            return { cancel: true };
+        }
+    },
+
     flux: {
         async CHANNEL_SELECT({ channelId }) {
-            const isSupportChannel = channelId === SUPPORT_CHANNEL_ID || ChannelStore.getChannel(channelId)?.parent_id === SUPPORT_CATEGORY_ID;
-            if (!isSupportChannel) return;
-
-            const selfId = UserStore.getCurrentUser()?.id;
-            if (!selfId || isPluginDev(selfId)) return;
+            if (isContributor() || !isSupportChannel(channelId)) return;
 
             if (!IS_UPDATER_DISABLED) {
                 await checkForUpdatesOnce().catch(() => { });
@@ -231,26 +299,15 @@ export default definePlugin({
                 }
             }
 
-            const roles = GuildMemberStore.getSelfMember(VENCORD_GUILD_ID)?.roles;
-            if (!roles || TrustedRolesIds.some(id => roles.includes(id))) return;
+            if (isTrustedMember()) return;
 
-            if (!IS_WEB && IS_UPDATER_DISABLED) {
-                openModal(props => (
-                    <ConfirmModal
-                        {...props}
-                        title="Hold on!"
-                        confirmText="OK"
-                        variant="primary"
-                    >
-                        <div>
-                            <Paragraph>You are using an externally updated Vencord version, which we do not provide support for!</Paragraph>
-                            <Paragraph className={Margins.top8}>
-                                Please either switch to an <Link href="https://vencord.dev/download">officially supported version of Vencord</Link>, or
-                                contact your package maintainer for support instead.
-                            </Paragraph>
-                        </div>
-                    </ConfirmModal>
-                ));
+            if (IS_UNSUPPORTED_INSTALL) {
+                showUnsupportedBuildModal();
+                return;
+            }
+
+            if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+                showUnsupportedVesktopVersionModal();
                 return;
             }
 
@@ -262,7 +319,7 @@ export default definePlugin({
     },
 
     renderMessageAccessory(props) {
-        if (props.message.vencordEmbeddedBy) return null;
+        if (props.message.vencordEmbeddedBy || !canAccessSupport()) return null;
 
         const buttons = [] as JSX.Element[];
 
