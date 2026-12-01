@@ -12,9 +12,11 @@ import { ScrobblerBackend, settings, TrackData } from ".";
 
 const logger = new Logger("AudioScrobblerRichPresence/ListenBrainz");
 
+type MusicBrainzMetadata = Record<string, any>;
+
 // 15 minutes
 const coverArtCache = new TTLMap<string, string | null>(15 * 60 * 1000);
-const metadataCache = new TTLMap<string, Partial<TrackData> | null>(15 * 60 * 1000);
+const metadataCache = new TTLMap<string, MusicBrainzMetadata | null>(15 * 60 * 1000);
 
 const isCustomInstance = () => settings.store.scrobblerBackend === "listenbrainz-compatible";
 const url = (path: string) => `${isCustomInstance() ? settings.store.instanceBaseURL : "https://listenbrainz.org"}${path}`;
@@ -56,7 +58,7 @@ async function fetchCoverArtArchive(id: string, path: string): Promise<string | 
     return imageUrl;
 }
 
-async function fetchCoverArt(releaseMBID: string, releaseGroupMBID: string, originUrl?: string): Promise<string | undefined> {
+async function fetchCoverArt(releaseMBID?: string, releaseGroupMBID?: string, originUrl?: string): Promise<string | undefined> {
     return (
         (releaseMBID && await fetchCoverArtArchive(releaseMBID, `/release/${releaseMBID}`).catch(() => null)) ||
         (releaseGroupMBID && await fetchCoverArtArchive(releaseGroupMBID, `/release-group/${releaseGroupMBID}`).catch(() => null)) ||
@@ -74,6 +76,29 @@ async function tryLookup(query: string): Promise<Record<string, any> | undefined
     })
         .then(res => res.ok ? res.json() : Promise.reject(new Error(`${res.status} ${res.statusText}`)))
         .then(json => json.recordings?.[0]);
+}
+
+async function buildTrackData(
+    recording: MusicBrainzMetadata,
+    releaseName: string,
+    originUrl?: string
+): Promise<Partial<TrackData>> {
+    const artist = recording["artist-credit"]?.[0]?.artist;
+    const release = recording.releases?.find((release: { title: string; }) => release.title === releaseName) || recording.releases?.[0];
+    const releaseMBID: string | undefined = release?.id;
+    const releaseGroupMBID: string | undefined = release?.["release-group"]?.id;
+
+    return {
+        imageURL: await fetchCoverArt(releaseMBID, releaseGroupMBID, originUrl),
+        trackURL: url(`/track/${recording.id}/`),
+        albumURL: releaseMBID
+            ? url(`/release/${releaseMBID}/`)
+            : releaseGroupMBID
+                ? url(`/release-group/${releaseGroupMBID}/`)
+                : undefined,
+        artistURL: artist?.id ? url(`/artist/${artist.id}/`) : undefined,
+        album: releaseName || release?.title || "Unknown",
+    };
 }
 
 async function getUrls(
@@ -154,45 +179,27 @@ async function getUrls(
         ? [`isrc:${isrc}${releaseFilter}`, nameQuery].concat(releaseName ? [`isrc:${isrc}`] : [])
         : [nameQuery];
 
-    let hadLookupError = false;
     for (const query of queries) {
+        let recording: MusicBrainzMetadata | null | undefined;
+
         if (metadataCache.has(query)) {
-            return metadataCache.get(query) ?? {};
+            recording = metadataCache.get(query);
+        } else {
+            try {
+                recording = (await tryLookup(query)) ?? null;
+                metadataCache.set(query, recording);
+            } catch (e) {
+                logger.warn("MusicBrainz lookup failed", e);
+                continue;
+            }
         }
 
-        const metadata = await tryLookup(query).catch(e => {
-            logger.warn("MusicBrainz lookup failed", e);
-            hadLookupError = true;
-            return undefined;
-        });
-        if (!metadata) continue;
-
-        const artist = metadata["artist-credit"]?.[0]?.artist;
-        const release = metadata.releases?.find((release: { title: string; }) => release.title === releaseName) || metadata.releases?.[0];
-
-        const data: Partial<TrackData> = {
-            imageURL: await fetchCoverArt(release?.id, release?.["release-group"]?.id, additionalInfo?.origin_url),
-            trackURL: url(`/track/${metadata.id}/`),
-            albumURL: release?.id
-                ? url(`/release/${release.id}/`)
-                : release?.["release-group"]?.id
-                    ? url(`/release-group/${release["release-group"].id}/`)
-                    : undefined,
-            artistURL: artist?.id ? url(`/artist/${artist.id}/`) : undefined,
-            album: releaseName || release?.title || "Unknown",
-        };
-        metadataCache.set(query, data);
-        return data;
+        if (recording) {
+            return buildTrackData(recording, releaseName, additionalInfo?.origin_url);
+        }
     }
 
-    const fallback: Partial<TrackData> = additionalInfo?.origin_url
-        ? { imageURL: fallbackToYoutubeThumbnail(additionalInfo.origin_url) }
-        : {};
-    if (!hadLookupError) {
-        metadataCache.set(queries.at(-1)!, fallback);
-    }
-
-    return fallback;
+    return { imageURL: fallbackToYoutubeThumbnail(additionalInfo?.origin_url) };
 }
 
 export const ListenBrainzScrobbler: ScrobblerBackend = {
