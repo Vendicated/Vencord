@@ -69,7 +69,7 @@ async function tryLookup(query: string): Promise<Record<string, any> | undefined
         fmt: "json",
         limit: "1"
     });
-    return await fetch("https://musicbrainz.org/ws/2/recording/?" + params + "&query=" + query, {
+    return await fetch("https://musicbrainz.org/ws/2/recording/?" + params + "&query=" + encodeURIComponent(query), {
         headers: { "User-Agent": VENCORD_USER_AGENT }
     })
         .then(res => res.ok ? res.json() : Promise.reject(new Error(`${res.status} ${res.statusText}`)))
@@ -143,15 +143,16 @@ async function getUrls(
     }
 
     // If no recording MBID is present, try searching MusicBrainz: first by ISRC (if present), then by name.
-    const nameQuery = encodeURIComponent(
-        `artist:"${artistName}" AND recording:"${trackName}"${releaseName ? ` AND release:"${releaseName}"` : ""}`
-    ).replace(/[!()*\-~]/g, "\\$&");
+    const quote = (s: string) => `"${s.replace(/["\\]/g, "\\$&")}"`;
+    const releaseFilter = releaseName ? ` AND release:${quote(releaseName)}` : "";
+    const nameQuery = `artist:${quote(artistName)} AND recording:${quote(trackName)}${releaseFilter}`;
 
-    const queries = additionalInfo?.isrc
-        ? [
-            encodeURIComponent(`isrc:${additionalInfo.isrc}${releaseName ? ` AND release:"${releaseName}"` : ""}`), nameQuery,
-            encodeURIComponent(`isrc:${additionalInfo.isrc}`),
-        ] : [nameQuery];
+    const normalizedIsrc = String(additionalInfo?.isrc ?? "").replace(/[\s-]/g, "").toUpperCase();
+    const isrc = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(normalizedIsrc) ? normalizedIsrc : undefined;
+
+    const queries = isrc
+        ? [`isrc:${isrc}${releaseFilter}`, nameQuery].concat(releaseName ? [`isrc:${isrc}`] : [])
+        : [nameQuery];
 
     let hadLookupError = false;
     for (const query of queries) {
