@@ -113,7 +113,7 @@ async function getUrls(
      * 
      * The MusicBrainz and Cover Art Archive APIs do not allow us to search for tracks directly. Thus, we omit step 1, identify the
      * Recording in step 5, and _guess_ the Release from the releases of the Recording. For recordings, we can use the scrobbler-supplied
-     * recording_mbid or ISRC if present to help identify the correct recording.
+     * recording_mbid, ISRC, and release name if present to help identify the correct recording.
      * 
      * It would be possible to identify the track by enumerating the tracklist of each release of the recording, but this is a lot of work.
      * 
@@ -185,7 +185,9 @@ async function getUrls(
     const fallback: Partial<TrackData> = additionalInfo?.origin_url
         ? { imageURL: fallbackToYoutubeThumbnail(additionalInfo.origin_url) }
         : {};
-    metadataCache.set(queries.at(-1)!, fallback);
+    if (!hadLookupError) {
+        metadataCache.set(queries.at(-1)!, fallback);
+    }
 
     return fallback;
 }
