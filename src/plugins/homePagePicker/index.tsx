@@ -23,7 +23,7 @@ import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { Channel } from "@vencord/discord-types";
 import { findByPropsLazy } from "@webpack";
-import { ChannelRouter, ChannelStore, GuildStore, NavigationRouter, SearchableSelect, SelectedChannelStore, SelectedGuildStore } from "@webpack/common";
+import { ChannelStore, GuildStore, NavigationRouter, SearchableSelect, SelectedChannelStore, SelectedGuildStore } from "@webpack/common";
 
 export interface LogoutEvent {
     type: "LOGOUT";
@@ -43,8 +43,25 @@ interface PreviousChannel {
 
 const ChannelSearch = findByPropsLazy("queryChannels", "queryGroupDMs", "queryDMChannels");
 
+let didStart = false;
 let isSwitchingAccount = false;
 let previousCache: PreviousChannel | undefined;
+
+function save(data: PreviousChannel) {
+    previousCache = data;
+    DataStore.set("KeepCurrentChannel_previousData", data);
+}
+
+function restore({ channelId, guildId }: PreviousChannel) {
+    if (!channelId || !ChannelStore.hasChannel(channelId)) {
+        if (guildId === "@favorites") {
+            NavigationRouter.transitionToGuild("@favorites");
+        }
+        return;
+    }
+
+    NavigationRouter.transitionToGuild(guildId || "@me", channelId);
+}
 
 const FRIENDS_PATH = "/channels/@me";
 const PREVIOUS_CHANNEL = "previous";
@@ -189,37 +206,32 @@ export default definePlugin({
 
             if (!settings.store.keepChannelOnSwitch && settings.store.startPage !== PREVIOUS_CHANNEL) {
                 NavigationRouter.transitionTo(getStartPath());
-            } else if (previousCache?.channelId) {
-                if (ChannelStore.hasChannel(previousCache.channelId)) {
-                    ChannelRouter.transitionToChannel(previousCache.channelId);
-                } else {
-                    NavigationRouter.transitionToGuild("@me");
-                }
+            } else if (previousCache) {
+                restore(previousCache);
             }
         },
 
         async CHANNEL_SELECT({ guildId, channelId }: ChannelSelectEvent) {
-            if (isSwitchingAccount) return;
+            if (isSwitchingAccount || !didStart) return;
 
-            previousCache = {
+            save({
                 guildId,
                 channelId
-            };
-            await DataStore.set("KeepCurrentChannel_previousData", previousCache);
+            });
         }
     },
 
     async start() {
         previousCache = await DataStore.get<PreviousChannel>("KeepCurrentChannel_previousData");
         if (!previousCache) {
-            previousCache = {
+            save({
                 guildId: SelectedGuildStore.getGuildId(),
                 channelId: SelectedChannelStore.getChannelId() ?? null
-            };
-
-            await DataStore.set("KeepCurrentChannel_previousData", previousCache);
-        } else if (previousCache.channelId && settings.store.startPage === PREVIOUS_CHANNEL) {
-            ChannelRouter.transitionToChannel(previousCache.channelId);
+            });
+        } else if (settings.store.startPage === PREVIOUS_CHANNEL) {
+            restore(previousCache);
         }
+
+        didStart = true;
     }
 });
