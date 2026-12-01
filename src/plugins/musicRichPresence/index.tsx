@@ -19,6 +19,7 @@
 import { definePluginSettings, migratePluginSetting, migratePluginSettings } from "@api/Settings";
 import { Button, LinkButton } from "@components/Button";
 import { Card } from "@components/Card";
+import { InlineCode } from "@components/CodeBlock";
 import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
@@ -297,9 +298,20 @@ export default definePlugin({
             return (
                 <Card>
                     <Flex flexDirection="column" gap="0.5em">
-                        <Heading tag="h4">About Last.FM API keys</Heading>
-                        <Paragraph>An API key is required to use the Last.FM integration. To get an API key, you need a Last.fm Pro account ($5/month). If you have one, make an API key and enter it into the settings.</Paragraph>
-                        <Paragraph>For people without Pro, Vencord tries to use Api keys from public sources. But this may be less reliable than your own key.</Paragraph>
+                        <Heading tag="h4">About Last.fm API keys</Heading>
+                        <Paragraph>To get an API key, you need a Last.fm Pro subscription ($5/month). If you have Pro, make an API key and enter it into the settings.</Paragraph>
+                        <Paragraph>For people without Pro, Vencord tries to scrape the data from Last.fm. This may be less reliable than using your own API key.</Paragraph>
+                    </Flex>
+
+                    <Flex flexDirection="column" gap="0.5em" className={Margins.top20}>
+                        <Heading>How to get an API key for free</Heading>
+                        <Paragraph>
+                            You can use the API key of other Last.fm apps, like Web Scrobbler, OpenScrobbler, fmbot, etc.
+                            <br />
+                            Start logging into them, then look at the URL they open. And copy the value after <InlineCode>api_key=</InlineCode>
+                        </Paragraph>
+                        <Paragraph>The API key looks something like this: <InlineCode>03552f830bf9482684402edae8553301</InlineCode> (this one isn't real)</Paragraph>
+                        <Paragraph>These apps get special treatment by Last.fm, so you don't have to worry.</Paragraph>
                     </Flex>
 
                     <Flex flexDirection="column" gap="0.5em" className={Margins.top20}>

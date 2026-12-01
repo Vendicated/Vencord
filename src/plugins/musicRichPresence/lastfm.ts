@@ -9,25 +9,7 @@ import { PluginNative } from "@utils/types";
 
 import { ScrobblerBackend, settings, TrackData } from ".";
 
-// Last.FM is insane and made their API paid. Yet, Last.FM api keys are literally public information, all OAuth apps have to expose their key to clients.
-// We can't expect people to subscribe to Last.FM Pro just to use this plugin.
-// As a solution, we first try to scrape the HTML. If that fails, we try a variety of API keys from other apps.
-// It sucks to have to abuse these API keys, but we have no choice.
-// And Last.FM gives these apps special treatment anyway, so it shouldn't hurt them.
-
 const Native = VencordNative.pluginHelpers.MusicRichPresence as PluginNative<typeof import("./native")>;
-
-// Keys of OpenScrobbler, Web Scrobbler, fmbot, Chuu, universal scrobbler, scrubbler, MusicBee, Swinsian
-const API_KEYS = [
-    "0aa2e9944f3e38f7a64358dde668ff63",
-    "d9bb1870d3269646f740544d9def2c95",
-    "2f011c00b92acc431cd13dd5aebf06a3",
-    "0246a7b73fc46f98d4f042a8d82fe56e",
-    "5b83a1d98569f470c8b9eba5350872b0",
-    "69fbfa5fdc2cc1a158ec3bffab4be7a7",
-    "cba04ed41dff8bfb9c10835ee747ba94",
-    "8d52b8f2983cdad45be7c7de09cad9eb"
-];
 
 const enum LastFmError {
     // User has activity set to private
@@ -148,16 +130,8 @@ export const LastFMScrobbler: ScrobblerBackend = {
                     const res = await scrapeTrackData();
                     return res;
                 } catch (e) {
-                    logger.debug("Failed to scrape Last.FM. Trying fallback API keys", e);
+                    logger.debug("Failed to scrape Last.FM", e);
                 }
-
-            for (const apiKey of API_KEYS.sort(() => Math.random() - 0.5)) {
-                const res = await getRecentTracks(apiKey);
-                if (!await isKeyError(res))
-                    return responseToTrackData(res);
-            }
-
-            logger.debug("All fallback API keys failed");
 
             return null;
         } catch (e) {
