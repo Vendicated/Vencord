@@ -155,6 +155,12 @@ const muteFolder = (muteValue: boolean, folder: GuildFolder) => {
     });
 };
 
+const notificationLabels = {
+    [UserNotificationSetting.ALL_MESSAGES]: "All Messages",
+    [UserNotificationSetting.ONLY_MENTIONS]: "Only @mentions",
+    [UserNotificationSetting.NO_MESSAGES]: "Nothing"
+};
+
 const notificationSettingsContext: NavContextMenuPatchCallback = (children, { folderId }: { folderId?: number; }) => {
     if (folderId) {
         const folder: GuildFolder = SortedGuildStore.getGuildFolderById(folderId);
@@ -242,23 +248,27 @@ const notificationSettingsContext: NavContextMenuPatchCallback = (children, { fo
 
 
         children.push(
-            <Menu.MenuItem id="vc-folderNotifications-notificationSettings" label="Notification Settings">
+            <Menu.MenuItem
+                id="vc-folderNotifications-notificationSettings"
+                label="Notification Settings"
+                subtext={folderSettings.notifSetting === undefined ? "Mixed" : notificationLabels[folderSettings.notifSetting]}>
                 <Menu.MenuRadioItem
                     id="vc-folderNotifications-allMessages"
                     group="notificationType"
-                    label="All Messages"
+                    label={notificationLabels[0]}
                     checked={folderSettings.notifSetting === UserNotificationSetting.ALL_MESSAGES}
                     action={() => changeNotifSetting(UserNotificationSetting.ALL_MESSAGES)} />
                 <Menu.MenuRadioItem
                     id="vc-folderNotifications-onlyMentions"
                     group="notificationType"
-                    label="Only @mentions"
+                    label={notificationLabels[1]}
                     checked={folderSettings.notifSetting === UserNotificationSetting.ONLY_MENTIONS}
                     action={() => changeNotifSetting(UserNotificationSetting.ONLY_MENTIONS)} />
                 <Menu.MenuRadioItem
                     id="vc-folderNotifications-nothing"
                     group="notificationType"
-                    label="Nothing" checked={folderSettings.notifSetting === UserNotificationSetting.NO_MESSAGES}
+                    label={notificationLabels[2]}
+                    checked={folderSettings.notifSetting === UserNotificationSetting.NO_MESSAGES}
                     action={() => changeNotifSetting(UserNotificationSetting.NO_MESSAGES)} />
 
                 <Menu.MenuSeparator />
