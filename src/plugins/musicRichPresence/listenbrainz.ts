@@ -82,8 +82,51 @@ async function getUrls(
     artistName: string,
     releaseName: string
 ): Promise<Partial<TrackData>> {
-    // Well tagged music will have MBIDs which we can use directly. These are optional but highly recommended in ListenBrainz scrobbles.
-    // If your music doesn't have these, it's highly recommended to use https://picard.musicbrainz.org/ to automatically add them
+    /**
+     * When a playing-now listen is submitted to ListenBrainz, the listen is mandated only to contain
+     * - track_metadata.artist_name
+     * - track_metadata.track_name
+     * and it may also _optionally_ contain track_metadata.release_name.
+     * 
+     * track_metadata.additional_info may also contain many optional fields, some of which have validation. Of interest to us
+     * are track_mbid, release_mbid, release_group_mbid, spotify_id, recording_mbid, isrc, and origin_url.
+     * 
+     * Barring potentially recording_msid, some checks on known fields, and _flattening of the JSON structure_, additional_info
+     * is essentially raw client-supplied data.
+     * 
+     * For the cover art, we are interested in the MBID of the Track's Release.
+     * A track is different from a recording in that a recording may be part of several releases, e.g. if it was released first as a single
+     * and later as an album. The cover art for a Recording released as part of an album may be different from what it was when it was
+     * released as a single, so the Releases of a Recording do not necessarily have the right cover art.
+     * 
+     * Both Releases and Release Groups may have cover art, where the Release is more specific (e.g. the cover art for a deluxe edition of an album),
+     * and the Release Group has the "canonical" cover art for the album group as a whole. We use releases where possible.
+     * 
+     * The ideal resolution order for cover art is then:
+     * 1. The track_mbid supplied by the scrobbling client
+     * 2. The release_mbid supplied by the scrobbling client
+     * 3. The release_group_mbid supplied by the scrobbling client
+     * 4. If none of those are supplied, then:
+     *    5. Identify the track by its name, artist, and release (if supplied)
+     *    6. Repeat steps 1-3 with the MBIDs of the identified track
+     * 7. If none of the above succeeded, and the origin_url is a YouTube video, use the YouTube thumbnail as a fallback.
+     * 
+     * The MusicBrainz and Cover Art Archive APIs do not allow us to search for tracks directly. Thus, we omit step 1, identify the
+     * Recording in step 5, and _guess_ the Release from the releases of the Recording. For recordings, we can use the scrobbler-supplied
+     * recording_mbid or ISRC if present to help identify the correct recording.
+     * 
+     * It would be possible to identify the track by enumerating the tracklist of each release of the recording, but this is a lot of work.
+     * 
+     * For the rich presence, we also want to collect other track data, such as MusicBrainz links to the artist, release, and track.
+     * Again, since tracks are not searchable, we link to the Recording instead (and hope nobody notices).
+     * 
+     * We end up with a best-effort approach: if the scrobbling client supplies a recording_mbid, we assume that the listen is
+     * well-tagged and trust the scrobbler to provide a good release_mbid, release_group_mbid, and artist_mbids. If the scrobbler
+     * does not provide a recording_mbid, we first try to identify a recording by its ISRC (if present), and otherwise by the listen's
+     * track_metadata. If all else fails, we use the YouTube thumbnail fallback described above.
+     * 
+     * The Spotify ID is ignored for simplicity.
+     * */
     if (additionalInfo?.recording_mbid) {
         const { release_group_mbid, release_mbid, recording_mbid, artist_mbids, origin_url } = additionalInfo;
 
@@ -99,7 +142,7 @@ async function getUrls(
         };
     }
 
-    // If no MBIDs are present, try searching MusicBrainz: first by ISRC (if present), then by name.
+    // If no recording MBID is present, try searching MusicBrainz: first by ISRC (if present), then by name.
     const nameQuery = encodeURIComponent(
         `artist:"${artistName}" AND recording:"${trackName}"${releaseName ? ` AND release:"${releaseName}"` : ""}`
     ).replace(/[!()*\-~]/g, "\\$&");
