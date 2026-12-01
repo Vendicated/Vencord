@@ -389,12 +389,20 @@ export default definePlugin({
             }
         },
         {
-            find: "let{ExperimentEmbed",
+            find: "#{intl::UNABLE_TO_PARSE_CONTENT}",
             predicate: () => settings.store.transformEmojis || settings.store.transformStickers,
-            replacement: {
-                match: /\i\?\.ast??\i\?\?\i/,
-                replace: "$self.transformAst($&)"
-            }
+            replacement: [
+                {
+                    match: /\i\?\.ast??\i\?\?\i/,
+                    replace: "$self.transformAst($&)"
+                },
+                {
+                    // Forward the fake flag to the emoji popout when using native Markdown.
+                    predicate: () => settings.store.transformEmojis,
+                    match: /emojiId:String\((\i)\.id\),jumboable:/,
+                    replace: "fake:$1.fake,$&"
+                }
+            ]
         },
         {
             find: "}renderStickersAccessories(",
