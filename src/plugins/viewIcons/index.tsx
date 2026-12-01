@@ -34,8 +34,10 @@ interface UserContextProps {
 }
 
 interface AvatarEditContextProps {
-    guildId?: string;
-    user?: User;
+    avatarEditContextProps: {
+        user: User;
+        guildId?: string;
+    };
 }
 
 interface GuildContextProps {
@@ -155,8 +157,10 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
     ));
 };
 
-const AvatarEditContext: NavContextMenuPatchCallback = (children, { user, guildId }: AvatarEditContextProps) => {
-    if (!user) return;
+const AvatarEditContext: NavContextMenuPatchCallback = (children, { avatarEditContextProps }: AvatarEditContextProps) => {
+    if (!avatarEditContextProps) return;
+    const { user, guildId } = avatarEditContextProps;
+
     const memberAvatar = GuildMemberStore.getMember(guildId!, user.id)?.avatar || null;
 
     const avatarDecoration = user.avatarDecorationData ?? user.avatarDecoration;
@@ -167,8 +171,6 @@ const AvatarEditContext: NavContextMenuPatchCallback = (children, { user, guildI
                 id="view-avatar"
                 label="View Avatar"
                 action={() => openAvatar(IconUtils.getUserAvatarURL(user, true))}
-                icon={ImageIcon}
-                leadingAccessory={{ type: "icon", icon: ImageIcon }}
             />
             {memberAvatar && (
                 <Menu.MenuItem
@@ -180,8 +182,6 @@ const AvatarEditContext: NavContextMenuPatchCallback = (children, { user, guildI
                         guildId: guildId!,
                         canAnimate: true
                     }))}
-                    icon={ImageIcon}
-                    leadingAccessory={{ type: "icon", icon: ImageIcon }}
                 />
             )}
             {avatarDecoration && (
@@ -193,8 +193,6 @@ const AvatarEditContext: NavContextMenuPatchCallback = (children, { user, guildI
                         size: 1024,
                         canAnimate: true
                     })!)}
-                    icon={ImageIcon}
-                    leadingAccessory={{ type: "icon", icon: ImageIcon }}
                 />
             )}
         </Menu.MenuGroup>
@@ -286,12 +284,12 @@ export default definePlugin({
                 replace: "null!=($1&&=$self.openAvatar.bind(undefined,$2.src))",
             }
         },
-        // Avatar editor context used in the Profile Editor this passes user & guildId to the context
+        // Avatar editor context used in the Profile Editor. This passes user & guildId to the context
         {
             find: '"avatar-edit-context"',
             replacement: {
-                match: /(?<=renderPopout:\i=>\(0,\i\.\i\)\(\i,\{\.\.\.\i,items:\i,onMenuClose:\i)(?=\}\))/,
-                replace: ",...arguments[0]"
+                match: /renderPopout:\i=>.{0,50}?items:\i(?=,onMenuClose:)/,
+                replace: "$&,avatarEditContextProps:arguments[0]"
             }
         },
         // Banners
