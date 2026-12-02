@@ -202,7 +202,7 @@ export function showUnsupportedVesktopVersionModal() {
         subtitle:
             <Flex flexDirection="column">
                 <Paragraph>Your Vesktop is severely outdated. You will run into many issues. It is vital to keep your Vesktop up to date.</Paragraph>
-                <Paragraph>If you are on <strong>NixOS</strong>, we can't help you. NixOs ships an ancient, broken Vesktop version. The only advice I can give you is to not use Vesktop on NixOs.</Paragraph>
+                <Paragraph>If you are on <strong>NixOS</strong>, we can't help you. NixOS ships an ancient, broken Vesktop version. The only advice I can give you is to not use Vesktop on NixOS.</Paragraph>
             </Flex>,
         confirmText: "Update now",
         variant: "primary",
