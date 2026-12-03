@@ -430,20 +430,33 @@ export default definePlugin({
         );
     },
 
-    getDeletedGroupLabel(type: string, count: number) {
-        if (type !== "MESSAGE_GROUP_DELETED") {
-            return;
-        }
-
-        let collapsedText = "No deleted messages";
-        if (count === 1) {
-            collapsedText = "1 deleted message";
-        } else if (count > 1) {
-            collapsedText = `${count} deleted messages`;
-        }
-
-        return { collapsedText, collapsedReason: undefined };
-    },
+    // DELETED_MESSAGE_COUNT: getMessage("{count, plural, =0 {No deleted messages} one {{count} deleted message} other {{count} deleted messages}}")
+    // TODO: Find a better way to generate intl messages
+    DELETED_MESSAGE_COUNT: () => ({
+        ast: [[
+            6,
+            "count",
+            {
+                "=0": ["No deleted messages"],
+                one: [
+                    [
+                        1,
+                        "count"
+                    ],
+                    " deleted message"
+                ],
+                other: [
+                    [
+                        1,
+                        "count"
+                    ],
+                    " deleted messages"
+                ]
+            },
+            0,
+            "cardinal"
+        ]]
+    }),
 
     /**
      * Get the reaction target for a reaction command like `+:emoji:`
@@ -633,8 +646,8 @@ export default definePlugin({
                     replace: '$&$1.type==="MESSAGE_GROUP_DELETED"||',
                 },
                 {
-                    match: /count:(\i),compact:\i,expanded:\i,.{0,100}?(?=},"collapsed-message-item")/,
-                    replace: "$&,...$self.getDeletedGroupLabel(arguments[0].messages.type,$1)",
+                    match: /(\i).type===\i\.\i\.MESSAGE_GROUP_BLOCKED\?(\i)=.*?:/,
+                    replace: '$&$1.type==="MESSAGE_GROUP_DELETED"?$2=$self.DELETED_MESSAGE_COUNT:',
                 },
             ],
             predicate: () => settings.store.collapseDeleted

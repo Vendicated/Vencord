@@ -37,10 +37,6 @@
     }
 }
 
-.vc-plugins-settings-button:hover {
-    color: var(--interactive-icon-hover);
-}
-
 .vc-plugins-filter-controls {
     display: grid;
     height: 40px;
@@ -59,10 +55,6 @@
     line-height: 16px;
     color: var(--white-500);
     text-align: center;
-}
-
-.vc-plugins-dep-name {
-    margin: 0 auto;
 }
 
 .vc-plugins-info-card {
