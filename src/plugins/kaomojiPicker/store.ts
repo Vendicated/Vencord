@@ -51,7 +51,10 @@ export async function loadUserData() {
     favorites = (await get<string[]>(FAVORITES)) ?? [];
     recent = (await get<string[]>(RECENT)) ?? [];
     foldedSections = (await get<string[]>(FOLDED)) ?? [];
-    userKaomoji = (await get<Kaomoji[]>(KAOMOJI)) ?? [];
+    userKaomoji = ((await get<Kaomoji[]>(KAOMOJI)) ?? []).map(k => {
+        const tags = k.tags.map(t => t.trim()).filter(Boolean);
+        return tags.length ? k : { ...k, tags: ["custom"] };
+    });
     notify();
 }
 

@@ -18,7 +18,7 @@ import { ComponentProps } from "react";
 import { openAddKaomojiModal } from "./AddKaomojiModal";
 import { ExportKaomoji } from "./ExportKaomoji";
 
-const SearchAccessory = (props: ComponentProps<typeof SearchIcon>) => <SearchIcon width={16} height={16} {...props} />;
+const SearchAccessory = (props: ComponentProps<typeof SearchIcon>) => <SearchIcon width={16} height={16} {...props} color="currentColor" />;
 
 export function openManageKaomojiModal() {
     openModal(modalProps => (

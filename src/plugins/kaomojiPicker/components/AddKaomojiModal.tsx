@@ -28,7 +28,7 @@ function AddKaomojiModal({ modalProps }: { modalProps: RenderModalProps; }) {
 
     const [id, setId] = useState("");
     const [value, setValue] = useState("");
-    const [category, setCategory] = useState<string>("");
+    const [category, setCategory] = useState("custom");
     const [pendingCategories, setPendingCategories] = useState<string[]>([]);
     const [rawInput, setRawInput] = useState("");
 

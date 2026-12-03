@@ -47,12 +47,10 @@ interface ExpressionPickerInspectorProps {
 }
 
 const ExpressionPickerInspector = findComponentByCodeLazy<ExpressionPickerInspectorProps>(
-    "graphicPrimary",
-    'variant:"text-md/semibold"',
-    'variant:"text-xs/normal"'
+    /graphicPrimary:\i,graphicSecondary:\i,titlePrimary:\i,titleSecondary:\i/
 );
 
-const SearchAccessory = (props: ComponentProps<typeof SearchIcon>) => <SearchIcon width={16} height={16} {...props} />;
+const SearchAccessory = (props: ComponentProps<typeof SearchIcon>) => <SearchIcon width={16} height={16} {...props} color="currentColor" />;
 
 export function KaomojiPicker() {
     const { favorites, recent, userKaomoji, version } = useKaomojiStore();
@@ -140,7 +138,6 @@ export function KaomojiPicker() {
                 <Menu.MenuItem
                     id={cl("fav")}
                     label={fav ? "Unfavorite Kaomoji" : "Favorite Kaomoji"}
-                    icon={fav ? StarOutlined : StarFilled}
                     leadingAccessory={{ type: "icon", icon: fav ? StarOutlined : StarFilled }}
                     action={() => { toggleFavorite(item.value); }}
                 />
@@ -148,7 +145,6 @@ export function KaomojiPicker() {
                     <Menu.MenuItem
                         id={cl("remove-recent")}
                         label="Remove from Recent"
-                        icon={DeleteIcon}
                         leadingAccessory={{ type: "icon", icon: DeleteIcon }}
                         action={() => { removeRecent(item.value); }}
                     />
@@ -158,7 +154,6 @@ export function KaomojiPicker() {
                         id={cl("delete")}
                         color="danger"
                         label="Delete Kaomoji"
-                        icon={DeleteIcon}
                         leadingAccessory={{ type: "icon", icon: DeleteIcon }}
                         action={() => deleteUserKaomoji(item.value)}
                     />
