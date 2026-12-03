@@ -84,10 +84,36 @@ function isUncategorizedPlaceholder(entry: GuildChannelEntry) {
     return entry.channel.id === "null" && entry.channel.name === "Uncategorized" && entry.comparator === -1;
 }
 
+type ChannelTarget = Channel | { channelId: string | null | undefined; } | null | undefined;
+
+const StaticRouteChannelIds = new Set(["browse", "customize", "guide"]);
+
+function resolveChannel(target: ChannelTarget) {
+    if (target == null || !("channelId" in target)) {
+        return target;
+    }
+
+    if (target.channelId == null) {
+        return undefined;
+    }
+
+    return ChannelStore.getChannel(target.channelId);
+}
+
 function hasConnectedUsers(channel: Channel) {
     const voiceStates = VoiceStateStore.getVoiceStatesForChannel(channel.id);
-
     return voiceStates != null && Object.keys(voiceStates).length > 0;
+}
+
+function matchesChannelFilter(channel: Channel) {
+    switch (settings.store.channelFilter) {
+        case ChannelFilter.VoiceChannels:
+            return channel.isGuildVocal();
+        case ChannelFilter.VoiceChannelsWithUsers:
+            return channel.isGuildVocal() && hasConnectedUsers(channel);
+        default:
+            return true;
+    }
 }
 
 export default definePlugin({
@@ -296,6 +322,22 @@ export default definePlugin({
             }
         },
         {
+            // Make the chat input bar channel autocomplete contain hidden channels
+            find: ",queryStaticRouteChannels(",
+            replacement: [
+                {
+                    // Make the getChannels call to GuildChannelStore return hidden channels
+                    match: /getChannels\(\i(?=\)\[\i\]\)\.map\()/,
+                    replace: "$&,true"
+                },
+                {
+                    // Skip the permission check for hidden channels allowed by the channel filter
+                    match: /(?<=\)\((\i)\.type\))(?=&&!\i\.\i\.can\()/,
+                    replace: (_, channel) => `&&!$self.canMentionHiddenChannel(${channel})`
+                }
+            ]
+        },
+        {
             find: "\"^/guild-stages/(\\\\d+)(?:/)?(\\\\d+)?\"",
             replacement: {
                 // Make mentions of hidden channels work
@@ -344,13 +386,12 @@ export default definePlugin({
         }
     ],
 
-    isHiddenChannel(channel: Channel & { channelId?: string; }, checkConnect = false) {
+    isHiddenChannel(target: ChannelTarget, checkConnect = false) {
         try {
-            if (channel == null || Object.hasOwn(channel, "channelId") && channel.channelId == null) return false;
-
-            if (channel.channelId != null) channel = ChannelStore.getChannel(channel.channelId);
-            if (channel == null || channel.isDM() || channel.isGroupDM() || channel.isMultiUserDM()) return false;
-            if (["browse", "customize", "guide"].includes(channel.id)) return false;
+            const channel = resolveChannel(target);
+            if (channel == null || channel.isPrivate() || StaticRouteChannelIds.has(channel.id)) {
+                return false;
+            }
 
             if (!PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel)) {
                 return true;
@@ -363,25 +404,26 @@ export default definePlugin({
     },
 
     canShowInChannelList(channel: Channel | undefined) {
+        try {
+            if (channel == null) {
+                return false;
+            }
+
+            return !this.isHiddenChannel(channel) || matchesChannelFilter(channel);
+        } catch (e) {
+            return true;
+        }
+    },
+
+    canMentionHiddenChannel(channel: Channel | undefined) {
         if (channel == null) {
             return false;
         }
 
-        if (PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel)) {
-            return true;
-        }
-
-        switch (settings.store.channelFilter) {
-            case ChannelFilter.VoiceChannels:
-                return channel.isGuildVocal();
-            case ChannelFilter.VoiceChannelsWithUsers:
-                return channel.isGuildVocal() && hasConnectedUsers(channel);
-            default:
-                return true;
-        }
+        return this.isHiddenChannel(channel) && matchesChannelFilter(channel);
     },
 
-    shouldShowLockScreen(channel: Channel) {
+    shouldShowLockScreen(channel: Channel | undefined) {
         // Someone with permissions can move us into a locked voice channel, so render the call there
         if (channel?.id === SelectedChannelStore.getVoiceChannelId()) {
             return false;

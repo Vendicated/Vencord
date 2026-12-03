@@ -23,7 +23,7 @@ import { cl } from "@plugins/showHiddenChannels";
 import { LazyComponent } from "@utils/lazyReact";
 import { classes } from "@utils/misc";
 import { formatDurationVerbose } from "@utils/text";
-import type { Channel } from "@vencord/discord-types";
+import type { Channel, ForumSortOrder } from "@vencord/discord-types";
 import { ChannelFlags, ChannelType, ForumLayout, VideoQualityMode } from "@vencord/discord-types/enums";
 import { filters, findCssClassesLazy, mapMangledModuleLazy } from "@webpack";
 import {
@@ -66,6 +66,11 @@ const ForumLayoutNames: Record<ForumLayout, string> = {
     [ForumLayout.DEFAULT]: "Not set",
     [ForumLayout.LIST]: "List",
     [ForumLayout.GRID]: "Gallery"
+};
+
+const ForumSortOrderNames: Record<ForumSortOrder, string> = {
+    0: "Latest activity",
+    1: "Creation date"
 };
 
 const VideoQualityModeNames: Record<VideoQualityMode, string> = {
@@ -128,6 +133,11 @@ function getChannelDetails(channel: Channel) {
     const createdAt = new Date(SnowflakeUtils.extractTimestamp(channel.id));
     details.push({ label: "Created", value: <DateWithTooltip date={createdAt} /> });
 
+    // Discord only guarantees the id, type, position and parent of obfuscated channels, other settings may be fake or missing
+    if (channel.hasFlag(ChannelFlags.OBFUSCATED)) {
+        return details;
+    }
+
     const slowmodeLabel = channel.isForumLikeChannel() ? "Post slowmode" : "Slowmode";
     details.push({ label: slowmodeLabel, value: formatSlowmode(channel.rateLimitPerUser) });
 
@@ -150,6 +160,10 @@ function getChannelDetails(channel: Channel) {
         details.push({ label: "Default layout", value: ForumLayoutNames[layout] });
     }
 
+    if (channel.isForumLikeChannel() && channel.defaultSortOrder != null) {
+        details.push({ label: "Default sort order", value: ForumSortOrderNames[channel.defaultSortOrder] });
+    }
+
     if (channel.isGuildVocal()) {
         details.push({ label: "Bitrate", value: `${Math.round(channel.bitrate / 1000)} kbps` });
 
@@ -158,6 +172,10 @@ function getChannelDetails(channel: Channel) {
 
         const videoQualityMode = channel.videoQualityMode ?? VideoQualityMode.AUTO;
         details.push({ label: "Video quality", value: VideoQualityModeNames[videoQualityMode] });
+
+        if (channel.rtcRegion !== undefined) {
+            details.push({ label: "Region", value: channel.rtcRegion ?? "Automatic" });
+        }
     }
 
     return details;
@@ -212,7 +230,7 @@ function ChannelHeader({ channel, isHidden }: { channel: Channel; isHidden: bool
 
             <Paragraph size="md" className={cl("description")}>{description}</Paragraph>
 
-            {tags.length > 0 && (
+            {!isObfuscated && tags.length > 0 && (
                 <div className={cl("tags")}>
                     {tags.map(tag => (
                         <Span key={tag} size="xs" weight="semibold" defaultColor={false} className={cl("tag")}>
