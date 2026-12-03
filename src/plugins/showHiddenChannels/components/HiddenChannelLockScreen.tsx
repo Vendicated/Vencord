@@ -156,12 +156,8 @@ function getChannelDetails(channel: Channel) {
     }
 
     if (channel.isForumChannel()) {
-        const layout = channel.defaultForumLayout ?? ForumLayout.DEFAULT;
-        details.push({ label: "Default layout", value: ForumLayoutNames[layout] });
-    }
-
-    if (channel.isForumLikeChannel() && channel.defaultSortOrder != null) {
-        details.push({ label: "Default sort order", value: ForumSortOrderNames[channel.defaultSortOrder] });
+        details.push({ label: "Default layout", value: ForumLayoutNames[channel.getDefaultLayout()] });
+        details.push({ label: "Default sort order", value: ForumSortOrderNames[channel.getDefaultSortOrder()] });
     }
 
     if (channel.isGuildVocal()) {
