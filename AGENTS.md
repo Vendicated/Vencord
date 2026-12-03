@@ -3,9 +3,11 @@
 Vencord is a modification for the Discord web app. It is available for the Electron app and as browser extension.
 
 Follow these deeper instructions when applicable:
-- [Live Discord Sessions](.skills/discord-session.md) - Run chrome for live testing & reverse engineering
-- [Authoring Plugins](.skills/authoring-plugins.md) - Write and manage plugins
 
+- [Live Discord Sessions](.skills/discord-session.md) - Test runtime behavior in headless Chromium or the desktop client
+- [Authoring Plugins](.skills/authoring-plugins.md) - Write and manage plugins
+- [Taking Screenshots](.skills/screenshots.md) - When asked to take screenshots for a plugin
+-
 ## Tooling
 
 - Always use pnpm, not npm
@@ -15,8 +17,8 @@ Follow these deeper instructions when applicable:
 ## Style
 
 - Write clean, simple code:
-  - Only add abstractions when they provide clear value. Don't future-proof prematurely
-  - Only handle cases that are relevant. Don't over-engineer for hypothetical edge-cases
+    - Only add abstractions when they provide clear value. Don't future-proof prematurely
+    - Only handle cases that are relevant. Don't over-engineer for hypothetical edge-cases
 - Before adding common logic, search the codebase (especially the utils folder) for existing implementations that can be reused. If one exists but isn't exported, extract it into a util.
 - Don't add comments unless they provide valuable context or explanation that isn't immediately clear. Use single line style comments.
 - Only add jsdoc to common API, never to private functions. Always add in api & utils, never in plugins

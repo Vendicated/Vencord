@@ -1,48 +1,53 @@
 # Live Discord Sessions
 
-- Run Chromium and use the Chrome Devtools MCP to control it
-- Build the web extension with `pnpm buildWeb --dev` and install it from `dist/chromium-unpacked`. Rebuild and reload as needed
-- Navigate to `https://canary.discord.com/app`
-- Ensure the ConsoleShortcuts plugin is enabled. Run `Vencord.Settings.plugins.ConsoleShortcuts.enabled = true` to enable it
-  It exports many useful helpers as `window.shortcutList`
-- Ensure a user is logged in. `AuthenticationStore.getId()` should return an id once Discord loaded. If not, log in with the DISCORD_TOKEN from `.env`: `findByProps("loginToken").loginToken(TOKEN)`. If the `.env` is missing, ask the user to add it
+Use a live session to test rendering, screenshots, store state and interactions.
 
-## Reverse Engineering
+## Headless Chromium
 
-Discord uses React and Webpack.
+Run `pnpm watchWeb --dev` and wait for the first build. In a second terminal or interactive shell session, start the repo launcher. Pass any plugins you want enabled as positional arguments:
 
-Many modules are lazy-loaded, most notably most context menus and modals
+```sh
+pnpm exec node scripts/discordSession.mjs FakeNitro
+```
 
-ConsoleShortcuts exposes helpers for interacting with webpack, most notably:
+The launcher uses the system Chrome installation. For another Chromium executable, set `CHROMIUM_BIN` to its path. It opens Discord Canary in a temporary profile, loads the local JavaScript and CSS, and enables ConsoleShortcuts. Keep the launcher running. Attach a CDP client such as Chrome DevTools MCP to the printed endpoint for inspection, screenshots and interaction. Puppeteer can also attach via `puppeteer.connect({ browserWSEndpoint })`.
 
-- `wpsearch("some", "code")`: Search all webpack modules by keywords, returns record of matching module IDs and their source code
-- `wreq.m[id].toString()` to read module source code
-- `wreq(id)` to load the exports of a module
-- `loadLazyChunks()` loads **all** lazy loaded modules. Use this sparingly, it downloads a significant amount of code.
-- `Vencord.Util.getIntlMessageFromHash("hash")`: Retrieves a Discord intl message based on its hash
-- `findByProps`, `findByCode`, `findComponentByCode`, `findStore`: Same as the `find*` methods in plugins
-- `fakeRender(Component, props)`: Renders a component in a popup
-- `canonicalizeMatch(regex)`: Converts `\i` and intl keys like patches do. Use it to test matches with `.test()` and `.replace()` against module source before building
-- `wpPatcher.getFactoryPatchedSource(id)` and `wpPatcher.getFactoryPatchedBy(id)`: Patched source of a module and which plugins patched it. Dev builds only. `wreq.m[id].toString()` always returns the unpatched source
+Once Discord loads, check `AuthenticationStore.getId()`. If signed out, pass `DISCORD_TOKEN` from the repo's `.env` to `findByProps("loginToken").loginToken(token)` in the Canary page. Ask the user to add the token if it is missing.
 
-Run `shortcutList` for the full list.
+After the watcher finishes a rebuild, type `reload` in the launcher's terminal to load the fresh bundles in the same tab. Type `quit` to close Chromium and discard its profile. Stop the watcher when finished.
 
-Module IDs can change between Discord builds. Never hardcode them.
+## ConsoleShortcuts helpers
 
-## Testing patches
+Open the relevant menu or modal before inspecting it. Discord loads many components on demand.
 
-Once Discord has loaded with ConsoleShortcuts enabled, call `window.testPatch(patch)` in the Discord page context. Pass a patch object with a string or RegExp `find` and one replacement or an array of replacements. Each replacement accepts a string or RegExp `match` and a string or function `replace`.
+Evaluate `window.shortcutList` for the complete list of helpers. When returning a Discord record from the page, select plain fields such as `{ id: channel.id, name: channel.name }`.
+
+| Helper                                                                       | Use                                                                                                                      |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `findByProps`, `findByCode`, `findComponentByCode`, `findStore`              | Find exports, components and stores with the same helpers available to plugins.                                          |
+| `wpsearch("some", "code")`                                                   | Find loaded webpack factories containing all the search terms. Use `Object.keys(...)` when you only need their IDs.      |
+| `wreq(id)`, `wreq.m[id].toString()`                                          | Get a module's exports or inspect its original factory source. IDs are specific to the current Discord build.            |
+| `wpPatcher.getFactoryPatchedSource(id)`, `wpPatcher.getFactoryPatchedBy(id)` | Inspect a factory's patched source and the plugins that patched it in a dev build.                                       |
+| `loadLazyChunks()`                                                           | Load all lazy chunks in a dev build. Prefer opening the relevant UI because loading them all downloads substantial code. |
+| `Vencord.Util.getIntlMessageFromHash(hash)`                                  | Look up a Discord message by its intl hash.                                                                              |
+| `fakeRender(Component, props)`                                               | Render a component in a popup.                                                                                           |
+| `canonicalizeMatch(regex)`                                                   | Expand Vencord's `\i` and intl keys before checking a match.                                                             |
+| `window.testPatch(patch)`                                                    | Preview a patch against a single loaded factory and syntax-check each replacement in order.                              |
+
+Pass the plugin name to `testPatch` to resolve `$self`. Read `ok`, then `moduleId` or `error`:
 
 ```js
-window.testPatch({
+const result = window.testPatch({
+    plugin: "PluginName",
     find: "uniqueModuleMarker",
     replacement: {
         match: /(\i)\.oldMethod\(\)/,
         replace: "$1.newMethod()",
     },
 });
+console.log(result.ok ? result.moduleId : result.error);
 ```
 
-The helper searches loaded webpack factory source and requires exactly one match. It applies replacements in order, checks that each changes the source, and syntax-checks the result of each step. It supports `\i`, intl keys, and `$self`. Pass `plugin: "PluginName"` to resolve `$self` to a specific plugin.
+## Desktop Discord
 
-Read `{ ok: true, moduleId, patchedSource }` on success or `{ ok: false, error }` on failure. Replacement errors include the one-based replacement index. The check uses a copy of the factory source and compiles it for syntax only. Test runtime behavior separately with the plugin enabled.
+Use a desktop session with remote debugging for Electron-specific behavior. Keep `pnpm watch --dev` running and reload the Discord window after renderer changes. Restart the client only after changing the Electron main process, preload or a plugin's `native.ts`.
