@@ -139,13 +139,11 @@ export default definePlugin({
             find: '||"replace"===',
             replacement: [
                 {
-                    // FIXME: Stable compat: everything, keep only 300(?=\*!\i)
-                    match: /(?:(?<=\?0:\i\.\i))|(?:300(?=\*!\i))/g,
+                    match: /300(?=\*!\i)/g,
                     replace: "0"
                 },
                 {
-                    // FIXME: Stable compat: \i\.\i|300, keep only 300
-                    match: /(?<=setTimeout\(\(\)=>\i\(\),)\i\.\i|300(?=\))/,
+                    match: /(?<=setTimeout\(\(\)=>\i\(\),)300(?=\))/,
                     replace: "0"
                 }
             ],
@@ -164,7 +162,7 @@ export default definePlugin({
             predicate: () => settings.store.organizeMenu,
             replacement: [
                 {
-                    match: /children:\[(\i),(?<=\1=(?:function|.{0,30}\.openUserSettings).+?)/, // TODO .{0,30}\.openUserSettings is stable compat
+                    match: /children:\[(\i),(?<=\1=function.+?)/,
                     replace: "children:[$self.transformSettingsEntries($1),",
                 },
             ]

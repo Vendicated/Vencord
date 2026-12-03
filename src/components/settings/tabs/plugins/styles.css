@@ -49,10 +49,6 @@
     align-items: center;
 }
 
-.vc-plugins-filter-control {
-    height: 40px;
-}
-
 .vc-addon-badge {
     padding: 0 6px;
     font-family: var(--font-display);
