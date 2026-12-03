@@ -1,28 +1,135 @@
 .vc-shc-container {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    gap: 0.65em;
-    margin: 0.5em 0;
+    gap: 1rem;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 35rem;
     min-height: 100%;
+    margin: 0 auto;
+    padding: 3rem 1rem;
+    justify-content: center;
+    user-select: text;
+}
+
+.vc-shc-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    text-align: center;
 }
 
 .vc-shc-logo {
-    width: 12em;
-    height: 12em;
+    width: 7.5rem;
+    height: 7.5rem;
+    margin-bottom: 0.5rem;
 }
 
-.vc-shc-heading-container {
+.vc-shc-tags {
     display: flex;
-    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+}
+
+.vc-shc-tag {
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-round);
+    background: var(--background-mod-subtle);
+    color: var(--text-muted);
+}
+
+.vc-shc-title {
+    color: var(--text-strong);
+    overflow-wrap: anywhere;
+}
+
+.vc-shc-description,
+.vc-shc-empty {
+    color: var(--text-muted);
+}
+
+.vc-shc-topic {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.vc-shc-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--background-mod-subtle);
+}
+
+.vc-shc-section-title {
+    color: var(--text-strong);
+}
+
+.vc-shc-users {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+}
+
+.vc-shc-user {
+    display: flex;
+    max-width: 100%;
     align-items: center;
-    gap: 0.5em;
+    gap: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    margin-left: -0.5rem;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.vc-shc-user:hover {
+    background: var(--background-mod-normal);
+}
+
+.vc-shc-user-avatar {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+}
+
+.vc-shc-user-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vc-shc-details {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 0.75rem 1rem;
+    margin: 0;
+}
+
+.vc-shc-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.vc-shc-detail-label {
+    color: var(--text-muted);
+}
+
+.vc-shc-detail-value {
+    margin: 0;
+    overflow-wrap: anywhere;
 }
 
 .vc-shc-hidden-channel-icon {
     cursor: not-allowed;
-    margin-left: 6px;
+    margin-left: 0.25rem;
     z-index: 0;
 }
