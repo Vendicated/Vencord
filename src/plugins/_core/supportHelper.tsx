@@ -21,15 +21,16 @@ import { definePluginSettings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
+import { ConfirmModal } from "@components/ConfirmModal";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Link } from "@components/Link";
+import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { openSettingsTabModal, UpdaterTab } from "@components/settings";
 import { CONTRIB_ROLE_ID, Devs, DONOR_ROLE_ID, KNOWN_ISSUES_CHANNEL_ID, REGULAR_ROLE_ID, SUPPORT_CATEGORY_ID, SUPPORT_CHANNEL_ID, VENBOT_USER_ID, VENCORD_GUILD_ID } from "@utils/constants";
-import { confirmAction, sendMessage } from "@utils/discord";
+import { sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { Margins } from "@utils/margins";
 import { isPluginDev, tryOrElse } from "@utils/misc";
 import { relaunch } from "@utils/native";
 import { onlyOnce } from "@utils/onlyOnce";
@@ -37,7 +38,7 @@ import { makeCodeblock } from "@utils/text";
 import definePlugin from "@utils/types";
 import { checkForUpdates, isOutdated, update } from "@utils/updater";
 import { Channel, RenderModalProps } from "@vencord/discord-types";
-import { AuthenticationStore, ChannelStore, ConfirmModal, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, showToast, UserStore } from "@webpack/common";
+import { AuthenticationStore, ChannelStore, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, showToast, UserStore } from "@webpack/common";
 import { JSX } from "react";
 
 import gitHash from "~git-hash";
@@ -147,6 +148,7 @@ const checkForUpdatesOnce = onlyOnce(checkForUpdates);
 
 const settings = definePluginSettings({}).withPrivateSettings<{
     dismissedDevBuildWarning?: boolean;
+    dismissedOutdatedVesktopWarning?: boolean;
 }>();
 
 function DevBuildConfirmModal(props: RenderModalProps) {
@@ -196,20 +198,36 @@ function showUnsupportedBuildModal() {
     ));
 }
 
-export function showUnsupportedVesktopVersionModal() {
-    confirmAction({
-        title: "Outdated Vesktop",
-        subtitle:
-            <Flex flexDirection="column">
-                <Paragraph>Your Vesktop is severely outdated. You will run into many issues. It is vital to keep your Vesktop up to date.</Paragraph>
-                <Paragraph>If you are on <strong>NixOS</strong>, we can't help you. NixOs ships an ancient, broken Vesktop version. The only advice I can give you is to not use Vesktop on NixOs.</Paragraph>
-            </Flex>,
-        confirmText: "Update now",
-        variant: "primary",
-        onConfirm() {
-            VencordNative.native.openExternal("https://vesktop.dev/install");
-        }
-    });
+export function showUnsupportedVesktopVersionModal(force = false) {
+    if (!force && settings.store.dismissedOutdatedVesktopWarning) return;
+
+    const Modal = (modalProps: RenderModalProps) => {
+        const { dismissedOutdatedVesktopWarning } = settings.use(["dismissedOutdatedVesktopWarning"]);
+        return (
+            <ConfirmModal
+                {...modalProps}
+
+                title="Outdated Vesktop"
+                subtitle={
+                    <Flex flexDirection="column">
+                        <Paragraph>Your Vesktop is severely outdated. You will run into many issues like broken functionality & crashes. It is vital to keep your Vesktop up to date.</Paragraph>
+                        <Paragraph>If you are on <strong>NixOS</strong>: NixOS ships an ancient, broken Vesktop version. Switch to nixos-unstable or use the Flatpak or AppImage.</Paragraph>
+                    </Flex>
+                }
+                confirmText="Update now"
+                variant="primary"
+                checkboxProps={force ? undefined : {
+                    label: "Don't show this again",
+                    checked: dismissedOutdatedVesktopWarning ?? false,
+                    onChange: checked => settings.store.dismissedOutdatedVesktopWarning = checked,
+                }}
+                onConfirm={() => {
+                    VencordNative.native.openExternal("https://vesktop.dev/install");
+                }}
+            />
+        );
+    };
+    openModal(modalProps => <Modal {...modalProps} />);
 }
 
 export default definePlugin({
@@ -260,7 +278,7 @@ export default definePlugin({
         }
 
         if (IS_UNSUPPORTED_VESKTOP_VERSION) {
-            showUnsupportedVesktopVersionModal();
+            showUnsupportedVesktopVersionModal(true);
 
             return { cancel: true };
         }
@@ -307,7 +325,7 @@ export default definePlugin({
             }
 
             if (IS_UNSUPPORTED_VESKTOP_VERSION) {
-                showUnsupportedVesktopVersionModal();
+                showUnsupportedVesktopVersionModal(true);
                 return;
             }
 

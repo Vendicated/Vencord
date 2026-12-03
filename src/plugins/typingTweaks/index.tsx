@@ -145,7 +145,7 @@ export default definePlugin({
                 throw new Error("No channel");
             }
 
-            const typingUsers = useStateFromStores([TypingStore], () => TypingStore.getTypingUsers(channel.id));
+            const typingUsers = useStateFromStores([TypingStore], () => TypingStore.getTypingUsers(channel.id), [channel.id]);
             const myId = useStateFromStores([AuthenticationStore], () => AuthenticationStore.getId());
 
             return Object.keys(typingUsers)

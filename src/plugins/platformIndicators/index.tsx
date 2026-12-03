@@ -23,6 +23,7 @@ import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberLi
 import { addMessageDecoration, removeMessageDecoration } from "@api/MessageDecorations";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { areStatesTheSame } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { ClientStatusMap, DiscordPlatform, OnlineStatus, User } from "@vencord/discord-types";
 import { filters, findStoreLazy, mapMangledModuleLazy } from "@webpack";
@@ -133,9 +134,11 @@ const PlatformIcon = ({ platform, status, small }: { platform: DiscordPlatform, 
     return <Icon color={useStatusFillColor(status)} tooltip={tooltip} small={small} />;
 };
 
-function getOwnStatus() {
+function getOwnStatus(): ClientStatusMap {
     const sessions = SessionsStore.getSessions();
-    if (typeof sessions !== "object") return null;
+    if (!sessions || typeof sessions !== "object") {
+        return {};
+    }
 
     const sortedSessions = Object.values(sessions).sort(({ status: a }, { status: b }) => {
         if (a === b) return 0;
@@ -208,12 +211,12 @@ function renderPlatformIndicators(user: User, small: boolean) {
 }
 
 function CurrentUserPlatformIndicators({ small }: { small: boolean; }) {
-    const statusMap = useStateFromStores([SessionsStore], getOwnStatus);
-    return statusMap ? <PlatformIndicators statusMap={statusMap} small={small} /> : null;
+    const statusMap = useStateFromStores([SessionsStore], getOwnStatus, [], areStatesTheSame);
+    return <PlatformIndicators statusMap={statusMap} small={small} />;
 }
 
 function OtherUserPlatformIndicators({ user, small = false }: { user: User; small?: boolean; }) {
-    const statusMap = useStateFromStores([PresenceStore], () => PresenceStore.getClientStatus(user.id));
+    const statusMap = useStateFromStores([PresenceStore], () => PresenceStore.getClientStatus(user.id), [user.id]);
     return statusMap ? <PlatformIndicators statusMap={statusMap} small={small} /> : null;
 }
 

@@ -88,6 +88,7 @@
     max-height: 500px;
 }
 
-.vc-gp-scroller [class*="row"] {
+.vc-gp-scroller .vc-gp-user-row {
     margin: 1px 0;
+    padding: 4px;
 }

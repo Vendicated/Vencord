@@ -45,12 +45,12 @@ const badges: Record<string, ProfileBadge> = {
     verified_developer: { id: "verified_developer", description: "Early Verified Bot Developer", icon: "6df5892e0f35b051f8b61eace34f4967" },
 };
 
-const fetching = new Set<string>();
 const queue = new Queue(5);
 
 interface MentionProps {
     data: {
         userId?: string;
+        parsedUserId?: string;
         channelId?: string;
         content: any;
     };
@@ -64,35 +64,27 @@ interface MentionProps {
     UserMention: ComponentType<any>;
 }
 
-async function getUser(id: string) {
-    let userObj = UserStore.getUser(id);
-    if (userObj)
-        return userObj;
-
-    const user: any = await RestAPI.get({ url: Constants.Endpoints.USER(id) }).then(response => {
-        FluxDispatcher.dispatch({
-            type: "USER_UPDATE",
-            user: response.body,
-        });
-
-        return response.body;
+async function fetchUser(id: string) {
+    const { body: user } = await RestAPI.get({ url: Constants.Endpoints.USER(id) });
+    await FluxDispatcher.dispatch({
+        type: "USER_UPDATE",
+        user,
     });
 
     // Populate the profile
-    await FluxDispatcher.dispatch(
-        {
-            type: "USER_PROFILE_FETCH_FAILURE",
-            userId: id,
-        }
-    );
+    await FluxDispatcher.dispatch({
+        type: "USER_PROFILE_FETCH_FAILURE",
+        userId: id,
+    });
 
-    userObj = UserStore.getUser(id);
+    const userObj = UserStore.getUser(id);
     const fakeBadges: ProfileBadge[] = Object.entries(UserFlags)
         .filter(([_, flag]) => !isNaN(flag) && userObj.hasFlag(flag))
         .map(([key]) => badges[key.toLowerCase()])
         .filter(isNonNullish);
-    if (user.premium_type || !user.bot && (user.banner || user.avatar?.startsWith?.("a_")))
+    if (user.premium_type || !user.bot && (user.banner || user.avatar?.startsWith?.("a_"))) {
         fakeBadges.push(badges.premium);
+    }
 
     // Fill in what we can deduce
     const profile = UserProfileStore.getUserProfile(id);
@@ -102,8 +94,6 @@ async function getUser(id: string) {
         profile.banner = user.banner;
         profile.premiumType = user.premium_type;
     }
-
-    return userObj;
 }
 
 function MentionWrapper({ data, UserMention, RoleMention, parse, props }: MentionProps) {
@@ -121,9 +111,6 @@ function MentionWrapper({ data, UserMention, RoleMention, parse, props }: Mentio
             />
         );
 
-    // Parses the raw text node array data.content into a ReactNode[]: ["<@userid>"]
-    const children = parse(data.content, props);
-
     return (
         // Discord is deranged and renders unknown user mentions as role mentions
         <RoleMention
@@ -132,44 +119,37 @@ function MentionWrapper({ data, UserMention, RoleMention, parse, props }: Mentio
         >
             <span
                 onMouseEnter={() => {
-                    const mention = children?.[0]?.props?.children;
-                    if (typeof mention !== "string") return;
-
-                    const id = mention.match(/<@!?(\d+)>/)?.[1];
-                    if (!id) return;
-
-                    if (fetching.has(id))
-                        return;
-
-                    if (UserStore.getUser(id))
-                        return setUserId(id);
-
-                    const fetch = () => {
-                        fetching.add(id);
-
-                        queue.unshift(() =>
-                            getUser(id)
-                                .then(() => {
-                                    setUserId(id);
-                                    fetching.delete(id);
-                                })
-                                .catch(e => {
-                                    if (e?.status === 429) {
-                                        queue.unshift(() => sleep(e?.body?.retry_after ?? 1000).then(fetch));
-                                        fetching.delete(id);
-                                    }
-                                })
-                                .finally(() => sleep(300))
-                        );
-                    };
-
-                    fetch();
+                    if (data.parsedUserId) {
+                        fetchUserOnHover(data.parsedUserId, setUserId);
+                    }
                 }}
             >
-                {children}
+                {parse(data.content, props)}
             </span>
         </RoleMention>
     );
+}
+
+function fetchUserOnHover(id: string, onFetched?: (id: string) => void) {
+    if (!id) return;
+
+    queue.unshift(async () => {
+        if (UserStore.getUser(id)) {
+            onFetched?.(id);
+            return;
+        }
+
+        try {
+            await fetchUser(id);
+            onFetched?.(id);
+        } catch (error: any) {
+            if (error?.status === 429) {
+                await sleep((error.body?.retry_after ?? 1) * 1000);
+                fetchUserOnHover(id, onFetched);
+            }
+        }
+        await sleep(300);
+    });
 }
 
 export default definePlugin({
@@ -181,7 +161,7 @@ export default definePlugin({
 
     patches: [
         {
-            find: 'className:"mention"',
+            find: "{handleUserContextMenu(",
             replacement: {
                 // mention = { react: function (data, parse, props) { if (data.userId == null) return RoleMention() else return UserMention()
                 match: /react(?=\(\i,\i,\i\).{0,100}return null==.{0,70}\?\(0,\i\.jsx\)\((\i\.\i),.+?jsx\)\((\i\.\i),\{className:"mention")/,
@@ -195,8 +175,18 @@ export default definePlugin({
                 match: /unknownUserMentionPlaceholder:/,
                 replace: "$&false&&"
             }
+        },
+        {
+            find: ".USER_MENTION)",
+            replacement: {
+                // Native markdown passes the parsed ID to Discord's uncached user mention.
+                match: /(?=onClick:\i,onContextMenu:\i,children:\i\})/,
+                replace: "onMouseEnter:()=>$self.fetchUserOnHover(arguments[0]?.userId),"
+            }
         }
     ],
+
+    fetchUserOnHover,
 
     renderMention(RoleMention, UserMention, data, parse, props) {
         return (
