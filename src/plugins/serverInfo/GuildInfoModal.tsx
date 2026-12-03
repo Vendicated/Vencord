@@ -237,9 +237,8 @@ function UserList(type: "friends" | "blocked" | "ignored", guild: Guild, ids: st
     // Used for side effects (rerender on member request success)
     useStateFromStores(
         [GuildMemberStore],
-        () => GuildMemberStore.getMemberIds(guild.id),
-        null,
-        (old, curr) => old.length === curr.length
+        () => GuildMemberStore.getMemberIds(guild.id).length,
+        [guild.id]
     );
 
     useEffect(() => {

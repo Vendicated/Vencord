@@ -86,7 +86,7 @@ const PreviewIcon: IconComponent = ({ height = 20, width = 20, className }) => {
 };
 
 const PreviewButton: ChatBarButtonFactory = ({ isAnyChat, isEmpty, type: { attachments }, channel: { id: channelId } }) => {
-    const draft = useStateFromStores([DraftStore], () => getDraft(channelId));
+    const draft = useStateFromStores([DraftStore], () => getDraft(channelId), [channelId]);
 
     if (!isAnyChat) return null;
 

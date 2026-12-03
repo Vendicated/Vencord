@@ -24,6 +24,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import TypingTweaksPlugin, { buildSeveralUsers } from "@plugins/typingTweaks";
 import { Devs } from "@utils/constants";
 import { getIntlMessage } from "@utils/discord";
+import { areArraysTheSame } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
 import { GuildMemberStore, RelationshipStore, SelectedChannelStore, Tooltip, TypingStore, UserGuildSettingsStore, UsernameUtils, UserStore, UserSummaryItem, useStateFromStores } from "@webpack/common";
@@ -41,16 +42,11 @@ function getDisplayName(guildId: string, userId: string) {
 }
 
 function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: string; }) {
-    const typingUsers: Record<string, number> = useStateFromStores(
+    const typingUserIds = useStateFromStores(
         [TypingStore],
-        () => ({ ...TypingStore.getTypingUsers(channelId) }),
-        null,
-        (old, current) => {
-            const oldKeys = Object.keys(old);
-            const currentKeys = Object.keys(current);
-
-            return oldKeys.length === currentKeys.length && currentKeys.every(key => old[key] != null);
-        }
+        () => Object.keys(TypingStore.getTypingUsers(channelId)),
+        [channelId],
+        areArraysTheSame
     );
     const currentChannelId = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getChannelId());
 
@@ -65,7 +61,7 @@ function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: s
 
     const myId = UserStore.getCurrentUser()?.id;
 
-    const typingUsersArray = Object.keys(typingUsers).filter(id =>
+    const typingUsersArray = typingUserIds.filter(id =>
         id !== myId && !(RelationshipStore.isBlocked(id) && !settings.store.includeBlockedUsers) && !(RelationshipStore.isIgnored(id) && !settings.store.includeIgnoredUsers)
     );
     const [a, b, c] = typingUsersArray;
