@@ -1,5 +1,5 @@
 import { Moment } from "moment";
-import type { ComponentClass, ComponentPropsWithRef, ComponentType, CSSProperties, FunctionComponent, HtmlHTMLAttributes, HTMLProps, JSX, KeyboardEvent, MouseEvent, PointerEvent, PropsWithChildren, ReactNode, Ref, RefObject } from "react";
+import type { ComponentClass, ComponentPropsWithoutRef, ComponentPropsWithRef, ComponentType, CSSProperties, FunctionComponent, HtmlHTMLAttributes, HTMLProps, JSX, KeyboardEvent, MouseEvent, PointerEvent, PropsWithChildren, ReactNode, Ref, RefObject } from "react";
 
 export interface TooltipChildrenProps {
     onClick(): void;
@@ -109,33 +109,34 @@ export type Timestamp = ComponentType<PropsWithChildren<{
     isVisibleOnlyOnHover?: boolean;
 }>>;
 
-export type TextInput = ComponentType<PropsWithChildren<{
-    name?: string;
-    onChange?(value: string, name?: string): void;
-    placeholder?: string;
-    editable?: boolean;
-    /** defaults to 999. Pass null to disable this default */
-    maxLength?: number | null;
+interface TextFieldProps {
+    label?: ReactNode;
+    hideLabel?: boolean;
+    description?: ReactNode;
+    helperText?: ReactNode;
     error?: string;
+    defaultDirty?: boolean;
+    showCharacterCount?: boolean;
+}
 
-    inputClassName?: string;
-    inputPrefix?: string;
+export type TextInput = ComponentType<Omit<ComponentPropsWithoutRef<"input">, "onChange" | "size" | "maxLength"> & TextFieldProps & {
+    onChange?(value: string, name: string): void;
     inputRef?: Ref<HTMLInputElement>;
-    prefixElement?: ReactNode;
+    maxLength?: number | null;
+    editable?: boolean;
+    size?: "sm" | "md";
+    fullWidth?: boolean;
+    clearable?: boolean | { show: boolean; };
+    revealable?: boolean;
+    focusProps?: Record<string, unknown>;
+}>;
 
-    focusProps?: any;
-
-    /** TextInput.Sizes.DEFAULT */
-    size?: string;
-} & Omit<HTMLProps<HTMLInputElement>, "onChange" | "maxLength">>> & {
-    Sizes: Record<"DEFAULT" | "MINI", string>;
-};
-
-// FIXME: this is wrong, it's not actually just HTMLTextAreaElement
-export type TextArea = ComponentType<Omit<HTMLProps<HTMLTextAreaElement>, "onChange"> & {
-    onChange(v: string): void;
+export type TextArea = ComponentType<Omit<ComponentPropsWithoutRef<"textarea">, "onChange"> & TextFieldProps & {
+    onChange?(value: string): void;
     inputRef?: Ref<HTMLTextAreaElement>;
     autosize?: boolean;
+    maxRows?: number;
+    showRemainingCharacterCount?: boolean;
 }>;
 
 export interface SelectOption {

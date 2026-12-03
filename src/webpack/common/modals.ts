@@ -8,7 +8,11 @@ import * as t from "@vencord/discord-types";
 import { filters, findByCodeLazy, mapMangledModuleLazy } from "@webpack";
 
 export const Modal: t.Modal = findByCodeLazy("leadingLayout:", "actions:", ".message");
-export const ConfirmModal: t.ConfirmModal = findByCodeLazy("actionBarInput:", '"critical"', '"secondary');
+
+export {
+    /** @deprecated Use the ConfirmModal from "@components/ConfirmModal" instead */
+    ConfirmModal
+} from "@components/ConfirmModal";
 
 // Modal key: "Media Viewer Modal"
 export const openMediaModal: (props: t.MediaModalProps) => void = findByCodeLazy("hasMediaOptions", "shouldHideMediaOptions");
