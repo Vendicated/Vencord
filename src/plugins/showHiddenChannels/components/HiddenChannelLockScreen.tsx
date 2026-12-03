@@ -138,15 +138,17 @@ function getChannelDetails(channel: Channel) {
         return details;
     }
 
-    const slowmodeLabel = channel.isForumLikeChannel() ? "Post slowmode" : "Slowmode";
-    details.push({ label: slowmodeLabel, value: formatSlowmode(channel.rateLimitPerUser) });
+    // Announcement channels don't support slowmode
+    if (channel.type !== ChannelType.GUILD_ANNOUNCEMENT) {
+        const slowmodeLabel = channel.isForumLikeChannel() ? "Post slowmode" : "Slowmode";
+        details.push({ label: slowmodeLabel, value: formatSlowmode(channel.rateLimitPerUser) });
+    }
+
+    if (channel.isForumLikeChannel()) {
+        details.push({ label: "Slowmode in posts", value: formatSlowmode(channel.defaultThreadRateLimitPerUser) });
+    }
 
     if (hasThreads(channel)) {
-        details.push({
-            label: `Slowmode in ${threadName}s`,
-            value: formatSlowmode(channel.defaultThreadRateLimitPerUser)
-        });
-
         // Discord falls back to 3 days when the channel doesn't set it
         const autoArchiveMinutes = channel.defaultAutoArchiveDuration ?? 4320;
         details.push({
@@ -157,11 +159,16 @@ function getChannelDetails(channel: Channel) {
 
     if (channel.isForumChannel()) {
         details.push({ label: "Default layout", value: ForumLayoutNames[channel.getDefaultLayout()] });
+    }
+
+    if (channel.isForumLikeChannel()) {
         details.push({ label: "Default sort order", value: ForumSortOrderNames[channel.getDefaultSortOrder()] });
     }
 
     if (channel.isGuildVocal()) {
-        details.push({ label: "Bitrate", value: `${Math.round(channel.bitrate / 1000)} kbps` });
+        // Stage channels are capped at 64 kbps regardless of the stored bitrate
+        const bitrate = channel.isGuildStageVoice() ? Math.min(channel.bitrate, 64000) : channel.bitrate;
+        details.push({ label: "Bitrate", value: `${Math.round(bitrate / 1000)} kbps` });
 
         const userLimit = channel.userLimit > 0 ? `${channel.userLimit} users` : "Unlimited";
         details.push({ label: "User limit", value: userLimit });
@@ -169,7 +176,8 @@ function getChannelDetails(channel: Channel) {
         const videoQualityMode = channel.videoQualityMode ?? VideoQualityMode.AUTO;
         details.push({ label: "Video quality", value: VideoQualityModeNames[videoQualityMode] });
 
-        if (channel.rtcRegion !== undefined) {
+        // Stage channels don't have a region setting, and null means automatic
+        if (channel.isGuildVoice() && channel.rtcRegion !== undefined) {
             details.push({ label: "Region", value: channel.rtcRegion ?? "Automatic" });
         }
     }
