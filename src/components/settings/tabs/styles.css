@@ -10,11 +10,6 @@
     margin-bottom: -2px;
 }
 
-.vc-settings-donate {
-    display: flex;
-    flex-direction: row;
-}
-
 .vc-settings-theme-links {
     /* Needed to fix bad themes that hide certain textarea elements for whatever eldritch reason */
     display: inline-block !important;
@@ -39,18 +34,6 @@
     background-color: var(--background-base-lowest);
 }
 
-.vc-cloud-settings-sync-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1em;
-    margin-top: 16px;
-}
-
-.vc-cloud-erase-data-danger-btn {
-    color: var(--control-critical-primary-text-default);
-    background-color: var(--control-critical-primary-background-default);
-}
-
 .vc-cloud-icon-with-button {
     display: flex;
     gap: 0.5em;
@@ -59,4 +42,9 @@
 
 .vc-cloud-button-icon {
     height: 1.25em;
+}
+
+.vc-settings-switches {
+    display: grid;
+    gap: 8px;
 }

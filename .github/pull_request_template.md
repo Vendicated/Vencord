@@ -1,9 +1,11 @@
-<!--
-We do not accept PRs that were created by AI. You will be permanently blocked with no further warning if you submit AI generated PRs.
--->
-
 ## Describe your Changes
 
+## Screenshots <!-- Remove this section if not applicable -->
+
+## AI usage <!-- Remove this section if not applicable -->
+
+<!-- If you used AI, read https://github.com/Vendicated/Vencord/blob/main/CONTRIBUTING.md#ai-policy. You must disclose all AI use and ensure compliance with the policy. -->
+
 ## Checklist before submitting
-- [ ] I have read the [CONTRIBUTING.md](./CONTRIBUTING.md) file and made sure this pull request complies with it
-- [ ] This pull request was written by me, and not an AI agent
+<!-- To check a checkbox, replace the space between the brackets with an x: [x] -->
+- [ ] I have read the [contribution rules](https://github.com/Vendicated/Vencord/blob/main/CONTRIBUTING.md) and made sure this pull request follows them.

@@ -14,8 +14,9 @@
 }
 
 .vc-uvs-profile-speaker {
-    width: var(--custom-nickname-icon-size);
     height: var(--custom-nickname-icon-size);
+    margin-right: 4px;
+    transform: translateY(1.3px);
 }
 
 .vc-uvs-tooltip-container {
@@ -26,17 +27,6 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-}
-
-.vc-uvs-name {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.vc-uvs-guild-icon {
-    border-radius: 100%;
-    align-self: center;
 }
 
 .vc-uvs-vc-members {
