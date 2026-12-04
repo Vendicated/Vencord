@@ -163,14 +163,68 @@ function isStickerLink(url: string) {
     return fakeNitroStickerRegex.test(url) || !!getGifSticker(url);
 }
 
-function transformLink(node: any) {
+function getStickerId(url: string) {
+    return url.match(fakeNitroStickerRegex)?.[1] ?? getGifSticker(url)?.id;
+}
+
+function getFakeSticker(item: string) {
+    const imgMatch = item.match(fakeNitroStickerRegex);
+    if (imgMatch) {
+        const stickerName = StickersStore.getStickerById(imgMatch[1])?.name ?? parseUrl(item)?.searchParams.get("name") ?? "FakeNitroSticker";
+        return {
+            format_type: 1,
+            id: imgMatch[1],
+            name: stickerName,
+            fake: true
+        };
+    }
+
+    const sticker = getGifSticker(item);
+    if (sticker) {
+        return {
+            format_type: 2,
+            id: sticker.id,
+            name: sticker.name,
+            fake: true
+        };
+    }
+
+    return null;
+}
+
+// Returns the Message content items that are rendered as fake stickers
+function getStickerContentItems(content: string) {
+    const contentItems = content.split(/\s/);
+
+    let items: string[] = [];
+    if (settings.store.transformCompoundSentence || contentItems.length === 1) {
+        items = contentItems;
+    } else if (hyperLinkOnlyRegex.test(content)) {
+        items = [content];
+    }
+
+    return items.filter(item => {
+        // Links wrapped in <> have their embed suppressed, so they are kept as plain links
+        if (item.includes("<http")) {
+            return false;
+        }
+
+        return settings.store.transformCompoundSentence || item.startsWith("http") || hyperLinkRegex.test(item);
+    });
+}
+
+function transformLink(node: any, stickerItems: string[]) {
     if (node.type !== "link" && node.type !== "attachmentLink") {
         return node;
     }
 
     const target: string = node.target ?? node.attachmentUrl ?? node.value.url;
-    if (settings.store.transformStickers && isStickerLink(target)) {
-        return [];
+    if (settings.store.transformStickers) {
+        // Only remove the link if it is rendered as a sticker, otherwise the message could end up blank
+        const stickerId = getStickerId(target);
+        if (stickerId && stickerItems.some(item => getStickerId(item) === stickerId)) {
+            return [];
+        }
     }
 
     const match = settings.store.transformEmojis && target.match(fakeNitroEmojiRegex);
@@ -383,8 +437,8 @@ export default definePlugin({
             find: '["strong","em","u","text","inlineCode","s","spoiler"]',
             predicate: () => settings.store.transformEmojis || settings.store.transformStickers,
             replacement: {
-                match: /\(\{ast:(\i)(?=,inline:\i)/,
-                replace: "({ast:$self.transformAst($1)"
+                match: /\(\{ast:(\i)(?=,inline:\i,.{0,70}?messageContent:(\i))/,
+                replace: "({ast:$self.transformAst($1,$2)"
             }
         },
         {
@@ -392,8 +446,8 @@ export default definePlugin({
             predicate: () => settings.store.transformEmojis || settings.store.transformStickers,
             replacement: [
                 {
-                    match: /\i\?\.ast??\i\?\?\i/,
-                    replace: "$self.transformAst($&)"
+                    match: /\i\?\.ast\?\?\i(?<=let{content:(\i),parsed:.+?)/,
+                    replace: "$self.transformAst($&,$1)"
                 },
                 {
                     // Forward the fake flag to the emoji popout when using native Markdown.
@@ -580,21 +634,23 @@ export default definePlugin({
         if (!Array.isArray(child.props.children)) child.props.children = [child.props.children];
     },
 
-    transformAst(ast: any[]) {
+    transformAst(ast: any[], content: string | undefined) {
         try {
             if (!settings.store.transformCompoundSentence && ast.length > 1) {
                 return ast;
             }
+
+            const stickerItems = getStickerContentItems(content ?? "");
             return ast.flatMap(node => {
                 if (node.type !== "paragraph" || !Array.isArray(node.value)) {
-                    return transformLink(node);
+                    return transformLink(node, stickerItems);
                 }
 
                 if (!settings.store.transformCompoundSentence && node.value.length > 1) {
                     return node;
                 }
 
-                const value = node.value.flatMap(transformLink);
+                const value = node.value.flatMap(child => transformLink(child, stickerItems));
                 return value.length ? { ...node, value } : [];
             });
         } catch (e) {
@@ -605,39 +661,14 @@ export default definePlugin({
     },
 
     patchFakeNitroStickers(stickers: Array<any>, message: Message) {
-        const itemsToMaybePush: Array<string> = [];
+        const gifAttachmentUrls = message.attachments
+            .filter(attachment => attachment.content_type === "image/gif")
+            .map(attachment => attachment.url);
 
-        const contentItems = message.content.split(/\s/);
-        if (settings.store.transformCompoundSentence) itemsToMaybePush.push(...contentItems);
-        else if (contentItems.length === 1) itemsToMaybePush.push(contentItems[0]);
-        else if (hyperLinkOnlyRegex.test(message.content)) itemsToMaybePush.push(message.content);
-
-        itemsToMaybePush.push(...message.attachments.filter(attachment => attachment.content_type === "image/gif").map(attachment => attachment.url));
-
-        for (const item of itemsToMaybePush) {
-            if (!settings.store.transformCompoundSentence && !item.startsWith("http") && !hyperLinkRegex.test(item)) continue;
-
-            const imgMatch = item.match(fakeNitroStickerRegex);
-            if (imgMatch) {
-                const stickerName = StickersStore.getStickerById(imgMatch[1])?.name ?? parseUrl(item)?.searchParams.get("name") ?? "FakeNitroSticker";
-                stickers.push({
-                    format_type: 1,
-                    id: imgMatch[1],
-                    name: stickerName,
-                    fake: true
-                });
-
-                continue;
-            }
-
-            const sticker = getGifSticker(item);
+        for (const item of [...getStickerContentItems(message.content), ...gifAttachmentUrls]) {
+            const sticker = getFakeSticker(item);
             if (sticker) {
-                stickers.push({
-                    format_type: 2,
-                    id: sticker.id,
-                    name: sticker.name,
-                    fake: true
-                });
+                stickers.push(sticker);
             }
         }
 
