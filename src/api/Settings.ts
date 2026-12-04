@@ -49,6 +49,7 @@ export interface Settings {
     frameless: boolean;
     transparent: boolean;
     winCtrlQ: boolean;
+    windowsTextSuggestions: boolean;
     macosVibrancyStyle:
     | "content"
     | "fullscreen-ui"
@@ -106,6 +107,7 @@ const DefaultSettings: Settings = {
     frameless: false,
     transparent: false,
     winCtrlQ: false,
+    windowsTextSuggestions: false,
     macosVibrancyStyle: undefined,
     windowsMaterial: "none",
     disableMinSize: false,

@@ -16,12 +16,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { definePluginSettings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
 import { BackupRestoreIcon, CloudIcon, MainSettingsIcon, PaintbrushIcon, PatchHelperIcon, PluginsIcon, UpdaterIcon } from "@components/Icons";
 import { BackupAndRestoreTab, CloudTab, PatchHelperTab, PluginsTab, ThemesTab, UpdaterTab, VencordTab } from "@components/settings/tabs";
-import { Devs } from "@utils/constants";
+import { Devs, IS_WINDOWS } from "@utils/constants";
 import { isTruthy } from "@utils/guards";
 import definePlugin, { IconProps, OptionType } from "@utils/types";
+import { windowsTextSuggestionPatch, windowsTextSuggestions } from "@utils/windowsTextSuggestions";
+import { windowsTextSuggestionSearch, windowsTextSuggestionSearchPatch } from "@utils/windowsTextSuggestionSearch";
 import { waitFor } from "@webpack";
 import { React } from "@webpack/common";
 import type { ComponentType, PropsWithChildren, ReactNode } from "react";
@@ -97,6 +99,9 @@ const settings = definePluginSettings({
     }
 });
 
+// The reporter checks Discord's patch matches even when the Windows desktop option is unavailable.
+const enableWindowsTextSuggestionPatches = () => IS_REPORTER || (IS_WINDOWS && Settings.windowsTextSuggestions);
+
 export default definePlugin({
     name: "Settings",
     description: "Adds Settings UI and debug info",
@@ -104,8 +109,13 @@ export default definePlugin({
     required: true,
 
     settings,
+    ...(IS_DISCORD_DESKTOP || IS_REPORTER) ? { windowsTextSuggestions, windowsTextSuggestionSearch } : {},
 
     patches: [
+        ...(IS_DISCORD_DESKTOP || IS_REPORTER) ? [
+            { ...windowsTextSuggestionPatch, predicate: enableWindowsTextSuggestionPatches },
+            { ...windowsTextSuggestionSearchPatch, predicate: enableWindowsTextSuggestionPatches }
+        ] : [],
         {
             find: "#{intl::COPY_VERSION}",
             replacement: [

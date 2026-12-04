@@ -56,7 +56,7 @@ type KeysOfType<Object, Type> = {
 }[keyof Object];
 
 function Switches() {
-    const settings = useSettings(["useQuickCss", "disableBackgroundOptimization", "enableReactDevtools", "frameless", "nativeTitleBar", "transparent", "winCtrlQ", "disableMinSize"]);
+    const settings = useSettings(["useQuickCss", "disableBackgroundOptimization", "enableReactDevtools", "frameless", "nativeTitleBar", "transparent", "winCtrlQ", "disableMinSize", "windowsTextSuggestions"]);
     const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
 
     const Switches = [
@@ -102,6 +102,12 @@ function Switches() {
         !IS_WEB && IS_WINDOWS && {
             key: "winCtrlQ",
             title: "Register Ctrl+Q as shortcut to close Discord (Alternative to Alt+F4)",
+            restartRequired: true
+        },
+        IS_DISCORD_DESKTOP && IS_WINDOWS && {
+            key: "windowsTextSuggestions",
+            title: "Restore Windows text suggestions (experimental)",
+            description: "Allows Windows keyboard suggestions in the message composer and plain-word server searches. This may also allow automatic replacements in Discord text fields.",
             restartRequired: true
         },
         !IS_WEB && {

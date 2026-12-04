@@ -145,3 +145,13 @@ if (!IS_VANILLA) {
 
 console.log("[Vencord] Loading original Discord app.asar");
 require(require.main!.filename);
+
+// Append after Discord sets its feature list so its other Chromium overrides stay intact.
+if (!IS_VANILLA && process.platform === "win32" && RendererSettings.plain.windowsTextSuggestions === true) {
+    // Chromium otherwise blocks Windows TSF suggestions from replacing text in fields with autocorrect="off".
+    const feature = "TSFHonorAutocorrectOff";
+    const disabled = app.commandLine.getSwitchValue("disable-features");
+    if (!disabled.split(",").some(name => name.trim() === feature)) {
+        app.commandLine.appendSwitch("disable-features", disabled ? `${disabled},${feature}` : feature);
+    }
+}
