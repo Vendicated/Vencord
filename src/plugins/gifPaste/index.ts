@@ -28,8 +28,8 @@ export default definePlugin({
     patches: [{
         find: ".insertGIF(",
         replacement: {
-            match: /if\(\i\?\.shiftKey===!0\|\|/,
-            replace: "if(true||"
+            match: /(?<=\.shiftKey===!0\|\|)/,
+            replace: "true||"
         }
     }]
 });
