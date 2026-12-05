@@ -36,25 +36,26 @@ export const settings = definePluginSettings({
         description: "Whether to save zoom and lens size values",
         default: true,
     },
-
     invertScroll: {
         type: OptionType.BOOLEAN,
         description: "Invert scroll",
         default: true,
     },
-
     nearestNeighbour: {
         type: OptionType.BOOLEAN,
         description: "Use Nearest Neighbour Interpolation when scaling images",
         default: false,
     },
-
     square: {
         type: OptionType.BOOLEAN,
         description: "Make the lens square",
         default: false,
     },
-
+    toggle: {
+        description: "Use toggling instead of holding to zoom in",
+        type: OptionType.BOOLEAN,
+        default: false,
+    },
     zoom: {
         description: "Zoom of the lens",
         type: OptionType.SLIDER,
@@ -69,7 +70,6 @@ export const settings = definePluginSettings({
         default: 100,
         stickToMarkers: false,
     },
-
     zoomSpeed: {
         description: "How fast the zoom / lens size changes",
         type: OptionType.SLIDER,
@@ -206,7 +206,7 @@ export default definePlugin({
 
                 {
                     match: /componentDidUpdate\(\i\){/,
-                    replace: "$&$self.updateMagnifier(this);"
+                    replace: "$&$self.updateMagnifier(this, arguments[0], arguments[1]);"
                 }
             ]
         }
@@ -247,7 +247,15 @@ export default definePlugin({
         }
     },
 
-    updateMagnifier(instance) {
+    updateMagnifier(instance, prevProps, prevState) {
+        if (
+            settings.store.toggle &&
+            prevState &&
+            prevProps?.src === instance.props.src &&
+            prevProps?.animated === instance.props.animated &&
+            (prevState.mouseDown !== instance.state.mouseDown || prevState.mouseOver !== instance.state.mouseOver)
+        ) return;
+
         this.unMountMagnifier();
         this.renderMagnifier(instance);
     },
@@ -266,10 +274,10 @@ export default definePlugin({
     },
     onMouseDown(e: React.MouseEvent, instance) {
         if (e.button === 0 /* left */)
-            instance.setState((state: any) => ({ ...state, mouseDown: true }));
+            instance.setState((state: any) => ({ ...state, mouseDown: settings.store.toggle ? !instance.state.mouseDown : true }));
     },
     onMouseUp(instance) {
-        instance.setState((state: any) => ({ ...state, mouseDown: false }));
+        if (!settings.store.toggle) instance.setState((state: any) => ({ ...state, mouseDown: false }));
     },
 
     start() {
