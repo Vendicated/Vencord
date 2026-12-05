@@ -38,16 +38,15 @@ const BINARY_READ_OPTIONS = findByPropsLazy("readerFactory");
 const CloudUpload: typeof TCloudUpload = findLazy(m => m.prototype?.trackUploadFinished);
 
 function addFileToDraft(channelId: string, file: File) {
-    const uploads: TCloudUpload[] = UploadAttachmentStore.getUploads(channelId, DraftType.ChannelMessage);
-    uploads.push(new CloudUpload({
+    const uploads: TCloudUpload[] = [...UploadAttachmentStore.getUploads(channelId, DraftType.ChannelMessage), new CloudUpload({
         file,
         isThumbnail: false,
         platform: CloudUploadPlatform.WEB
-    }, channelId));
+    }, channelId)];
 
     FluxDispatcher.dispatch({
         type: "UPLOAD_ATTACHMENT_SET_UPLOADS",
-        uploads: [...uploads],
+        uploads,
         channelId,
         draftType: DraftType.ChannelMessage
     });
@@ -107,7 +106,7 @@ function messageContainsStickerLink(content: string, stickerId: string) {
 
 function removeStickerLink(content: string, stickerId: string) {
     return content
-        .replace(new RegExp(String.raw`\s*\[.*?\]\(https?:\/\/[^\s)]*\/stickers\/${stickerId}\.[^\s)]*\)`, "g"), "")
+        .replace(new RegExp(String.raw`\s*\[[^\]]*?\]\(https?:\/\/[^\s)]*\/stickers\/${stickerId}\.[^\s)]*\)`, "g"), "")
         .replace(new RegExp(String.raw`\s*https?:\/\/\S*\/stickers\/${stickerId}\.\S+`, "g"), "")
         .trim();
 }
