@@ -51,24 +51,41 @@ async function fetchCoverArtArchive(id: string, path: string) {
     return url;
 }
 
-async function fetchCoverArt(releaseMBID: string, releaseGroupMBID: string, originUrl?: string): Promise<string | undefined> {
-    return (
-        (releaseMBID && await fetchCoverArtArchive(releaseMBID, `/release/${releaseMBID}`).catch(() => null)) ||
-        (releaseGroupMBID && await fetchCoverArtArchive(releaseGroupMBID, `/release-group/${releaseGroupMBID}`).catch(() => null)) ||
-        fallbackToYoutubeThumbnail(originUrl)
-    );
+async function fetchCoverArt(
+    { releaseMBID, releaseGroupMBID, originUrl }: { releaseMBID: string; releaseGroupMBID: string; originUrl?: string; },
+    preferReleaseGroup: boolean = false,
+): Promise<string | undefined> {
+    const sources = [
+        { mbid: releaseMBID, path: `/release/${releaseMBID}` },
+        { mbid: releaseGroupMBID, path: `/release-group/${releaseGroupMBID}` },
+    ];
+    if (preferReleaseGroup) sources.reverse();
+
+    for (const { mbid, path } of sources) {
+        if (!mbid) continue;
+        const url = await fetchCoverArtArchive(mbid, path).catch(() => null);
+        if (url) return url;
+    }
+
+    return fallbackToYoutubeThumbnail(originUrl);
 }
 
-async function tryLookup(query: string): Promise<Record<string, any> | undefined> {
+async function tryLookup(query: string, dismax: boolean, duration?: number): Promise<Record<string, any> | undefined> {
     const params = new URLSearchParams({
         fmt: "json",
-        limit: "1"
+        dismax: `${dismax}`
     });
-    return await fetch("https://musicbrainz.org/ws/2/recording/?" + params + "&query=" + query, {
+    const recordings = await fetch("https://musicbrainz.org/ws/2/recording/?" + params + "&query=" + query, {
         headers: { "User-Agent": VENCORD_USER_AGENT }
     })
         .then(res => res.ok ? res.json() : Promise.reject(new Error(`${res.status} ${res.statusText}`)))
-        .then(json => json.recordings?.[0]);
+        .then(json => json.recordings);
+
+    if (duration != null) {
+        return recordings.find(recording => Math.abs(recording.length - duration) <= 1000) ?? recordings[0];
+    }
+
+    return recordings[0];
 }
 
 async function getUrls(
@@ -83,7 +100,11 @@ async function getUrls(
         const { release_group_mbid, release_mbid, recording_mbid, artist_mbids, origin_url } = additionalInfo;
 
         return {
-            imageURL: await fetchCoverArt(release_mbid, release_group_mbid, origin_url),
+            imageURL: await fetchCoverArt({
+                releaseMBID: release_mbid,
+                releaseGroupMBID: release_group_mbid,
+                originUrl: origin_url,
+            }),
             trackURL: url(`/track/${recording_mbid}`),
             albumURL: release_mbid
                 ? url(`/release/${release_mbid}`)
@@ -95,27 +116,43 @@ async function getUrls(
     }
 
     // If no MBIDs are present, try searching MusicBrainz: first by ISRC (if present), then by name.
-    const nameQuery = encodeURIComponent(
-        `artist:"${artistName}" AND recording:"${trackName}"${releaseName ? ` AND release:"${releaseName}"` : ""}`
-    ).replace(/[!()*\-~]/g, "\\$&");
+    const nameQuery = encodeURIComponent(`${trackName} ${artistName} ${releaseName || ""}`.toLowerCase());
 
-    const queries = additionalInfo?.isrc
-        ? [encodeURIComponent(`isrc:${additionalInfo.isrc}`), nameQuery]
-        : [nameQuery];
+    const duration = additionalInfo?.duration_ms != null
+        ? parseInt(additionalInfo.duration_ms)
+        : additionalInfo?.duration != null
+            ? parseInt(additionalInfo.duration) * 1000
+            : undefined;
 
-    for (const query of queries) {
-        if (metadataCache.has(query)) {
-            return metadataCache.get(query) ?? {};
+    const queries: { query: string; dismax: boolean; duration?: number; }[] = [
+        ...(additionalInfo?.isrc
+            ? [{ query: encodeURIComponent(`isrc:${additionalInfo.isrc}`), dismax: false }]
+            : []),
+        { query: nameQuery, dismax: true, duration: duration },
+    ];
+
+    const getCacheKey = ({ query, dismax, duration }: { query: string; dismax: boolean; duration?: number; }) =>
+        `${dismax ? "dismax:" : ""}${query}` + (duration != null ? ` (${duration})` : "");
+
+    for (const q of queries) {
+        const cacheKey = getCacheKey(q);
+
+        if (metadataCache.has(cacheKey)) {
+            return metadataCache.get(cacheKey) ?? {};
         }
 
-        const metadata = await tryLookup(query);
+        const metadata = await tryLookup(q.query, q.dismax, q.duration);
         if (!metadata) continue;
 
         const artist = metadata["artist-credit"]?.[0]?.artist;
         const release = metadata.releases?.find((release: { title: string; }) => release.title === releaseName) || metadata.releases?.[0];
 
         const data: Partial<TrackData> = {
-            imageURL: await fetchCoverArt(release?.id, release?.["release-group"]?.id, additionalInfo?.origin_url),
+            imageURL: await fetchCoverArt({
+                releaseMBID: release?.id,
+                releaseGroupMBID: release?.["release-group"]?.id,
+                originUrl: additionalInfo?.origin_url,
+            }, true),
             trackURL: url(`/track/${metadata.id}/`),
             albumURL: release?.id
                 ? url(`/release/${release.id}/`)
@@ -125,14 +162,14 @@ async function getUrls(
             artistURL: artist?.id ? url(`/artist/${artist.id}/`) : undefined,
             album: additionalInfo?.release_name ?? release?.title ?? "Unknown",
         };
-        metadataCache.set(query, data);
+        metadataCache.set(cacheKey, data);
         return data;
     }
 
     const fallback: Partial<TrackData> = additionalInfo?.origin_url
         ? { imageURL: fallbackToYoutubeThumbnail(additionalInfo.origin_url) }
         : {};
-    metadataCache.set(queries.at(-1)!, fallback);
+    metadataCache.set(getCacheKey(queries.at(-1)!), fallback);
 
     return fallback;
 }
