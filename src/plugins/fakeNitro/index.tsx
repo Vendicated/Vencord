@@ -26,14 +26,15 @@ import { getCurrentGuild } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { parseUrl } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import type { Emoji, Message, RenderModalProps, Sticker } from "@vencord/discord-types";
-import { StickerFormatType } from "@vencord/discord-types/enums";
-import { findByCodeLazy, findByPropsLazy, proxyLazyWebpack } from "@webpack";
-import { ChannelStore, DraftType, EmojiStore, FluxDispatcher, GuildMemberStore, IconUtils, openModal, PermissionsBits, PermissionStore, StickersStore, UploadHandler, UserSettingsActionCreators, UserSettingsProtoStore, UserStore } from "@webpack/common";
+import type { CloudUpload as TCloudUpload, Emoji, Message, RenderModalProps, Sticker } from "@vencord/discord-types";
+import { CloudUploadPlatform, StickerFormatType } from "@vencord/discord-types/enums";
+import { findByCodeLazy, findByPropsLazy, findLazy, proxyLazyWebpack } from "@webpack";
+import { ChannelStore, DraftType, EmojiStore, FluxDispatcher, GuildMemberStore, IconUtils, openModal, PermissionsBits, PermissionStore, StickersStore, UploadAttachmentStore, UploadHandler, UserSettingsActionCreators, UserSettingsProtoStore, UserStore } from "@webpack/common";
 import { applyPalette, GIFEncoder, quantize } from "gifenc";
 import type { ReactElement, ReactNode } from "react";
 
 const BINARY_READ_OPTIONS = findByPropsLazy("readerFactory");
+const CloudUpload: typeof TCloudUpload = findLazy(m => m.prototype?.trackUploadFinished);
 
 function searchProtoClassField(localName: string, protoClass: any) {
     const field = protoClass?.fields?.find((field: any) => field.localName === localName);
@@ -82,6 +83,7 @@ const mediaSizes = [16, 32, 48, 56, 64, 96, 128, 160, 256, 512, 1024];
 
 const DEFAULT_EMOJI_SIZE = 48;
 const DEFAULT_STICKER_SIZE = 160;
+const MAX_UPLOADS = 10;
 
 const settings = definePluginSettings({
     enableEmojiBypass: {
@@ -738,8 +740,7 @@ export default definePlugin({
         return `https://media.discordapp.net/stickers/${id}.${ext}?size=${settings.store.stickerSize}`;
     },
 
-    async sendAnimatedSticker(stickerLink: string, stickerId: string, channelId: string) {
-
+    async makeAnimatedStickerFile(stickerLink: string, stickerId: string) {
         const { frames, width, height } = await fetch(stickerLink)
             .then(res => res.arrayBuffer())
             .then(parseAPNG);
@@ -791,8 +792,7 @@ export default definePlugin({
 
         gif.finish();
 
-        const file = new File([gif.bytesView() as Uint8Array<ArrayBuffer>], `${stickerId}.gif`, { type: "image/gif" });
-        UploadHandler.promptToUpload([file], ChannelStore.getChannel(channelId), DraftType.ChannelMessage);
+        return new File([gif.bytesView() as Uint8Array<ArrayBuffer>], `${stickerId}.gif`, { type: "image/gif" });
     },
 
     canUseEmote(e: Emoji, channelId: string) {
@@ -820,7 +820,7 @@ export default definePlugin({
             return;
         }
 
-        this.preSend = addMessagePreSendListener(async (channelId, messageObj, options) => {
+        this.preSend = addMessagePreSendListener(async (channelId, messageObj, options, props) => {
             const { guildId } = this;
 
             let hasBypass = false;
@@ -860,11 +860,30 @@ export default definePlugin({
                                 </div>
                             </ConfirmModal>
                         ));
-                    } else {
-                        this.sendAnimatedSticker(link, sticker.id, channelId);
+
+                        return { cancel: true };
                     }
 
-                    return { cancel: true };
+                    let file: File;
+                    try {
+                        file = await this.makeAnimatedStickerFile(link, sticker.id);
+                    } catch (err) {
+                        logger.error("Failed to convert animated sticker", err);
+                        return { cancel: true };
+                    }
+
+                    const draftType = props?.type?.drafts?.type ?? DraftType.ChannelMessage;
+                    if (UploadAttachmentStore.getUploadCount(channelId, draftType) >= MAX_UPLOADS) {
+                        // Sending doesn't check the attachment limit, but promptToUpload shows Discord's error for it, so trigger the error manually
+                        UploadHandler.promptToUpload([file], ChannelStore.getChannel(channelId), draftType);
+                        return { cancel: true };
+                    }
+
+                    options.attachmentsToUpload = [
+                        ...options.attachmentsToUpload ?? [],
+                        new CloudUpload({ file, platform: CloudUploadPlatform.WEB }, channelId)
+                    ];
+                    options.stickerIds!.length = 0;
                 } else {
                     hasBypass = true;
 
