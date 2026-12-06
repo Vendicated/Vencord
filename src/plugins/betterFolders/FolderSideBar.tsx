@@ -41,7 +41,12 @@ function getExpandedFolderIds() {
 }
 
 export default ErrorBoundary.wrap(guildsBarProps => {
-    const expandedFolderIds = useStateFromStores([ExpandedGuildFolderStore, SortedGuildStore], () => getExpandedFolderIds());
+    const expandedFolderIds = useStateFromStores(
+        [ExpandedGuildFolderStore, SortedGuildStore],
+        getExpandedFolderIds,
+        [],
+        (prev, next) => prev.size === next.size && [...prev].every(id => next.has(id))
+    );
     const isFullscreen = useStateFromStores([ChannelRTCStore], () => ChannelRTCStore.isFullscreenInContext());
 
     const Sidebar = (

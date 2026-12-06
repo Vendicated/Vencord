@@ -46,13 +46,11 @@ export default definePlugin({
             find: "#{intl::ONBOARDING_CHANNEL_THRESHOLD_WARNING}",
             replacement: [
                 {
-                    // FIXME: Stable compat: (?: \i)?
-                    match: /async function(?: \i)?\(\i,\i\){(?=.{0,60}?removingView:)/,
+                    match: /async function\(\i,\i\){(?=.{0,60}?removingView:)/,
                     replace: "$&return true;"
                 },
                 {
-                    // FIXME: Stable compat: (?: \i)?
-                    match: /async function(?: \i)?\(\i,\i,\i\){(?=.{0,80}?\.permissionOverwrites)/,
+                    match: /async function\(\i,\i,\i\){(?=.{0,80}?\.permissionOverwrites)/,
                     replace: "$&return true;"
                 },
             ],

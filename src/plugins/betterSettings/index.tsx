@@ -5,7 +5,6 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
-import { disableStyle, enableStyle } from "@api/Styles";
 import { buildPluginMenuEntries, buildThemeMenuEntries } from "@plugins/vencordToolbox/menu";
 import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
@@ -15,8 +14,6 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findCssClassesLazy } from "@webpack";
 import { ComponentDispatch, FocusLock, Menu, useEffect, useRef } from "@webpack/common";
 import type { HTMLAttributes, ReactElement, ReactNode } from "react";
-
-import fullHeightStyle from "./fullHeightContext.css?managed";
 
 const cl = classNameFactory("");
 const Classes = findCssClassesLazy("animating", "baseLayer", "bg", "layer", "layers");
@@ -82,15 +79,6 @@ export default definePlugin({
     tags: ["Appearance", "Customisation", "Organisation"],
     settings,
 
-    start() {
-        if (settings.store.organizeMenu)
-            enableStyle(fullHeightStyle);
-    },
-
-    stop() {
-        disableStyle(fullHeightStyle);
-    },
-
     patches: [
         {
             find: "this.renderArtisanalHack()",
@@ -139,13 +127,11 @@ export default definePlugin({
             find: '||"replace"===',
             replacement: [
                 {
-                    // FIXME: Stable compat: everything, keep only 300(?=\*!\i)
-                    match: /(?:(?<=\?0:\i\.\i))|(?:300(?=\*!\i))/g,
+                    match: /300(?=\*!\i)/g,
                     replace: "0"
                 },
                 {
-                    // FIXME: Stable compat: \i\.\i|300, keep only 300
-                    match: /(?<=setTimeout\(\(\)=>\i\(\),)\i\.\i|300(?=\))/,
+                    match: /(?<=setTimeout\(\(\)=>\i\(\),)300(?=\))/,
                     replace: "0"
                 }
             ],
@@ -164,7 +150,7 @@ export default definePlugin({
             predicate: () => settings.store.organizeMenu,
             replacement: [
                 {
-                    match: /children:\[(\i),(?<=\1=(?:function|.{0,30}\.openUserSettings).+?)/, // TODO .{0,30}\.openUserSettings is stable compat
+                    match: /children:\[(\i),(?<=\1=function.+?)/,
                     replace: "children:[$self.transformSettingsEntries($1),",
                 },
             ]

@@ -581,7 +581,10 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                 patchedSource = newPatchedSource;
                 patchedFactory = newPatchedFactory;
             } catch (err) {
-                // FIXME: Maybe fix this properly
+                // ContextMenuAPI uses arguments[0] for injecting React props in a generic way.
+                // In some contexts, this isn't valid syntax, e.g. an arrow function inside a class field.
+                // There is no reliable way to detect whether it's valid syntax, so we just catch and swallow the error here.
+                // It's an expected error and causes no issues.
                 const shouldSuppressError = patch.plugin === "ContextMenuAPI" && err instanceof SyntaxError && err.message.includes("arguments");
                 if (!shouldSuppressError) {
                     logger.error(`Patch by ${patch.plugin} errored (Module id is ${String(moduleId)}): ${replacement.match}\n`, err);
