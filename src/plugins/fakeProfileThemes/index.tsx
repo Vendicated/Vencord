@@ -133,16 +133,19 @@ function ThemeColorPickerWithCopyButton({ Picker, ...tileProps }: { Picker: Comp
     return (
         <>
             <Picker {...tileProps} />
-            {/* The section is a grid, so order places the button after all other children */}
-            <div style={{ gridColumn: "1 / -1", order: 1 }}>
-                <Button
-                    variant="secondary"
-                    size="small"
-                    onClick={() => copyWithToast(encode([tileProps.primaryColor, tileProps.secondaryColor]), "Copied 3y3 to clipboard!")}
-                >
-                    Copy 3y3
-                </Button>
-            </div>
+            {/* Only the button is guarded, so an error in it never removes Discord's own picker */}
+            <ErrorBoundary noop>
+                {/* The section is a grid, so order places the button after all other children */}
+                <div style={{ gridColumn: "1 / -1", order: 1 }}>
+                    <Button
+                        variant="secondary"
+                        size="small"
+                        onClick={() => copyWithToast(encode([tileProps.primaryColor, tileProps.secondaryColor]), "Copied 3y3 to clipboard!")}
+                    >
+                        Copy 3y3
+                    </Button>
+                </div>
+            </ErrorBoundary>
         </>
     );
 }
@@ -344,36 +347,52 @@ export default definePlugin({
         ThemeColorPicker = component;
     },
 
-    ThemeColorPickerWithCopyButton: ErrorBoundary.wrap(ThemeColorPickerWithCopyButton, { noop: true }),
+    ThemeColorPickerWithCopyButton,
     FakeProfileThemeSection: ErrorBoundary.wrap(FakeProfileThemeSection, { noop: true }),
 
     withoutFakeThemeColors(pendingChanges: Record<string, unknown>) {
-        if (this.shouldSaveThemeColors()) {
+        try {
+            if (this.shouldSaveThemeColors()) {
+                return pendingChanges;
+            }
+
+            return { ...pendingChanges, pendingThemeColors: undefined };
+        } catch (e) {
             return pendingChanges;
         }
-
-        return { ...pendingChanges, pendingThemeColors: undefined };
     },
 
     shouldSaveThemeColors() {
-        return PremiumUtils.canUsePremiumProfileCustomization(UserStore.getCurrentUser());
+        try {
+            return PremiumUtils.canUsePremiumProfileCustomization(UserStore.getCurrentUser());
+        } catch (e) {
+            return true;
+        }
     },
 
     colorDecodeHook(profile: any) {
-        if (settings.store.nitroFirst && profile?.themeColors != null) {
+        try {
+            if (settings.store.nitroFirst && profile?.themeColors != null) {
+                return profile?.themeColors;
+            }
+
+            return getDecodedThemeColors(profile) ?? profile?.themeColors;
+        } catch (e) {
             return profile?.themeColors;
         }
-
-        return getDecodedThemeColors(profile) ?? profile?.themeColors;
     },
 
     hasFakeThemeColors(profile: any) {
-        if (getDecodedThemeColors(profile) != null) {
-            return true;
-        }
+        try {
+            if (getDecodedThemeColors(profile) != null) {
+                return true;
+            }
 
-        // Lets the profile editor preview show the colors its theme picker displays
-        const isOwnProfile = profile?.userId === AuthenticationStore.getId();
-        return isOwnProfile && UserProfileSettingsStore.getFormState() !== "CLOSED";
+            // Lets the profile editor preview show the colors its theme picker displays
+            const isOwnProfile = profile?.userId === AuthenticationStore.getId();
+            return isOwnProfile && UserProfileSettingsStore.getFormState() !== "CLOSED";
+        } catch (e) {
+            return false;
+        }
     }
 });
