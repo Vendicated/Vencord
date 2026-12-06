@@ -31,7 +31,7 @@ export function openContributorModal(user: User) {
 function ContributorModal({ user, modalProps }: { user: User; modalProps: RenderModalProps; }) {
     useSettings();
 
-    const profile = useStateFromStores([UserProfileStore], () => UserProfileStore.getUserProfile(user.id));
+    const profile = useStateFromStores([UserProfileStore], () => UserProfileStore.getUserProfile(user.id), [user.id]);
 
     useEffect(() => {
         if (!profile && !user.bot && user.id)
