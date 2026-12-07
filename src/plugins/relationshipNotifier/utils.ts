@@ -39,7 +39,8 @@ const guilds = new Map<string, SimpleGuild>();
 const groups = new Map<string, SimpleGroupChannel>();
 const friends = {
     friends: [] as string[],
-    requests: [] as string[]
+    requests: [] as string[],
+    usernames: new Map<string, string>()
 };
 
 const guildsKey = () => `relationship-notifier-guilds-${UserStore.getCurrentUser().id}`;
@@ -58,7 +59,7 @@ export async function syncAndRunChecks() {
         guildsKey(),
         groupsKey(),
         friendsKey()
-    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, Record<"friends" | "requests", string[]> | undefined];
+    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, (Record<"friends" | "requests", string[]> & { usernames?: Map<string, string>; }) | undefined];
 
     await Promise.all([syncGuilds(), syncGroups(), syncFriends()]);
 
@@ -84,7 +85,7 @@ export async function syncAndRunChecks() {
                 const user = await UserUtils.getUser(id).catch(() => void 0);
                 if (user)
                     notify(
-                        `You are no longer friends with ${getUniqueUsername(user)}.`,
+                        `You are no longer friends with ${oldFriends.usernames?.get(id) ?? getUniqueUsername(user)}.`,
                         user.getAvatarURL(undefined, undefined, false),
                         () => openUserProfile(user.id)
                     );
@@ -101,7 +102,7 @@ export async function syncAndRunChecks() {
                 const user = await UserUtils.getUser(id).catch(() => void 0);
                 if (user)
                     notify(
-                        `Friend request from ${getUniqueUsername(user)} has been revoked.`,
+                        `Friend request from ${oldFriends.usernames?.get(id) ?? getUniqueUsername(user)} has been revoked.`,
                         user.getAvatarURL(undefined, undefined, false),
                         () => openUserProfile(user.id)
                     );
@@ -173,9 +174,14 @@ export async function syncGroups() {
     await DataStore.set(groupsKey(), groups);
 }
 
+export function getUsername(id: string) {
+    return friends.usernames.get(id);
+}
+
 export async function syncFriends() {
     friends.friends = [];
     friends.requests = [];
+    friends.usernames.clear();
 
     const relationShips = RelationshipStore.getMutableRelationships();
     for (const [id, type] of relationShips) {
@@ -187,6 +193,11 @@ export async function syncFriends() {
                 friends.requests.push(id);
                 break;
         }
+    }
+
+    for (const id of [...friends.friends, ...friends.requests]) {
+        const user = UserStore.getUser(id);
+        if (user) friends.usernames.set(id, getUniqueUsername(user));
     }
 
     await DataStore.set(friendsKey(), friends);

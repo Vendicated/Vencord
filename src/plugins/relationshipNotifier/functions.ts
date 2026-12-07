@@ -22,7 +22,7 @@ import { UserUtils } from "@webpack/common";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
-import { deleteGroup, deleteGuild, getGroup, getGuild, GuildAvailabilityStore, notify } from "./utils";
+import { deleteGroup, deleteGuild, getGroup, getGuild, getUsername, GuildAvailabilityStore, notify } from "./utils";
 
 let manuallyRemovedFriend: string | undefined;
 let manuallyRemovedGuild: string | undefined;
@@ -38,15 +38,18 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
         return;
     }
 
+    // Read before awaiting, the friend is removed from the saved list right after this is called
+    const savedUsername = getUsername(id);
     const user = await UserUtils.getUser(id)
         .catch(() => null);
     if (!user) return;
 
+    const username = savedUsername ?? getUniqueUsername(user);
     switch (type) {
         case RelationshipType.FRIEND:
             if (settings.store.friends)
                 notify(
-                    `${getUniqueUsername(user)} removed you as a friend.`,
+                    `${username} removed you as a friend.`,
                     user.getAvatarURL(undefined, undefined, false),
                     () => openUserProfile(user.id)
                 );
@@ -54,7 +57,7 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
         case RelationshipType.INCOMING_REQUEST:
             if (settings.store.friendRequestCancels)
                 notify(
-                    `A friend request from ${getUniqueUsername(user)} has been removed.`,
+                    `A friend request from ${username} has been removed.`,
                     user.getAvatarURL(undefined, undefined, false),
                     () => openUserProfile(user.id)
                 );
