@@ -16,13 +16,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { getUniqueUsername, openUserProfile } from "@utils/discord";
 import { ChannelType, RelationshipType } from "@vencord/discord-types/enums";
-import { UserUtils } from "@webpack/common";
 
 import settings from "./settings";
 import { ChannelDelete, GuildDelete, RelationshipRemove } from "./types";
-import { deleteGroup, deleteGuild, getGroup, getGuild, getUsername, GuildAvailabilityStore, notify } from "./utils";
+import { deleteGroup, deleteGuild, getFriend, getGroup, getGuild, getRemovedFriend, GuildAvailabilityStore, notify } from "./utils";
 
 let manuallyRemovedFriend: string | undefined;
 let manuallyRemovedGuild: string | undefined;
@@ -32,31 +30,25 @@ export const removeFriend = (id: string) => manuallyRemovedFriend = id;
 export const removeGuild = (id: string) => manuallyRemovedGuild = id;
 export const removeGroup = (id: string) => manuallyRemovedGroup = id;
 
-export async function onRelationshipRemove({ relationship: { type, id } }: RelationshipRemove) {
+export async function onRelationshipRemove({ relationship: { type, id, nickname } }: RelationshipRemove) {
     if (manuallyRemovedFriend === id) {
         manuallyRemovedFriend = undefined;
         return;
     }
 
     // Read before awaiting, the friend is removed from the saved list right after this is called
-    const savedUsername = getUsername(id);
-    const user = await UserUtils.getUser(id)
-        .catch(() => null);
-
-    const username = savedUsername ?? (user && getUniqueUsername(user));
-    if (!username) return;
-
-    const avatar = user?.getAvatarURL(undefined, undefined, false);
-    const onClick = user ? () => openUserProfile(user.id) : undefined;
+    const saved = getFriend(id) ?? { nickname };
+    const friend = await getRemovedFriend(id, saved);
+    if (!friend) return;
 
     switch (type) {
         case RelationshipType.FRIEND:
             if (settings.store.friends)
-                notify(`${username} removed you as a friend.`, avatar, onClick);
+                notify(`${friend.name} removed you as a friend.`, friend.avatarURL, friend.onClick);
             break;
         case RelationshipType.INCOMING_REQUEST:
             if (settings.store.friendRequestCancels)
-                notify(`A friend request from ${username} has been removed.`, avatar, onClick);
+                notify(`A friend request from ${friend.name} has been removed.`, friend.avatarURL, friend.onClick);
             break;
     }
 }

@@ -26,7 +26,7 @@ import { findStoreLazy } from "@webpack";
 import { ChannelStore, GuildMemberStore, GuildStore, RelationshipStore, UserStore, UserUtils } from "@webpack/common";
 
 import settings from "./settings";
-import { SimpleFriends, SimpleGroupChannel, SimpleGuild } from "./types";
+import { SimpleFriend, SimpleFriends, SimpleGroupChannel, SimpleGuild } from "./types";
 
 export const GuildAvailabilityStore = findStoreLazy("GuildAvailabilityStore") as FluxStore & {
     totalGuilds: number;
@@ -40,7 +40,7 @@ const groups = new Map<string, SimpleGroupChannel>();
 const friends: Required<SimpleFriends> = {
     friends: [],
     requests: [],
-    usernames: new Map()
+    users: new Map()
 };
 
 const guildsKey = () => `relationship-notifier-guilds-${UserStore.getCurrentUser().id}`;
@@ -61,8 +61,8 @@ export async function syncAndRunChecks() {
         friendsKey()
     ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, SimpleFriends | undefined];
 
-    oldFriends?.usernames?.forEach((name, id) => {
-        if (!friends.usernames.has(id)) friends.usernames.set(id, name);
+    oldFriends?.users?.forEach((friend, id) => {
+        if (!friends.users.has(id)) friends.users.set(id, friend);
     });
 
     await Promise.all([syncGuilds(), syncGroups(), syncFriends()]);
@@ -86,14 +86,9 @@ export async function syncAndRunChecks() {
             for (const id of oldFriends.friends) {
                 if (friends.friends.includes(id)) continue;
 
-                const user = await UserUtils.getUser(id).catch(() => void 0);
-                const name = oldFriends.usernames?.get(id) ?? (user && getUniqueUsername(user));
-                if (name)
-                    notify(
-                        `You are no longer friends with ${name}.`,
-                        user?.getAvatarURL(undefined, undefined, false),
-                        user && (() => openUserProfile(user.id))
-                    );
+                const friend = await getRemovedFriend(id, oldFriends.users?.get(id));
+                if (friend)
+                    notify(`You are no longer friends with ${friend.name}.`, friend.avatarURL, friend.onClick);
             }
         }
 
@@ -104,14 +99,9 @@ export async function syncAndRunChecks() {
                     [RelationshipType.FRIEND, RelationshipType.BLOCKED, RelationshipType.OUTGOING_REQUEST].includes(RelationshipStore.getRelationshipType(id))
                 ) continue;
 
-                const user = await UserUtils.getUser(id).catch(() => void 0);
-                const name = oldFriends.usernames?.get(id) ?? (user && getUniqueUsername(user));
-                if (name)
-                    notify(
-                        `Friend request from ${name} has been revoked.`,
-                        user?.getAvatarURL(undefined, undefined, false),
-                        user && (() => openUserProfile(user.id))
-                    );
+                const friend = await getRemovedFriend(id, oldFriends.users?.get(id));
+                if (friend)
+                    notify(`Friend request from ${friend.name} has been revoked.`, friend.avatarURL, friend.onClick);
             }
         }
     }
@@ -180,15 +170,27 @@ export async function syncGroups() {
     await DataStore.set(groupsKey(), groups);
 }
 
-export function getUsername(id: string) {
-    return friends.usernames.get(id);
+export function getFriend(id: string) {
+    return friends.users.get(id);
+}
+
+export async function getRemovedFriend(id: string, saved?: Partial<SimpleFriend>) {
+    const user = await UserUtils.getUser(id).catch(() => void 0);
+    const username = saved?.username ?? (user && getUniqueUsername(user));
+    if (!username) return;
+
+    return {
+        name: saved?.nickname ? `${saved.nickname} (${username})` : username,
+        avatarURL: saved?.avatarURL ?? user?.getAvatarURL(undefined, undefined, false),
+        onClick: user && (() => openUserProfile(user.id))
+    };
 }
 
 export async function syncFriends() {
     friends.friends = [];
     friends.requests = [];
-    const previousUsernames = friends.usernames;
-    friends.usernames = new Map();
+    const previousUsers = friends.users;
+    friends.users = new Map();
 
     const relationShips = RelationshipStore.getMutableRelationships();
     for (const [id, type] of relationShips) {
@@ -204,8 +206,10 @@ export async function syncFriends() {
 
     for (const id of [...friends.friends, ...friends.requests]) {
         const user = UserStore.getUser(id);
-        const name = user ? getUniqueUsername(user) : previousUsernames.get(id);
-        if (name) friends.usernames.set(id, name);
+        const saved = user
+            ? { username: getUniqueUsername(user), avatarURL: user.getAvatarURL(undefined, undefined, false) }
+            : previousUsers.get(id);
+        if (saved) friends.users.set(id, { ...saved, nickname: RelationshipStore.getNickname(id) });
     }
 
     await DataStore.set(friendsKey(), friends);
