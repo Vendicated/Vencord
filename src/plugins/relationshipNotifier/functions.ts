@@ -42,25 +42,21 @@ export async function onRelationshipRemove({ relationship: { type, id } }: Relat
     const savedUsername = getUsername(id);
     const user = await UserUtils.getUser(id)
         .catch(() => null);
-    if (!user) return;
 
-    const username = savedUsername ?? getUniqueUsername(user);
+    const username = savedUsername ?? (user && getUniqueUsername(user));
+    if (!username) return;
+
+    const avatar = user?.getAvatarURL(undefined, undefined, false);
+    const onClick = user ? () => openUserProfile(user.id) : undefined;
+
     switch (type) {
         case RelationshipType.FRIEND:
             if (settings.store.friends)
-                notify(
-                    `${username} removed you as a friend.`,
-                    user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
-                );
+                notify(`${username} removed you as a friend.`, avatar, onClick);
             break;
         case RelationshipType.INCOMING_REQUEST:
             if (settings.store.friendRequestCancels)
-                notify(
-                    `A friend request from ${username} has been removed.`,
-                    user.getAvatarURL(undefined, undefined, false),
-                    () => openUserProfile(user.id)
-                );
+                notify(`A friend request from ${username} has been removed.`, avatar, onClick);
             break;
     }
 }

@@ -26,7 +26,7 @@ import { findStoreLazy } from "@webpack";
 import { ChannelStore, GuildMemberStore, GuildStore, RelationshipStore, UserStore, UserUtils } from "@webpack/common";
 
 import settings from "./settings";
-import { SimpleGroupChannel, SimpleGuild } from "./types";
+import { SimpleFriends, SimpleGroupChannel, SimpleGuild } from "./types";
 
 export const GuildAvailabilityStore = findStoreLazy("GuildAvailabilityStore") as FluxStore & {
     totalGuilds: number;
@@ -37,10 +37,10 @@ export const GuildAvailabilityStore = findStoreLazy("GuildAvailabilityStore") as
 
 const guilds = new Map<string, SimpleGuild>();
 const groups = new Map<string, SimpleGroupChannel>();
-const friends = {
-    friends: [] as string[],
-    requests: [] as string[],
-    usernames: new Map<string, string>()
+const friends: Required<SimpleFriends> = {
+    friends: [],
+    requests: [],
+    usernames: new Map()
 };
 
 const guildsKey = () => `relationship-notifier-guilds-${UserStore.getCurrentUser().id}`;
@@ -59,7 +59,11 @@ export async function syncAndRunChecks() {
         guildsKey(),
         groupsKey(),
         friendsKey()
-    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, (Record<"friends" | "requests", string[]> & { usernames?: Map<string, string>; }) | undefined];
+    ]) as [Map<string, SimpleGuild> | undefined, Map<string, SimpleGroupChannel> | undefined, SimpleFriends | undefined];
+
+    oldFriends?.usernames?.forEach((name, id) => {
+        if (!friends.usernames.has(id)) friends.usernames.set(id, name);
+    });
 
     await Promise.all([syncGuilds(), syncGroups(), syncFriends()]);
 
@@ -83,11 +87,12 @@ export async function syncAndRunChecks() {
                 if (friends.friends.includes(id)) continue;
 
                 const user = await UserUtils.getUser(id).catch(() => void 0);
-                if (user)
+                const name = oldFriends.usernames?.get(id) ?? (user && getUniqueUsername(user));
+                if (name)
                     notify(
-                        `You are no longer friends with ${oldFriends.usernames?.get(id) ?? getUniqueUsername(user)}.`,
-                        user.getAvatarURL(undefined, undefined, false),
-                        () => openUserProfile(user.id)
+                        `You are no longer friends with ${name}.`,
+                        user?.getAvatarURL(undefined, undefined, false),
+                        user && (() => openUserProfile(user.id))
                     );
             }
         }
@@ -100,11 +105,12 @@ export async function syncAndRunChecks() {
                 ) continue;
 
                 const user = await UserUtils.getUser(id).catch(() => void 0);
-                if (user)
+                const name = oldFriends.usernames?.get(id) ?? (user && getUniqueUsername(user));
+                if (name)
                     notify(
-                        `Friend request from ${oldFriends.usernames?.get(id) ?? getUniqueUsername(user)} has been revoked.`,
-                        user.getAvatarURL(undefined, undefined, false),
-                        () => openUserProfile(user.id)
+                        `Friend request from ${name} has been revoked.`,
+                        user?.getAvatarURL(undefined, undefined, false),
+                        user && (() => openUserProfile(user.id))
                     );
             }
         }
@@ -181,7 +187,8 @@ export function getUsername(id: string) {
 export async function syncFriends() {
     friends.friends = [];
     friends.requests = [];
-    friends.usernames.clear();
+    const previousUsernames = friends.usernames;
+    friends.usernames = new Map();
 
     const relationShips = RelationshipStore.getMutableRelationships();
     for (const [id, type] of relationShips) {
@@ -197,7 +204,8 @@ export async function syncFriends() {
 
     for (const id of [...friends.friends, ...friends.requests]) {
         const user = UserStore.getUser(id);
-        if (user) friends.usernames.set(id, getUniqueUsername(user));
+        const name = user ? getUniqueUsername(user) : previousUsernames.get(id);
+        if (name) friends.usernames.set(id, name);
     }
 
     await DataStore.set(friendsKey(), friends);
