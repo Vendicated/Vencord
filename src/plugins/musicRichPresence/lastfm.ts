@@ -23,7 +23,7 @@ const logger = new Logger("MusicRichPresence/LastFM");
 const url = (path: string) => `https://www.last.fm${path}`;
 
 async function scrapeTrackData() {
-    const html = await Native.fetchLastFmProfileHtml(settings.store.username!);
+    const html = await Native.fetchLastFmRecentTracksHtml(settings.store.username!);
 
     const template = document.createElement("template");
     template.innerHTML = html;
