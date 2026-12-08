@@ -87,13 +87,9 @@ function getReactionsWithQueue(msg: Message, e: ReactionEmoji, type: number) {
 
 function isChannelReadOnly(channelId: string): boolean {
     const channel = ChannelStore.getChannel(channelId);
-    if (!channel) return false;
+    if (channel == null || channel.isPrivate()) return false;
 
-    const bit = channel.isThread()
-        ? PermissionsBits.SEND_MESSAGES_IN_THREADS
-        : PermissionsBits.SEND_MESSAGES;
-
-    return !PermissionStore.can(bit, channel);
+    return !PermissionStore.can(PermissionsBits.SEND_MESSAGES, channel);
 }
 
 function handleClickAvatar(event: React.UIEvent<HTMLElement, Event>) {
@@ -199,15 +195,20 @@ export default definePlugin({
         }, [message.id, forceUpdate]);
 
         const { reactionLimit, reactorLimit, disableReadOnlyChannels } = settings.use(["reactionLimit", "reactorLimit", "disableReadOnlyChannels"]);
+
         if (disableReadOnlyChannels && isChannelReadOnly(message.channel_id)) return null;
         if (message.reactions.length > reactionLimit) return null;
+
         const reactionMap = getReactionsWithQueue(message, emoji, type);
         let users = Array.from(reactionMap, ([id]) => UserStore.getUser(id)).filter(Boolean);
+
         if (isPluginEnabled(NoBlockedMessagesPlugin.name)) {
             users = users.filter(user => !NoBlockedMessagesPlugin.shouldIgnoreUser(user.id));
         }
+
         if (users.length === 0) return null;
         if (reactorLimit !== 0 && users.length > reactorLimit) return null;
+
         return <ReactionUsers message={message} users={users} />;
     }, { noop: true }),
 
