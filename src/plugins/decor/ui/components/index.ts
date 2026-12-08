@@ -26,3 +26,9 @@ type DecorationGridDecorationComponent = React.ComponentType<HTMLProps<HTMLDivEl
 
 export let DecorationGridDecoration: DecorationGridDecorationComponent;
 export const setDecorationGridDecoration = v => DecorationGridDecoration = v;
+
+export let ProfileEditorSection: ComponentType<PropsWithChildren<{ heading: string; }>> = () => null;
+export const setProfileEditorSection = v => ProfileEditorSection = v;
+
+export let DecorationTilePreview: ComponentType<any> = () => null;
+export const setDecorationTilePreview = v => DecorationTilePreview = v;
