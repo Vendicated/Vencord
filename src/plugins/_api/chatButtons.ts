@@ -15,6 +15,7 @@ export default definePlugin({
     patches: [
         {
             find: '"sticker")',
+            all: true,
             replacement: {
                 match: /0===(\i)\.length(?=.{0,25}?\(0,\i\.jsxs?\)\(.{0,75}?children:\1)/,
                 replace: "(Vencord.Api.ChatButtons._injectButtons($1,arguments[0]),$&)"
