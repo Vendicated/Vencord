@@ -50,13 +50,23 @@ function getH264Profile(config = "") {
     return config.match(/profile-level-id=([0-9a-f]{4})/i)?.[1].toLowerCase();
 }
 
+async function isPowerEfficientEncoder(contentType: string) {
+    const { powerEfficient } = await navigator.mediaCapabilities.encodingInfo({
+        type: "webrtc",
+        video: { contentType, width: 1920, height: 1080, bitrate: 6e6, framerate: 30 }
+    });
+
+    return powerEfficient;
+}
+
 // H264 profiles that encode in hardware on this device, ordered from the highest profile_idc
 let hardwareH264Profiles: string[] = [];
+let hasHardwareAV1Encoder = false;
 
 const settings = definePluginSettings({
     betterCodecs: {
         type: OptionType.BOOLEAN,
-        description: "MAY CAUSE ISSUES! Prefer better codecs like AV1 and VP9 when streaming. Should improve quality but may lead to issues like infinitely loading streams.",
+        description: "MAY CAUSE ISSUES! Enable the AV1 codec, preferred over H264 when your device can encode it in hardware. Should improve quality but may lead to issues like infinitely loading streams.",
         default: false,
         restartNeeded: true
     }
@@ -65,7 +75,7 @@ const settings = definePluginSettings({
 export default definePlugin({
     name: "WebScreenShareFixes",
     authors: [Devs.Kaitlyn, Devs.ThaUnknown],
-    description: "Removes 2500kbps bitrate cap on chromium and vesktop clients, enables stereo stream audio with a higher bitrate, raises the start bitrate of streams, uses hardware H264 encoding and fixes CPU usage growing endlessly while screensharing.",
+    description: "Removes 2500kbps bitrate cap on chromium and vesktop clients, enables stereo stream audio with a higher bitrate, raises the start bitrate of streams, uses hardware H264 encoding, fixes CPU usage growing endlessly while screensharing and prevents local audio playback during thumbnail generation.",
     tags: ["Voice"],
     enabledByDefault: true,
     settings,
@@ -81,17 +91,19 @@ export default definePlugin({
                         if (mimeType !== "video/H264" || !sdpFmtpLine?.includes("packetization-mode=1")) return;
                         const profile = getH264Profile(sdpFmtpLine);
                         if (!profile || parseInt(profile.slice(0, 2), 16) > MAX_H264_PROFILE_IDC) return;
-                        const { powerEfficient } = await navigator.mediaCapabilities.encodingInfo({
-                            type: "webrtc",
-                            video: { contentType: `video/H264;${sdpFmtpLine}`, width: 1920, height: 1080, bitrate: 6e6, framerate: 30 }
-                        });
-                        if (powerEfficient) hardwareProfilesSet.add(profile);
+                        if (await isPowerEfficientEncoder(`video/H264;${sdpFmtpLine}`)) hardwareProfilesSet.add(profile);
                     })
             );
 
             hardwareH264Profiles = [...hardwareProfilesSet].sort((a, b) => parseInt(b.slice(0, 2), 16) - parseInt(a.slice(0, 2), 16));
         } catch (e) {
             logger.error("Failed to detect hardware H264 profiles", e);
+        }
+
+        try {
+            hasHardwareAV1Encoder = await isPowerEfficientEncoder("video/AV1");
+        } catch (e) {
+            logger.error("Failed to detect a hardware AV1 encoder", e);
         }
     },
 
@@ -120,23 +132,34 @@ export default definePlugin({
                 {
                     match: /(parameter:\i\.AUDIO_BITRATE,value:)(.{0,60}?)\}\]/,
                     replace: "$1$self.getStreamAudioBitrate(this,$2)}]"
+                },
+                {
+                    // The video codecs Discord offers to the voice server, in order of preference
+                    match: /(?<=case"video":)\[[^\]]{0,40}?\]/,
+                    replace: "$self.getVideoCodecs($&)",
+                    predicate: () => settings.store.betterCodecs
                 }
             ]
         },
-        {
-            find: 'case"video":(',
-            predicate: () => settings.store.betterCodecs,
-            replacement: {
-                match: /\i\?\[(\i\.\i)\.H265,\i\.\i\.H264,\i\.\i\.VP8,\i\.\i\.VP9\]:\[\i\.\i\.H264,\i\.\i\.VP8,\i\.\i\.VP9\]/,
-                replace: '["AV1",$1.VP9,$1.H264,$1.VP8]'
-            }
-        },
+        // Stream thumbnail generator
         {
             find: "ApplicationStreamPreviewUploadManager",
-            replacement: {
-                match: /removeAttribute\("srcObject"\)(?<=(\i)\..+?)/,
-                replace: "pause(),$1.srcObject=null"
-            }
+            replacement: [
+                // Every 5 minutes, Discord generates a thumbnail and makes a copy of the stream for it
+                // However, they don't mute it, leading to a loud audio spike every 5 minutes
+                // https://github.com/Vencord/Vesktop/issues/1355
+                {
+                    match: /(\i)\.srcObject=(\i),\1\.play\(\)(?=.{0,50}?\.getContext\("2d"\))/,
+                    replace: "$1.muted=true,$&"
+                },
+                // Discord tries to remove the srcObject with removeAttribute, but that's not valid, it does nothing.
+                // Thus, this is a leak that gets worse every time they generate a new thumbnail
+                // Properly remove the srcObject by pausing the element and setting it to null
+                {
+                    match: /removeAttribute\("srcObject"\)(?<=(\i)\..+?)/,
+                    replace: "pause(),$1.srcObject=null"
+                }
+            ]
         }
     ],
 
@@ -145,17 +168,30 @@ export default definePlugin({
         return conn.context === "stream" ? Math.max(128000, bitrate) : bitrate;
     },
 
+    // Without a hardware AV1 encoder, the browser would encode AV1 in software, which is too slow for streaming, so keep it behind H264.
+    // Still offer it, so that watching someone else's AV1 stream doesn't make them switch to H264
+    getVideoCodecs(discordCodecs: string[] | null | undefined) {
+        const codecs = [...(discordCodecs ?? [])];
+        const av1Position = hasHardwareAV1Encoder ? 0 : codecs.indexOf("H264") + 1;
+        codecs.splice(av1Position, 0, "AV1");
+
+        return codecs;
+    },
+
     findPreferredCodec(rtp: SdpRtp[], fmtp: SdpFmtp[], codec: string) {
         const fallback = rtp.find(entry => entry.codec === codec);
         if (codec !== "H264") return fallback;
 
-        for (const profile of hardwareH264Profiles) {
+        for (const profile of [...hardwareH264Profiles, "42e0"]) {
             const match = rtp.find(entry => {
                 const config = fmtp.find(f => f.payload === entry.payload)?.config;
-                return entry.codec === "H264" && getH264Profile(config) === profile && config?.includes("packetization-mode=1");
+                return entry.codec === "H264"
+                    && getH264Profile(config) === profile
+                    && config?.includes("packetization-mode=1");
             });
             if (match) return match;
         }
+
         return fallback;
     },
 
@@ -175,7 +211,7 @@ export default definePlugin({
         if (conn.context === "stream") {
             sdp = addFmtpParameters(sdp, /^opus$/i, { "stereo": "1", "sprop-stereo": "1" });
             // In kbps. Without this, the browser starts at 300kbps and the first seconds of a stream are blurry
-            sdp = addFmtpParameters(sdp, /^(H264|H265|VP8|VP9|AV1)$/i, { "x-google-start-bitrate": "2500" });
+            sdp = addFmtpParameters(sdp, /^(H264|VP8|AV1)$/i, { "x-google-start-bitrate": "2500" });
         }
         return new RTCSessionDescription({ type: answer.type, sdp });
     }

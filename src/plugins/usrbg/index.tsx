@@ -67,8 +67,7 @@ export default definePlugin({
             predicate: () => settings.store.voiceBackground,
             replacement: [
                 {
-                    // FIXME: Stable compat: (?: \i)?
-                    match: /(?<=function(?: \i)?\((\i)\)\{)(?=let.{20,40},style:)/,
+                    match: /(?<=function\((\i)\)\{)(?=let.{20,40},style:)/,
                     replace: "$1.style=$self.getVoiceBackgroundStyles($1);"
                 }
             ]
