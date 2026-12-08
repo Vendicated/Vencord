@@ -51,6 +51,7 @@ export const enum ChannelFlags {
     IS_JOIN_REQUEST_INTERVIEW_CHANNEL = 65536,
     OBFUSCATED = 131072,
     IS_MODERATOR_REPORT_CHANNEL = 524288,
+    IS_SPOILER_CHANNEL = 2097152,
 }
 
 export const enum ChannelType {

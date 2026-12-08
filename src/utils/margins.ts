@@ -16,5 +16,5 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-// TODO: Migrate all usages from utils to components
+// TODO: Remove once Vesktop migrated
 export { Margins } from "@components/margins";
