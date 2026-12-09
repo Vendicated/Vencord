@@ -42,6 +42,8 @@ import {
 } from "@webpack/common";
 import type { ReactNode } from "react";
 
+import { PaidChannelBadge, SubscriptionTiers } from "./PaidChannel";
+
 const ChatScrollClasses = findCssClassesLazy("auto", "managedReactiveScroller", "customTheme");
 
 const UserPopoutModule = mapMangledModuleLazy('type:"popout",withMutualGuilds:', {
@@ -226,6 +228,8 @@ function ChannelHeader({ channel, isHidden }: { channel: Channel; isHidden: bool
 
             <Heading tag="h1" className={cl("title")}>{title}</Heading>
 
+            <PaidChannelBadge channel={channel} />
+
             {!isObfuscated && channel.topic && (
                 <Paragraph className={cl("topic")}>
                     {Parser.parseTopic(channel.topic, true, { channelId: channel.id })}
@@ -331,6 +335,7 @@ export function HiddenChannelLockScreen({ channel }: { channel: Channel; }) {
                 <ChannelHeader channel={channel} isHidden={isHidden} />
                 {channel.isGuildVocal() && <ConnectedUsers channel={channel} />}
                 <ChannelDetails channel={channel} />
+                <SubscriptionTiers channel={channel} />
             </div>
         </div>
     );
