@@ -16,8 +16,8 @@ import { useAuthorizationStore } from "./lib/stores/AuthorizationStore";
 import { useCurrentUserDecorationsStore } from "./lib/stores/CurrentUserDecorationsStore";
 import { useUserDecorAvatarDecoration, useUsersDecorationsStore } from "./lib/stores/UsersDecorationsStore";
 import { settings } from "./settings";
-import { setAvatarDecorationModalPreview, setDecorationGridDecoration, setDecorationGridItem } from "./ui/components";
-import DecorSection from "./ui/components/DecorSection";
+import { setAvatarDecorationModalPreview, setDecorationGridDecoration, setDecorationGridItem, setDecorationTilePreview, setProfileEditorSection } from "./ui/components";
+import DecorSection, { DecorProfileEditorSection } from "./ui/components/DecorSection";
 
 export interface AvatarDecoration {
     asset: string;
@@ -45,6 +45,36 @@ export default definePlugin({
                 match: /(?<=#{intl::USER_SETTINGS_AVATAR_DECORATION}\)},"decoration"\),)/,
                 replace: "$self.DecorSection(),"
             }
+        },
+        // Profile editor: add a Decor section after Avatar & Decoration
+        {
+            find: "UserProfileModalV2EditingPanel",
+            replacement: [
+                // Get the section wrapper
+                {
+                    match: /function (\i)\(\i\){let{heading:\i,description:\i,children:\i,/,
+                    replace: "$self.ProfileEditorSection=$1;$&"
+                },
+                {
+                    match: /(?<=avatarDecorationErrorMessage:\i\}\),)/,
+                    replace: "$self.DecorProfileEditorSection(),"
+                }
+            ]
+        },
+        {
+            find: "isPreviewingMainProfileFallback:",
+            replacement: [
+                // Get the decoration tile preview
+                {
+                    match: /function (\i)\(\i\){let{user:\i,guildId:\i,isEmpty:/,
+                    replace: "$self.DecorationTilePreview=$1;$&"
+                },
+                // Always preview what the tile has, so Decor decorations never leak into it
+                {
+                    match: /(avatarDecorationOverride:\i\?\i:)\i\?(\i):void 0/,
+                    replace: "$1$2"
+                }
+            ]
         },
         // Decoration modal module
         {
@@ -77,7 +107,7 @@ export default definePlugin({
                 // Use added hook
                 {
                     match: /(?<={avatarDecoration:).{1,20}?(?=,)(?<=avatarDecorationOverride:(\i).+?)/,
-                    replace: "$1??vcDecorAvatarDecoration??($&)"
+                    replace: "$1===void 0?vcDecorAvatarDecoration??($&):$1"
                 },
                 // Make memo depend on added hook
                 {
@@ -139,6 +169,14 @@ export default definePlugin({
         setDecorationGridDecoration(e);
     },
 
+    set ProfileEditorSection(e: any) {
+        setProfileEditorSection(e);
+    },
+
+    set DecorationTilePreview(e: any) {
+        setDecorationTilePreview(e);
+    },
+
     set AvatarDecorationModalPreview(e: any) {
         setAvatarDecorationModalPreview(e);
     },
@@ -164,5 +202,6 @@ export default definePlugin({
         }
     },
 
+    DecorProfileEditorSection: ErrorBoundary.wrap(DecorProfileEditorSection, { noop: true }),
     DecorSection: ErrorBoundary.wrap(DecorSection, { noop: true })
 });

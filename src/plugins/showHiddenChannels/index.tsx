@@ -416,46 +416,58 @@ export default definePlugin({
     },
 
     canMentionHiddenChannel(channel: Channel | undefined) {
-        if (channel == null) {
+        try {
+            if (channel == null) {
+                return false;
+            }
+
+            return this.isHiddenChannel(channel) && matchesChannelFilter(channel);
+        } catch (e) {
             return false;
         }
-
-        return this.isHiddenChannel(channel) && matchesChannelFilter(channel);
     },
 
     shouldShowLockScreen(channel: Channel | undefined) {
-        // Someone with permissions can move us into a locked voice channel, so render the call there
-        if (channel?.id === SelectedChannelStore.getVoiceChannelId()) {
+        try {
+            // Someone with permissions can move us into a locked voice channel, so render the call there
+            if (channel?.id === SelectedChannelStore.getVoiceChannelId()) {
+                return false;
+            }
+
+            return this.isHiddenChannel(channel, true);
+        } catch (e) {
             return false;
         }
-
-        return this.isHiddenChannel(channel, true);
     },
 
     resolveGuildChannels(channelGroups: GuildChannelGroups, shouldIncludeHidden: boolean) {
-        if (shouldIncludeHidden) {
+        try {
+            if (shouldIncludeHidden) {
+                return channelGroups;
+            }
+
+            const isVisibleEntry = (entry: GuildChannelEntry) => {
+                if (isUncategorizedPlaceholder(entry) || entry.channel.id === null) {
+                    return true;
+                }
+
+                return !this.isHiddenChannel(entry.channel);
+            };
+
+            const visibleChannelGroups: GuildChannelGroups = {};
+
+            for (const [groupKey, groupValue] of Object.entries(channelGroups)) {
+                if (Array.isArray(groupValue)) {
+                    visibleChannelGroups[groupKey] = groupValue.filter(isVisibleEntry);
+                } else {
+                    visibleChannelGroups[groupKey] = groupValue;
+                }
+            }
+
+            return visibleChannelGroups;
+        } catch (e) {
             return channelGroups;
         }
-
-        const isVisibleEntry = (entry: GuildChannelEntry) => {
-            if (isUncategorizedPlaceholder(entry) || entry.channel.id === null) {
-                return true;
-            }
-
-            return !this.isHiddenChannel(entry.channel);
-        };
-
-        const visibleChannelGroups: GuildChannelGroups = {};
-
-        for (const [groupKey, groupValue] of Object.entries(channelGroups)) {
-            if (Array.isArray(groupValue)) {
-                visibleChannelGroups[groupKey] = groupValue.filter(isVisibleEntry);
-            } else {
-                visibleChannelGroups[groupKey] = groupValue;
-            }
-        }
-
-        return visibleChannelGroups;
     },
 
     HiddenChannelLockScreen: ErrorBoundary.wrap(HiddenChannelLockScreen),
