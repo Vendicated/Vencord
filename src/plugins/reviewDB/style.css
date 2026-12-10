@@ -50,10 +50,6 @@
     border-radius: 8px;
 }
 
-.vc-rdb-review-comment [class*="avatar"] {
-    vertical-align: text-top;
-}
-
 .vc-rdb-review-comment {
     overflow-y: hidden;
     margin-top: 1px;
@@ -78,7 +74,6 @@
     gap: 10px;
 }
 
-/* stylelint-disable-next-line media-feature-range-notation */
 @media (max-width: 600px) {
     .vc-rdb-button-grid {
         grid-template-columns: 1fr;
@@ -118,7 +113,6 @@
     opacity: 0.4;
     cursor: not-allowed;
 }
-
 
 .vc-rdb-vote-column {
     position: absolute;

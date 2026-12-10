@@ -8,10 +8,11 @@ import "./styles.css";
 
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { useUserAvatarURL } from "@plugins/editUsers/images";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 import { User } from "@vencord/discord-types";
-import { GuildRoleStore, SelectedGuildStore, useState } from "@webpack/common";
+import { GuildRoleStore, SelectedGuildStore, UserStore, useState } from "@webpack/common";
 
 const settings = definePluginSettings({
     showAtSymbol: {
@@ -49,28 +50,51 @@ export default definePlugin({
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Ven, Devs.SerStars],
 
-    patches: [{
-        find: ".USER_MENTION)",
-        replacement: {
-            match: /children:`@\$\{(\i\?\?\i)\}`(?<=\.useName\((\i)\).+?)/,
-            replace: "children:$self.renderUsername({username:$1,user:$2})"
+    patches: [
+        {
+            find: ".USER_MENTION)",
+            replacement: {
+                match: /children:`@\$\{(\i\?\?\i)\}`(?<=\.useName\((\i)\).+?)/,
+                replace: "children:$self.renderUsername({username:$1,user:$2})"
+            }
+        },
+        {
+            find: ".ROLE_MENTION)",
+            replacement: {
+                match: /children:\[\i&&.{0,100}className:\i.\i,background:!1,.{0,50}?,\i(?=\])/,
+                replace: "$&,$self.renderRoleIcon(arguments[0])"
+            }
+        },
+        {
+            // Same find as FullUserInChatbox
+            find: '"text":"locked"',
+            replacement: {
+                // username == null ? `<@id>` : `@username`
+                match: /null==\i\?`<@\$\{(\i)\}>`:`@\$\{(\i)\}`/,
+                replace: "$self.renderUsernameWithId({id:$1,username:$2})"
+            }
         }
-    },
-    {
-        find: ".ROLE_MENTION)",
-        replacement: {
-            match: /children:\[\i&&.{0,100}className:\i.\i,background:!1,.{0,50}?,\i(?=\])/,
-            replace: "$&,$self.renderRoleIcon(arguments[0])"
-        }
-    }],
+    ],
 
     settings,
+
+    renderUsernameWithId({ id, username }: { id: string; username: string; }) {
+        try {
+            const user = UserStore.getUser(id);
+            return this.renderUsername({ user, username });
+        } catch { }
+
+        return getUsernameString(username);
+    },
 
     renderUsername: ErrorBoundary.wrap((props: { user: User, username: string; }) => {
         const { user, username } = props;
         const [isHovering, setIsHovering] = useState(false);
 
-        if (!user) return <>{getUsernameString(username)}</>;
+        const avatarUrl = useUserAvatarURL(user, SelectedGuildStore.getGuildId(), 16, isHovering);
+        if (!user) {
+            return getUsernameString(username);
+        }
 
         return (
             <span
@@ -78,7 +102,7 @@ export default definePlugin({
                 onMouseLeave={() => setIsHovering(false)}
             >
                 <img
-                    src={user.getAvatarURL(SelectedGuildStore.getGuildId(), 16, isHovering)}
+                    src={avatarUrl}
                     className="vc-mentionAvatars-icon"
                     style={{ borderRadius: "50%" }}
                 />

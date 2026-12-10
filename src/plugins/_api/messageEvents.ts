@@ -37,11 +37,12 @@ export default definePlugin({
         {
             find: ".handleSendMessage,onResize:",
             replacement: {
-                // TODO: simplify once Discord decides on if this .then() callback should be async or not
-                match: /(?<=channel:\i\}\)\.then\()(?:async )?(\i=>.+?let (\i)=\i\.\i\.parse\((\i),.+?\.getSendMessageOptions\(\{.+?\}\)?;)(?=.+?(\i)\.flags=)(?<=\)\(({.+?})\)\.then.+?)/,
-                replace: (m, restCode, parsedMessage, channel, options, props) => "async " + restCode +
+                match: /(?<=channel:\i\}\)\.then\()\i=>.+?let (\i)=\i\.\i\.parse\((\i),.+?\.getSendMessageOptions\(\{.+?uploads:(\i).+?\}\)?;(?=.+?(\i)\.flags=)(?<=\)\(({.+?})\)\.then.+?)/,
+                replace: (match, parsedMessage, channel, uploads, options, props) => "async " + match +
                     `if(await Vencord.Api.MessageEvents._handlePreSend(${channel}.id,${parsedMessage},${options},${props}))` +
-                    "return{shouldClear:false,shouldRefocus:true};"
+                    "return{shouldClear:false,shouldRefocus:true};" +
+                    // Discord overwrites attachmentsToUpload with the draft uploads, so merge the ones listeners added into them
+                    `if(${options}.attachmentsToUpload?.length)${uploads}=[...${uploads}??[],...${options}.attachmentsToUpload];`
             }
         },
         {

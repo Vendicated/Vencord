@@ -18,6 +18,7 @@
 
 import "./shiki.css";
 
+import { migratePluginSetting } from "@api/Settings";
 import { enableStyle } from "@api/Styles";
 import { Devs } from "@utils/constants";
 import definePlugin, { ReporterTestable } from "@utils/types";
@@ -30,6 +31,7 @@ import { settings } from "./settings";
 import { DeviconSetting } from "./types";
 import { clearStyles } from "./utils/createStyle";
 
+migratePluginSetting("ShikiCodeblocks", "tryHljs", "tryDiscordHighlighter");
 export default definePlugin({
     name: "ShikiCodeblocks",
     description: "Brings vscode-style codeblocks into Discord, powered by Shiki",
@@ -40,10 +42,17 @@ export default definePlugin({
 
     patches: [
         {
-            find: "codeBlock:{react(",
+            find: "codeBlock:{react:(",
             replacement: {
-                match: /codeBlock:\{react\((\i),(\i),(\i)\)\{/,
-                replace: "$&return $self.renderHighlighter($1,$2,$3);"
+                match: /codeBlock:\{react:\((\i),(\i),(\i)\)=>/,
+                replace: "$&true?$self.renderHighlighter($1,$2,$3):"
+            }
+        },
+        {
+            find: "code_block:function(",
+            replacement: {
+                match: /return(?=\(0,\i\.jsx\)\("pre",.{0,220}?\{code:(\i),lang:(\i),)/,
+                replace: "return $self.renderHighlighter({content:$1,lang:$2});$&"
             }
         },
         {
@@ -71,6 +80,6 @@ export default definePlugin({
     // exports
     shiki,
     renderHighlighter: ({ lang, content }: { lang: string; content: string; }) => {
-        return <HighlighterContainer lang={lang?.toLowerCase()} content={content} isPreview={false} />;
+        return <HighlighterContainer lang={lang?.toLowerCase()} content={content.replace(/\n$/, "")} isPreview={false} />;
     },
 });

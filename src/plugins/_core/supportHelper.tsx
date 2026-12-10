@@ -19,15 +19,18 @@
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
+import { Button } from "@components/Button";
 import { Card } from "@components/Card";
+import { ConfirmModal } from "@components/ConfirmModal";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { Link } from "@components/Link";
+import { Margins } from "@components/margins";
+import { Paragraph } from "@components/Paragraph";
 import { openSettingsTabModal, UpdaterTab } from "@components/settings";
 import { CONTRIB_ROLE_ID, Devs, DONOR_ROLE_ID, KNOWN_ISSUES_CHANNEL_ID, REGULAR_ROLE_ID, SUPPORT_CATEGORY_ID, SUPPORT_CHANNEL_ID, VENBOT_USER_ID, VENCORD_GUILD_ID } from "@utils/constants";
 import { sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { Margins } from "@utils/margins";
 import { isPluginDev, tryOrElse } from "@utils/misc";
 import { relaunch } from "@utils/native";
 import { onlyOnce } from "@utils/onlyOnce";
@@ -35,15 +38,13 @@ import { makeCodeblock } from "@utils/text";
 import definePlugin from "@utils/types";
 import { checkForUpdates, isOutdated, update } from "@utils/updater";
 import { Channel, RenderModalProps } from "@vencord/discord-types";
-import { Button, ChannelStore, ConfirmModal, Forms, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, showToast, Text, Toasts, UserStore } from "@webpack/common";
+import { AuthenticationStore, ChannelStore, GuildMemberStore, openModal, Parser, PermissionsBits, PermissionStore, RelationshipStore, showToast, UserStore } from "@webpack/common";
 import { JSX } from "react";
 
 import gitHash from "~git-hash";
 import plugins, { PluginMeta } from "~plugins";
 
 import SettingsPlugin from "./settings";
-
-const CodeBlockRe = /```js\n(.+?)```/s;
 
 const AdditionalAllowedChannelIds = [
     "1024286218801926184", // Vencord > #bot-commands
@@ -53,13 +54,26 @@ const TrustedRolesIds = [
     CONTRIB_ROLE_ID, // contributor
     REGULAR_ROLE_ID, // regular
     DONOR_ROLE_ID, // donor
+    "1564808439241375764", // new cotd role
+    "1136687385434918992" // image sender = decently active member
 ];
-
-const AsyncFunction = async function () { }.constructor;
 
 const ShowCurrentGame = getUserSettingLazy<boolean>("status", "showCurrentGame")!;
 
+const vesktopVersion: string = IS_VESKTOP ? VesktopNative.app.getVersion() : "0";
+
+export function isVesktopVersionAtLeast(version: string) {
+    return vesktopVersion.localeCompare(version, undefined, { numeric: true }) >= 0;
+}
+
+export const IS_UNSUPPORTED_INSTALL = !IS_WEB && IS_UPDATER_DISABLED;
+export const IS_UNSUPPORTED_VESKTOP_VERSION = IS_VESKTOP && !isVesktopVersionAtLeast("1.6.9");
+
 const isSupportAllowedChannel = (channel: Channel) => channel.parent_id === SUPPORT_CATEGORY_ID || AdditionalAllowedChannelIds.includes(channel.id);
+const isSupportChannel = (channelId: string) => ChannelStore.getChannel(channelId)?.parent_id === SUPPORT_CATEGORY_ID;
+const isContributor = () => isPluginDev(AuthenticationStore.getId());
+const isTrustedMember = () => TrustedRolesIds.some(roleId => GuildMemberStore.getSelfMember(VENCORD_GUILD_ID)?.roles.includes(roleId));
+const canAccessSupport = () => !(IS_UNSUPPORTED_INSTALL || IS_UNSUPPORTED_VESKTOP_VERSION) || isContributor() || isTrustedMember();
 
 async function forceUpdate() {
     const outdated = await checkForUpdates();
@@ -134,6 +148,7 @@ const checkForUpdatesOnce = onlyOnce(checkForUpdates);
 
 const settings = definePluginSettings({}).withPrivateSettings<{
     dismissedDevBuildWarning?: boolean;
+    dismissedOutdatedVesktopWarning?: boolean;
 }>();
 
 function DevBuildConfirmModal(props: RenderModalProps) {
@@ -151,17 +166,68 @@ function DevBuildConfirmModal(props: RenderModalProps) {
             }}
         >
             <div>
-                <Forms.FormText>You are using a custom build of Vencord, which we do not provide support for!</Forms.FormText>
+                <Paragraph>You are using a custom build of Vencord, which we do not provide support for!</Paragraph>
 
-                <Forms.FormText className={Margins.top8}>
+                <Paragraph className={Margins.top8}>
                     We only provide support for <Link href="https://vencord.dev/download">official builds</Link>.
                     Either <Link href="https://vencord.dev/download">switch to an official build</Link> or figure your issue out yourself.
-                </Forms.FormText>
+                </Paragraph>
 
-                <Text variant="text-md/bold" className={Margins.top8}>You will be banned from receiving support if you ignore this rule.</Text>
+                <Paragraph size="md" weight="bold" className={Margins.top8}>You will be banned from receiving support if you ignore this rule.</Paragraph>
             </div>
         </ConfirmModal>
     );
+}
+
+function showUnsupportedBuildModal() {
+    openModal(props => (
+        <ConfirmModal
+            {...props}
+            title="Hold on!"
+            confirmText="OK"
+            variant="primary"
+        >
+            <div>
+                <Paragraph>You are using an externally updated Vencord version, which we do not provide support for!</Paragraph>
+                <Paragraph className={Margins.top8}>
+                    Please either switch to an <Link href="https://vencord.dev/download">officially supported version of Vencord</Link>, or
+                    contact your package maintainer for support instead.
+                </Paragraph>
+            </div>
+        </ConfirmModal>
+    ));
+}
+
+export function showUnsupportedVesktopVersionModal(force = false) {
+    if (!force && settings.store.dismissedOutdatedVesktopWarning) return;
+
+    const Modal = (modalProps: RenderModalProps) => {
+        const { dismissedOutdatedVesktopWarning } = settings.use(["dismissedOutdatedVesktopWarning"]);
+        return (
+            <ConfirmModal
+                {...modalProps}
+
+                title="Outdated Vesktop"
+                subtitle={
+                    <Flex flexDirection="column">
+                        <Paragraph>Your Vesktop is severely outdated. You will run into many issues like broken functionality & crashes. It is vital to keep your Vesktop up to date.</Paragraph>
+                        <Paragraph>If you are on <strong>NixOS</strong>: NixOS ships an ancient, broken Vesktop version. Switch to nixos-unstable or use the Flatpak or AppImage.</Paragraph>
+                    </Flex>
+                }
+                confirmText="Update now"
+                variant="primary"
+                checkboxProps={force ? undefined : {
+                    label: "Don't show this again",
+                    checked: dismissedOutdatedVesktopWarning ?? false,
+                    onChange: checked => settings.store.dismissedOutdatedVesktopWarning = checked,
+                }}
+                onConfirm={() => {
+                    VencordNative.native.openExternal("https://vesktop.dev/install");
+                }}
+            />
+        );
+    };
+    openModal(modalProps => <Modal {...modalProps} />);
 }
 
 export default definePlugin({
@@ -196,13 +262,31 @@ export default definePlugin({
         }
     ],
 
+    // Denies support message sending to users on unsupported installs (NixOs or severely outdated Vesktop)
+    // All their issues are caused by being severely outdated, and the only solution is for them to update. Which they can't do because
+    // NixOs ships an ancient broken Vesktop version. "Unstable" is 3 versions behind, "Stable" is SEVEN versions behind.
+    // Until NixOs does something about this, NixOs users are banned from support.
+    // Because this is extreme noise we can't do ANYTHING about.
+
+    onBeforeMessageSend(channelId) {
+        if (!isSupportChannel(channelId) || canAccessSupport()) return;
+
+        if (IS_UNSUPPORTED_INSTALL) {
+            showUnsupportedBuildModal();
+
+            return { cancel: true };
+        }
+
+        if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+            showUnsupportedVesktopVersionModal(true);
+
+            return { cancel: true };
+        }
+    },
+
     flux: {
         async CHANNEL_SELECT({ channelId }) {
-            const isSupportChannel = channelId === SUPPORT_CHANNEL_ID || ChannelStore.getChannel(channelId)?.parent_id === SUPPORT_CATEGORY_ID;
-            if (!isSupportChannel) return;
-
-            const selfId = UserStore.getCurrentUser()?.id;
-            if (!selfId || isPluginDev(selfId)) return;
+            if (isContributor() || !isSupportChannel(channelId)) return;
 
             if (!IS_UPDATER_DISABLED) {
                 await checkForUpdatesOnce().catch(() => { });
@@ -219,13 +303,13 @@ export default definePlugin({
                             onCancel={() => openSettingsTabModal(UpdaterTab!)}
                         >
                             <div>
-                                <Forms.FormText>You are using an outdated version of Vencord! Chances are, your issue is already fixed.</Forms.FormText>
-                                <Forms.FormText className={Margins.top8}>
+                                <Paragraph>You are using an outdated version of Vencord! Chances are, your issue is already fixed.</Paragraph>
+                                <Paragraph className={Margins.top8}>
                                     Please first update before asking for support!
-                                </Forms.FormText>
-                                <Forms.FormText className={Margins.top8}>
+                                </Paragraph>
+                                <Paragraph className={Margins.top8}>
                                     If you know what you're doing or cannot update, you can dismiss this prompt.
-                                </Forms.FormText>
+                                </Paragraph>
                             </div>
                         </ConfirmModal>
                     ));
@@ -233,26 +317,15 @@ export default definePlugin({
                 }
             }
 
-            const roles = GuildMemberStore.getSelfMember(VENCORD_GUILD_ID)?.roles;
-            if (!roles || TrustedRolesIds.some(id => roles.includes(id))) return;
+            if (isTrustedMember()) return;
 
-            if (!IS_WEB && IS_UPDATER_DISABLED) {
-                openModal(props => (
-                    <ConfirmModal
-                        {...props}
-                        title="Hold on!"
-                        confirmText="OK"
-                        variant="primary"
-                    >
-                        <div>
-                            <Forms.FormText>You are using an externally updated Vencord version, which we do not provide support for!</Forms.FormText>
-                            <Forms.FormText className={Margins.top8}>
-                                Please either switch to an <Link href="https://vencord.dev/download">officially supported version of Vencord</Link>, or
-                                contact your package maintainer for support instead.
-                            </Forms.FormText>
-                        </div>
-                    </ConfirmModal>
-                ));
+            if (IS_UNSUPPORTED_INSTALL) {
+                showUnsupportedBuildModal();
+                return;
+            }
+
+            if (IS_UNSUPPORTED_VESKTOP_VERSION) {
+                showUnsupportedVesktopVersionModal(true);
                 return;
             }
 
@@ -264,6 +337,8 @@ export default definePlugin({
     },
 
     renderMessageAccessory(props) {
+        if (props.message.vencordEmbeddedBy || !canAccessSupport()) return null;
+
         const buttons = [] as JSX.Element[];
 
         const shouldAddUpdateButton =
@@ -278,16 +353,16 @@ export default definePlugin({
             buttons.push(
                 <Button
                     key="vc-update"
-                    color={Button.Colors.GREEN}
+                    variant="positive"
                     onClick={async () => {
                         try {
                             if (await forceUpdate())
-                                showToast("Success! Restarting...", Toasts.Type.SUCCESS);
+                                showToast({ text: "Success! Restarting...", variant: "success" });
                             else
-                                showToast("Already up to date!", Toasts.Type.MESSAGE);
+                                showToast({ text: "Already up to date!" });
                         } catch (e) {
                             new Logger(this.name).error("Error while updating:", e);
-                            showToast("Failed to update :(", Toasts.Type.FAILURE);
+                            showToast({ text: "Failed to update :(", variant: "critical" });
                         }
                     }}
                 >
@@ -301,39 +376,17 @@ export default definePlugin({
                 buttons.push(
                     <Button
                         key="vc-dbg"
-                        color={Button.Colors.PRIMARY}
+                        variant="secondary"
                         onClick={async () => sendMessage(props.channel.id, { content: await generateDebugInfoMessage() })}
                     >
                         Run /vencord-debug
                     </Button>,
                     <Button
                         key="vc-plg-list"
-                        color={Button.Colors.PRIMARY}
+                        variant="secondary"
                         onClick={async () => sendMessage(props.channel.id, { content: generatePluginList() })}
                     >
                         Run /vencord-plugins
-                    </Button>
-                );
-            }
-        }
-
-        if (props.channel.parent_id === KNOWN_ISSUES_CHANNEL_ID || (props.channel.parent_id === SUPPORT_CATEGORY_ID && props.message.author.id === VENBOT_USER_ID)) {
-            const match = CodeBlockRe.exec(props.message.content || props.message.embeds[0]?.rawDescription || "");
-            if (match) {
-                buttons.push(
-                    <Button
-                        key="vc-run-snippet"
-                        onClick={async () => {
-                            try {
-                                await AsyncFunction(match[1])();
-                                showToast("Success!", Toasts.Type.SUCCESS);
-                            } catch (e) {
-                                new Logger(this.name).error("Error while running snippet:", e);
-                                showToast("Failed to run snippet :(", Toasts.Type.FAILURE);
-                            }
-                        }}
-                    >
-                        Run Snippet
                     </Button>
                 );
             }
