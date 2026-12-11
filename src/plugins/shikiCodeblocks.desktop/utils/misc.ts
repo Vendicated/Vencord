@@ -24,7 +24,7 @@ import { filters, mapMangledModuleLazy } from "@webpack";
 
 export const cl = classNameFactory("vc-shiki-");
 
-export const arboriumLanguages = mapMangledModuleLazy('jldoctest:"julia"', {
+export const arboriumLanguages = mapMangledModuleLazy([String.raw`[a-z0-9_+\-.#]+$/,`, ".toLowerCase();"], {
     resolveLang: filters.byCode(/!\i.test\(/, ".toLowerCase();")
 });
 export const arboriumGrammars = mapMangledModuleLazy(".createSession();try{", {
