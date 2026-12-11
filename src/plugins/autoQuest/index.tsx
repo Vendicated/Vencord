@@ -8,11 +8,11 @@ import { showNotification } from "@api/Notifications";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Heading } from "@components/Heading";
-import { Devs } from "@utils/constants";
 import { Paragraph } from "@components/Paragraph";
+import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy, findStoreLazy } from "@webpack";
+import { findByCodeLazy, findByPropsLazy, findComponentByCodeLazy } from "@webpack";
 import { ChannelStore, FluxDispatcher, React, RestAPI, Tooltip } from "@webpack/common";
 
 const logger = new Logger("CompleteDiscordQuest");
@@ -510,7 +510,7 @@ async function completeQuest(quest: any) {
             if (!app?.name) throw new Error("Application details were not returned by Discord.");
 
             const exeName = app.executables?.find((x: any) => x.os === "win32")?.name?.replace(">", "")
-                ?? app.name.replace(/[\/\\:*?"<>|]/g, "");
+                ?? app.name.replace(/[/\\:*?"<>|]/g, "");
 
             const fakeGame = {
                 cmdLine: `C:\\Program Files\\${app.name}\\${exeName}`,
