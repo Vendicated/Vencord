@@ -19,7 +19,7 @@ index 7810c07..5fc0e81 100644
     /// Whether the tab is listed: Themes only while a theme plugin is on.
     pub(crate) fn shown(self) -> bool {
 +      if crate::vencord_bridge::active() {
-+         return matches!(self, Self::General | Self::Plugins);
++         return matches!(self, Self::General | Self::Plugins | Self::Updater);
 +      }
        self != Self::Themes || crate::looks::themes_shown()
     }

@@ -37,6 +37,7 @@ declare global {
     export var IS_USERSCRIPT: boolean;
     export var IS_STANDALONE: boolean;
     export var IS_UPDATER_DISABLED: boolean;
+    export var VENCORD_RELEASE_TAG: string;
     export var IS_DEV: boolean;
     export var IS_REPORTER: boolean;
     export var IS_ANTI_CRASH_TEST: boolean;

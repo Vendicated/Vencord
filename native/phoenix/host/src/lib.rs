@@ -10,6 +10,7 @@ use std::{
 };
 
 mod settings;
+mod updater;
 static INITIALIZED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 static ACCESS_SCREEN_OVERRIDE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -264,6 +265,7 @@ pub unsafe extern "system" fn phoenix_prepare_startup(module: *mut c_void) -> u3
         log("PhoenixSwitcher: local access screen unchanged by saved plugin setting");
     }
     log("startup barrier complete: native host and plugin registration ready");
+    updater::check();
     0
 }
 

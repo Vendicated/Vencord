@@ -146,15 +146,17 @@ pub fn render(out: *mut ui::RawAnyElement, _: *mut c_void, _: *mut c_void) -> bo
     let Some(mut page) = ui::v_stack(16.0) else {
         return false;
     };
-    let title = if ui::selected_tab() == ui::Tab::Plugins {
-        "Plugins"
-    } else {
-        "Vencord"
+    let title = match ui::selected_tab() {
+        ui::Tab::Plugins => "Plugins",
+        ui::Tab::Updater => "Updater",
+        _ => "Vencord",
     };
-    if let Some(heading) = ui::text_block(title, "Vencord for Phoenix · Development build") {
+    if let Some(heading) = ui::text_block(title, "Vencord for Phoenix · Early beta") {
         page = ui::push_div(page, heading);
     }
-    if ui::selected_tab() == ui::Tab::Plugins {
+    if ui::selected_tab() == ui::Tab::Updater {
+        page = super::updater::render(page);
+    } else if ui::selected_tab() == ui::Tab::Plugins {
         let Some(control) = ui::build_raw_switch(
             "vencord-phoenix-switcher",
             "PhoenixSwitcher",

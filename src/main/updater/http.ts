@@ -56,12 +56,14 @@ async function listUpdates() {
 }
 
 async function fetchUpdate() {
-    const data = await githubGet("/releases/latest");
+    const endpoint = VENCORD_RELEASE_TAG ? `/releases/tags/${encodeURIComponent(VENCORD_RELEASE_TAG)}` : "/releases/latest";
+    const data = await githubGet(endpoint);
 
     const hash = data.name.slice(data.name.lastIndexOf(" ") + 1);
     if (hash === gitHash)
         return false;
 
+    PendingUpdates = [];
     data.assets.forEach(({ name, browser_download_url }) => {
         if (VENCORD_FILES.some(s => name.startsWith(s))) {
             PendingUpdates.push([name, browser_download_url]);

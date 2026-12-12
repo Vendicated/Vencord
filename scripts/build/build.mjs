@@ -30,6 +30,7 @@ const defines = stringifyValues({
     IS_REPORTER,
     IS_ANTI_CRASH_TEST,
     IS_UPDATER_DISABLED,
+    VENCORD_RELEASE_TAG: process.env.VENCORD_RELEASE_TAG || "",
     IS_WEB: false,
     IS_EXTENSION: false,
     IS_USERSCRIPT: false,

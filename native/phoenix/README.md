@@ -13,7 +13,7 @@ The native client has a different UI and runtime. Existing JavaScript and React 
 | Settings | Native Vencord category and a PhoenixSwitcher control |
 | Plugin | PhoenixSwitcher, including local access-screen handling |
 | Existing Vencord plugins | Unsupported on Phoenix unless explicitly ported |
-| Updates | Unsupported client builds fall back to Discord's official launcher; new native builds need compatibility verification |
+| Updates | Native Updater tab and installer repair fetch the configured release; unsupported client builds require compatibility verification |
 | Other platforms | Not implemented in this beta |
 
 A user reported that the installed candidate works on their non-Nitro account. This is a single-account live result, not a complete account, messaging, voice, accessibility or regression test matrix.
@@ -66,6 +66,14 @@ If Phoenix is already installed, fully exit it and begin with the native build/i
 
 Only the client version and hash listed above are supported. A different installed version needs a compatibility update to this beta before native patching can proceed.
 
+## Install and update
+
+The testing fork provides a graphical installer; see its root beta guide for downloads. Choose **Phoenix** to install the native target. Reinstall / Repair downloads the latest compatible native bundle; Uninstall restores managed launch entries. The patcher closes and relaunches a running Phoenix client through its managed bootstrap.
+
+Native **Vencord Settings → Updater** checks for updates in the background and offers Check for Updates and Update and Restart. The installed CLI helper uses the same validated download/install path as the GUI. Native archives are staged before replacement, and failed downloads leave the existing bundle untouched. New Discord client versions still require matching compatibility metadata and verified native signatures.
+
+Source defaults remain the official Vencord repositories and latest release channel. Release builders can override repositories/channel with the installer's linker build options and the classic build's `VENCORD_REMOTE` / `VENCORD_RELEASE_TAG` settings. A configured fork never silently falls back to official binaries. Fork-specific workflows supply beta settings separately from reusable upstream code.
+
 ## Build the native beta and installer
 
 Use Windows x64 with Vencord's normal Node/pnpm dependencies, Rust 1.100.1 with the MSVC toolchain, and LLVM/libclang. The build currently defaults `LIBCLANG_PATH` to `C:\Program Files\LLVM\bin`; set it explicitly if LLVM is elsewhere. The first native build downloads the pinned Sunbird source and Cargo dependencies.
@@ -80,7 +88,7 @@ pnpm testPhoenixStartup
 cargo +1.100.1 test --profile dev-fast --manifest-path native/phoenix/Cargo.toml
 ```
 
-The paired `Vencord/Installer` branch is also required. Build its CLI and copy the result to this checkout's `dist/Installer/VencordInstallerPhoenixCli.exe`. Ensure Phoenix has already been installed through the account-specific steps above and that Discord is fully closed. Then run:
+The paired `Vencord/Installer` branch is also required. Build its CLI with `build-phoenix.ps1` (passing repository/channel options for a custom release) and copy the result to this checkout's `dist/Installer/VencordInstallerPhoenixCli.exe`. Ensure Phoenix has already been installed through the account-specific steps above and that Discord is fully closed. Then run:
 
 ```powershell
 pnpm injectPhoenix
@@ -94,4 +102,4 @@ To remove the managed installation:
 pnpm uninjectPhoenix
 ```
 
-The native port uses the [Sunbird](https://github.com/sunbird-tools/sunbird) runtime's settings and access-screen routines. See [third-party notices](THIRD_PARTY_NOTICES.md). Native source, packaging, licensing and the plugin format need maintainer review before this can become an upstream feature.
+The native port uses the [Sunbird](https://github.com/sunbird-tools/sunbird) runtime's settings and access-screen routines. See [third-party notices](THIRD_PARTY_NOTICES.md). Native source, packaging, licensing and the plugin format still need maintainer review before this can become an upstream feature.

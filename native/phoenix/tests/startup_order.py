@@ -1,5 +1,7 @@
 """Check the production bootstrap with an owned, isolated client and host."""
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -79,3 +81,29 @@ assert failure.returncode != 0, "Startup failure was ignored"
 assert "42" in failure.stderr, failure.stderr
 assert not (native / "result.txt").exists(), "Client main ran after startup failed"
 print("PASS: failed plugin initialization prevented the owned client entering main")
+
+custom_root = root / "custom/Discord"
+custom_native = custom_root / "phoenix-2.0.101321"
+custom_native.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(native / "Discord.exe", custom_native / "Discord.exe")
+(custom_root / "install-state").mkdir(exist_ok=True)
+(custom_root / "launcher_settings.toml").write_text('distribution = "phoenix"\n')
+(custom_root / "install-state/phoenix.toml").write_text('next = "2.0.101321"\n')
+for name in ["result.txt", "plugin-ready.txt"]:
+    (custom_native / name).unlink(missing_ok=True)
+config = {
+    "discordRoot": str(custom_root.resolve()),
+    "version": "2.0.101321",
+    "exeSha256": hashlib.sha256((custom_native / "Discord.exe").read_bytes()).hexdigest(),
+}
+(bundle / "launch.json").write_text(json.dumps(config))
+custom = subprocess.run(
+    [str(bundle / "phoenix_mod_loader.exe"), "--installed"],
+    env=env, text=True, capture_output=True, timeout=20,
+)
+assert custom.returncode == 0, custom.stderr
+deadline = time.monotonic() + 5
+while not (custom_native / "result.txt").exists() and time.monotonic() < deadline:
+    time.sleep(.02)
+assert (custom_native / "result.txt").read_text() == "plugin-ready-before-main"
+print("PASS: managed startup honors a custom installed Phoenix location")

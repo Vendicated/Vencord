@@ -89,6 +89,29 @@ fn official_launch(config: &serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
+fn target_executable(config: Option<&serde_json::Value>) -> Result<PathBuf, String> {
+    if let Some(config) = config {
+        let root = config["discordRoot"]
+            .as_str()
+            .ok_or("Missing Phoenix installation path")?;
+        let version = config["version"]
+            .as_str()
+            .ok_or("Missing supported Phoenix version")?;
+        if version.is_empty()
+            || !version
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        {
+            return Err("Invalid supported Phoenix version".into());
+        }
+        return Ok(PathBuf::from(root).join(format!("phoenix-{version}/Discord.exe")));
+    }
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?)
+            .join("Discord/phoenix-2.0.101321/Discord.exe"),
+    )
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
@@ -397,9 +420,12 @@ fn run() -> Result<(), String> {
     if !launching && (args.len() != 3 || !["--check", "--load"].contains(&args[1].as_str())) {
         return Err("Usage: phoenix_mod_loader --launch | (--check|--load) <Phoenix PID>".into());
     }
-    // This proof targets only the exact installed Phoenix build inspected for this project.
-    let expected = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?)
-        .join("Discord/phoenix-2.0.101321/Discord.exe")
+    let config = if installed {
+        Some(managed_config()?)
+    } else {
+        None
+    };
+    let expected = target_executable(config.as_ref())?
         .canonicalize()
         .map_err(|e| e.to_string())?;
     let mut launched = if launching {
@@ -438,7 +464,9 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name("phoenix_mod_host.dll");
     if !dll.is_file() {
-        return Err("Build phoenix_mod_host.dll alongside this loader first".into());
+        return Err(
+            "Phoenix native files are missing. Reinstall or repair Vencord for Phoenix.".into(),
+        );
     }
     println!("Verified Phoenix PID={pid}, host={}", dll.display());
     if args[1] == "--check" {
