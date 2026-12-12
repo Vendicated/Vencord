@@ -58,7 +58,18 @@ jobs:
               run: |
                   $PSNativeCommandUseErrorActionPreference = $true
                   New-Item -ItemType Directory -Force dist/Installer | Out-Null
-                  Invoke-WebRequest 'https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer/releases/download/phoenix-beta/VencordInstallerCli.exe' -OutFile dist/Installer/VencordInstallerCli.exe
+                  $deadline = [DateTime]::UtcNow.AddMinutes(10)
+                  $ready = $false
+                  do {
+                    try {
+                      $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                      Invoke-WebRequest "https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer/releases/download/phoenix-beta/VencordInstallerCli.exe?setup=$stamp" -OutFile dist/Installer/VencordInstallerCli.exe
+                      $configuration = ./dist/Installer/VencordInstallerCli.exe --release-info | ConvertFrom-Json
+                      $ready = $configuration.phoenixSetupProtocol -eq 1
+                    } catch { Write-Host "Waiting for the paired setup installer release." }
+                    if (-not $ready) { Start-Sleep -Seconds 10 }
+                  } while (-not $ready -and [DateTime]::UtcNow -lt $deadline)
+                  if (-not $ready) { throw 'The paired installer did not publish setup protocol 1 in time' }
                   node scripts/phoenix/package.mjs --installer-cli dist/Installer/VencordInstallerCli.exe --client-repository $env:GITHUB_REPOSITORY --installer-repository Swagi-REDACTED/Vencord-Phoenix-Installer --channel phoenix-beta
             - name: Publish testing build
               shell: pwsh
