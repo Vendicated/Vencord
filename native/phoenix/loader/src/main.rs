@@ -383,8 +383,45 @@ fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
     value.encode_wide().chain(Some(0)).collect()
 }
 
+fn wait_for_restart(pid: u32, expected: &std::path::Path, timeout: u32) -> Result<(), String> {
+    let process = unsafe { OpenProcess(0x00101000, 0, pid) };
+    if process.is_null() {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(87) {
+            return Ok(());
+        }
+        return Err(error.to_string());
+    }
+    let process = Handle(process);
+    let mut path = vec![0u16; 32768];
+    let mut len = path.len() as u32;
+    if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) } == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let actual = PathBuf::from(String::from_utf16_lossy(&path[..len as usize]))
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if actual != expected.canonicalize().map_err(|e| e.to_string())? {
+        return Err("Restart process does not match the configured Phoenix executable.".into());
+    }
+    match unsafe { WaitForSingleObject(process.0, timeout) } {
+        0 => Ok(()),
+        258 => Err("Phoenix is still running; close it before restarting.".into()),
+        _ => Err(std::io::Error::last_os_error().to_string()),
+    }
+}
+
 fn run() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "--restart-installed") {
+        if args.len() != 3 {
+            return Err("Restart requires the previous Phoenix PID.".into());
+        }
+        let pid = args[2].parse::<u32>().map_err(|_| "Invalid restart PID")?;
+        let config = managed_config()?;
+        wait_for_restart(pid, &target_executable(Some(&config))?, 30000)?;
+        args = vec![args[0].clone(), "--installed".into()];
+    }
     if args.get(1).is_some_and(|arg| arg == "--inspect-installed") {
         let config = managed_config()?;
         println!(
@@ -546,7 +583,10 @@ fn run() -> Result<(), String> {
 
 fn main() {
     let result = run();
-    if std::env::args().nth(1).as_deref() == Some("--installed") {
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--installed" | "--restart-installed")
+    ) {
         bootstrap_log(&format!("launch result: {result:?}"));
     }
     if let Err(error) = result {
@@ -591,6 +631,26 @@ mod managed_tests {
             serde_json::json!({"discordRoot":root,"version":"2.0.101321","exeSha256":hash});
         (root, config)
     }
+    #[test]
+    fn restart_wait_is_bounded_and_does_not_stop_a_running_client() {
+        use std::os::windows::process::CommandExt;
+        let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let mut child = std::process::Command::new(&exe)
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 10"])
+            .creation_flags(0x08000000)
+            .spawn()
+            .unwrap();
+        let result = wait_for_restart(child.id(), &exe, 100);
+        let still_running = child.try_wait().unwrap().is_none();
+        let rejected = wait_for_restart(child.id(), &std::env::current_exe().unwrap(), 100);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(result.unwrap_err().contains("still running"));
+        assert!(still_running);
+        assert!(rejected.unwrap_err().contains("does not match"));
+    }
+
     #[test]
     fn matching_native_build_is_selected() {
         let (_, config) = fixture("native");

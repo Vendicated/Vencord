@@ -18,6 +18,8 @@ struct Control {
     stop: Lifecycle,
 }
 static CONTROL: OnceLock<Control> = OnceLock::new();
+static DATA: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
+static STARTED_ENABLED: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STATUS: Mutex<String> = Mutex::new(String::new());
 static CHANGE: Mutex<()> = Mutex::new(());
@@ -37,16 +39,16 @@ fn config_path() -> PathBuf {
 
 pub fn register(start: Lifecycle, stop: Lifecycle) -> Result<(), String> {
     let path = config_path();
-    let enabled = if path.exists() {
-        let config: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-        config["plugins"]["PhoenixSwitcher"]["enabled"]
-            .as_bool()
-            .ok_or("Invalid PhoenixSwitcher enabled setting")?
+    let data = if path.exists() {
+        super::preferences::read(&path)?
     } else {
-        true
+        super::preferences::normalize(serde_json::json!({}))?
     };
+    let enabled = data["plugins"]["PhoenixSwitcher"]["enabled"]
+        .as_bool()
+        .unwrap_or(true);
+    DATA.set(Mutex::new(data))
+        .map_err(|_| "Settings already registered")?;
     if CONTROL.get().is_some() {
         return Err("Plugin control already registered".into());
     }
@@ -56,6 +58,7 @@ pub fn register(start: Lifecycle, stop: Lifecycle) -> Result<(), String> {
             return Err(format!("Plugin start failed: {result}"));
         }
     }
+    STARTED_ENABLED.store(enabled, Ordering::Release);
     ENABLED.store(enabled, Ordering::Release);
     CONTROL
         .set(Control { start, stop })
@@ -71,46 +74,75 @@ pub fn ready() -> bool {
     CONTROL.get().is_some()
 }
 
-fn save(enabled: bool) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
-    }
-    let path = config_path();
-    std::fs::create_dir_all(home()).map_err(|e| e.to_string())?;
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let value = serde_json::json!({"plugins":{"PhoenixSwitcher":{"enabled":enabled}}});
-    std::fs::write(
-        &temp,
-        serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    let wide = |p: &std::path::Path| {
-        p.as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect::<Vec<_>>()
-    };
-    if unsafe { MoveFileExW(wide(&temp).as_ptr(), wide(&path).as_ptr(), 1 | 8) } == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
+pub fn config() -> serde_json::Value {
+    DATA.get()
+        .map(|value| value.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        .unwrap_or_else(|| {
+            super::preferences::normalize(serde_json::json!({})).expect("default settings")
+        })
+}
+
+pub fn flag(section: &str, key: &str) -> bool {
+    config()[section][key].as_bool().unwrap_or(false)
+}
+
+pub fn change(section: &str, key: &str, value: serde_json::Value) -> Result<(), String> {
+    let _guard = CHANGE.lock().map_err(|_| "Settings lock poisoned")?;
+    let mut data = config();
+    data[section][key] = value;
+    commit(data)
+}
+
+pub fn set_favorite(favorite: bool) -> Result<(), String> {
+    let _guard = CHANGE.lock().map_err(|_| "Settings lock poisoned")?;
+    let mut data = config();
+    data["plugins"]["PhoenixSwitcher"]["isFavorite"] = serde_json::json!(favorite);
+    commit(data)
+}
+
+fn commit(data: serde_json::Value) -> Result<(), String> {
+    let data = super::preferences::normalize(data)?;
+    super::preferences::write(&config_path(), data.clone())?;
+    *DATA
+        .get()
+        .ok_or("Settings not ready")?
+        .lock()
+        .map_err(|_| "Settings lock poisoned")? = data;
+    super::settings_ui::apply_preferences();
+    Ok(())
+}
+
+pub fn restore(path: &std::path::Path) -> Result<(), String> {
+    let data = super::preferences::read(path)?;
+    let _guard = CHANGE.lock().map_err(|_| "Settings lock poisoned")?;
+    let previous = config();
+    let on = data["plugins"]["PhoenixSwitcher"]["enabled"]
+        .as_bool()
+        .unwrap_or(true);
+    super::preferences::write(&home().join("backups/before-last-restore.json"), previous)?;
+    change_plugin(on, data)?;
     Ok(())
 }
 
 pub fn set_enabled(on: bool) -> Result<(), String> {
     let _guard = CHANGE.lock().map_err(|_| "Plugin control lock poisoned")?;
+    let mut data = config();
+    data["plugins"]["PhoenixSwitcher"]["enabled"] = serde_json::json!(on);
+    change_plugin(on, data)
+}
+
+fn change_plugin(on: bool, data: serde_json::Value) -> Result<(), String> {
     let control = CONTROL.get().ok_or("Plugin control not ready")?;
     let previous = enabled();
     if on == previous {
-        return Ok(());
+        return commit(data);
     }
     let action = if on { control.start } else { control.stop };
     let result = unsafe { action(super::plugin_log) };
     if result != 0 {
         return Err(format!("Plugin lifecycle failed: {result}"));
     }
-    if let Err(error) = save(on) {
+    if let Err(error) = commit(data) {
         let rollback = if previous {
             control.start
         } else {
@@ -142,55 +174,78 @@ unsafe fn switch_changed(_: *const u64, checked: u8, _: *mut c_void, _: *mut c_v
     });
 }
 
-pub fn render(out: *mut ui::RawAnyElement, _: *mut c_void, _: *mut c_void) -> bool {
-    let Some(mut page) = ui::v_stack(16.0) else {
-        return false;
-    };
-    let title = match ui::selected_tab() {
-        ui::Tab::Plugins => "Plugins",
-        ui::Tab::Updater => "Updater",
-        _ => "Vencord",
-    };
-    if let Some(heading) = ui::text_block(title, "Vencord for Phoenix · Early beta") {
-        page = ui::push_div(page, heading);
+pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void) -> bool {
+    ui::with_app(app, || super::settings_ui::render(out, window, app))
+}
+
+pub fn plugin_switch() -> Option<ui::RawDiv> {
+    ui::build_raw_switch(
+        "vencord-phoenix-switcher",
+        "PhoenixSwitcher",
+        Some(
+            "Shows Phoenix switch controls in classic Discord and provides native startup support. Requires a restart.",
+        ),
+        enabled(),
+        &raw const SWITCH,
+        0,
+    )
+}
+
+pub fn status() -> String {
+    STATUS.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+pub fn needs_restart() -> bool {
+    enabled() != STARTED_ENABLED.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    unsafe extern "system" fn lifecycle(_: extern "system" fn(*const c_char)) -> u32 {
+        0
     }
-    if ui::selected_tab() == ui::Tab::Updater {
-        page = super::updater::render(page);
-    } else if ui::selected_tab() == ui::Tab::Plugins {
-        let Some(control) = ui::build_raw_switch(
-            "vencord-phoenix-switcher",
-            "PhoenixSwitcher",
-            Some(
-                "Handles the local Phoenix access screen. Changes take effect after restarting Discord.",
-            ),
-            enabled(),
-            &raw const SWITCH,
-            0,
-        ) else {
-            return false;
-        };
-        page = ui::push_div(page, control);
-    } else {
-        if let Some(info) = ui::text_block(
-            "Plugin support",
-            "Only plugins with a Phoenix implementation can run here. Manage them in Plugins.",
-        ) {
-            page = ui::push_div(page, info);
+    #[test]
+    fn plugin_changes_preserve_preferences_and_invalid_restore_keeps_the_live_config() {
+        let _guard = crate::TEST_HOME.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!(
+            "vencord-native-settings-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        unsafe {
+            std::env::set_var("VENCORD_PHOENIX_TEST_HOME", &root);
         }
-        if let Some(about) = ui::text_block(
-            "About",
-            "Native settings bridge based on Sunbird, licensed under EUPL-1.2.",
-        ) {
-            page = ui::push_div(page, about);
+        super::super::preferences::write(&root.join("native-settings.json"), serde_json::json!({"plugins":{"PhoenixSwitcher":{"enabled":true,"extra":42}},"future":{"kept":true}})).unwrap();
+        register(lifecycle, lifecycle).unwrap();
+        change("updates", "notify", serde_json::json!(false)).unwrap();
+        set_favorite(true).unwrap();
+        set_enabled(false).unwrap();
+        let saved = super::super::preferences::read(&root.join("native-settings.json")).unwrap();
+        assert_eq!(saved["updates"]["notify"], false);
+        assert_eq!(saved["plugins"]["PhoenixSwitcher"]["enabled"], false);
+        assert_eq!(saved["plugins"]["PhoenixSwitcher"]["isFavorite"], true);
+        assert_eq!(saved["plugins"]["PhoenixSwitcher"]["extra"], 42);
+        assert_eq!(saved["future"]["kept"], true);
+        assert!(needs_restart());
+        let bad = root.join("invalid.json");
+        std::fs::write(&bad, "[]").unwrap();
+        assert!(restore(&bad).is_err());
+        assert_eq!(config(), saved);
+        assert!(!enabled());
+        let good = root.join("good.json");
+        super::super::preferences::write(&good,serde_json::json!({"plugins":{"PhoenixSwitcher":{"enabled":true}},"notifications":{"position":"top-right"}})).unwrap();
+        restore(&good).unwrap();
+        assert!(enabled());
+        assert!(!needs_restart());
+        assert_eq!(
+            super::super::preferences::read(&root.join("backups/before-last-restore.json"))
+                .unwrap(),
+            saved
+        );
+        unsafe {
+            std::env::remove_var("VENCORD_PHOENIX_TEST_HOME");
         }
+        std::fs::remove_dir_all(root).unwrap();
     }
-    if let Ok(status) = STATUS.lock() {
-        if !status.is_empty() {
-            if let Some(error) = ui::text_block("Plugin change failed", &status) {
-                page = ui::push_div(page, error);
-            }
-        }
-    }
-    ui::write_any(page, out);
-    true
 }

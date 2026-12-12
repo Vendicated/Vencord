@@ -10,7 +10,7 @@ The native client has a different UI and runtime. Existing JavaScript and React 
 | --- | --- |
 | Client | Discord Phoenix 2.0.101321, Windows x64, exact executable hash |
 | Startup | Managed bootstrap before the client main thread resumes |
-| Settings | Native Vencord category and a PhoenixSwitcher control |
+| Settings | Native donation card, quick actions, notification preferences/history, backup/restore and plugin management |
 | Plugin | PhoenixSwitcher, including local access-screen handling |
 | Existing Vencord plugins | Unsupported on Phoenix unless explicitly ported |
 | Updates | Native Updater tab and installer repair fetch the configured release; unsupported client builds require compatibility verification |
@@ -80,7 +80,21 @@ The testing fork provides a graphical installer; see its root beta guide for dow
 
 Native **Vencord Settings → Updater** checks for updates in the background and offers Check for Updates and Update and Restart. The installed CLI helper uses the same validated download/install path as the GUI. Native archives are staged before replacement, and failed downloads leave the existing bundle untouched. New Discord client versions still require matching compatibility metadata and verified native signatures.
 
-At each managed startup, a compatible available update also raises a permanent native card in the bottom-right corner, after the window starts drawing and a ten-second settling delay. It offers **Update and Restart**, supports dismissal, and appears at most once per process session. It uses the pinned runtime's in-app notification overlay; it does not enable the runtime's own catalog or updater. If the overlay is unavailable, the update remains accessible from the Updater page and the limitation is logged.
+By default, at each managed startup, a compatible available update also raises a permanent native card in the bottom-right corner, after the window starts drawing and a ten-second settling delay. It offers **Update and Restart**, supports dismissal, and appears at most once per process session. It uses the pinned runtime's in-app notification overlay; it does not enable the runtime's own catalog or updater. If the overlay is unavailable, the update remains accessible from the Updater page and the limitation is logged.
+
+Update checks have a 60-second deadline and a **Cancel Check** button. A timed-out, cancelled or invalid helper response returns to an error state with **Check for Updates** available. The read-only check helper is stopped on cancellation/timeout; update installation is not cancelled by that control. Logs include the helper PID and elapsed time. A historical check-start without a matching result exposed the previous unbounded process wait; the underlying reason that helper stalled was not recovered.
+
+## Native settings parity
+
+The General page contains the upstream donation sticker and Donate link (donations go to upstream Vencord), quick actions for the settings/log folders, source, relaunch and notification history, plus native notification position, timeout, test and history-limit controls. Update cards remain persistent. Image animation depends on the native image renderer; using the original animated asset does not establish live animation parity.
+
+The Updater page exposes startup checks, update-notification preference, repository/channel, release notes, version results, cancellation and manual Update and Restart. Checks and notifications default on. Unlike classic Vencord's background download option, a native update closes/restarts the client and remains an explicit action.
+
+Plugins has native search, enabled/disabled/favorites filters, persistent favorites, details with author/license/source, and a restart-required card. Only installed native implementations appear; PhoenixSwitcher is still the sole supported plugin.
+
+Settings export writes a native JSON backup and reveals it in Explorer. Import takes a native backup path, validates it before applying it, and saves the prior settings to `backups/before-last-restore.json`. Existing plugin preferences and unknown fields survive ordinary setting changes. Classic and native settings remain separate. Notification history is capped at 200 entries; 0 disables and clears it.
+
+QuickCSS and React DevTools use the web/Electron runtime and are not native features. Electron window switches, analytics blocking, donor/contributor account perks and desktop-notification style need separate native implementations; they are not represented by inactive switches. The settings bridge does not enable Sunbird's plugin catalog, themes or independent updater.
 
 Source defaults remain the official Vencord repositories and latest release channel. Release builders can override repositories/channel with the installer's linker build options and the classic build's `VENCORD_REMOTE` / `VENCORD_RELEASE_TAG` settings. A configured fork never silently falls back to official binaries. Fork-specific workflows supply beta settings separately from reusable upstream code.
 

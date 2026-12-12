@@ -46,6 +46,34 @@ index c41e24a..2025a29 100644
  #[cfg(any(x86_desktop, target_os = "macos"))]
  mod gpui_shortcuts;
  mod gpui_font;
+diff --git a/crates/runtime-desktop/src/notices.rs b/crates/runtime-desktop/src/notices.rs
+index a658dac..b5a643f 100644
+--- a/crates/runtime-desktop/src/notices.rs
++++ b/crates/runtime-desktop/src/notices.rs
+@@ -128,6 +128,14 @@ struct Shown {
+    until:  Option<Instant>,
+ }
+ 
++static AT_TOP: AtomicBool = AtomicBool::new(false);
++
++/// Select the vertical edge without changing an active notice or its timeout.
++pub fn at_top(top: bool) {
++   AT_TOP.store(top, Ordering::Release);
++   crate::modal::refresh_overlays();
++}
++
+ static READY: AtomicBool = AtomicBool::new(false);
+ static SHOWN: Mutex<Vec<Shown>> = Mutex::new(Vec::new());
+ /// Wakes [`expire`] when a banner starts counting down.
+@@ -551,7 +559,7 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+    gpui::style_div(&mut stack, |s| {
+       s.set(s.at.position, POSITION_ABSOLUTE);
+       s.length(s.at.inset[1], gpui_px(MARGIN));
+-      s.length(s.at.inset[2], gpui_px(MARGIN));
++      s.length(s.at.inset[if AT_TOP.load(Ordering::Acquire) { 0 } else { 2 }], gpui_px(MARGIN));
+       s.length(s.at.size[0], gpui_px(width));
+    });
+    // A press on a banner stays on it: under Settings lies its backdrop, which
 diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
 index ac70d53..c76076b 100644
 --- a/crates/runtime-desktop/src/settings.rs
@@ -76,10 +104,10 @@ index ac70d53..c76076b 100644
        // SAFETY: the native constructor fills an entry-sized slot from static
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..7b4307b
+index 0000000..2cb7e3b
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,90 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -88,7 +116,10 @@ index 0000000..7b4307b
 +pub use crate::gpui::{
 +   BtnSize, BtnVariant, RawAnyElement, RawDiv, RcFnVtbl, Tab, build_raw_button,
 +   build_raw_switch, push_div, push_raw_button, selected_tab, text_block, v_stack, write_any,
++   argb_to_hsla, gpui_px, h_row, image_any, native_select, push_any, style_div, with_app, shared_str, SharedString,
 +};
++pub use crate::modal::{ModalButton, ModalSection, PageModalSpec, Prompt, open_page, open_prompt, search_field};
++pub use phoenix_ui_desktop::open_url;
 +pub use crate::notices::{Notice, NoticeAction, dismiss as dismiss_notice, show as show_notice};
 +
 +pub type Render = fn(*mut RawAnyElement, *mut c_void, *mut c_void) -> bool;
@@ -113,6 +144,7 @@ index 0000000..7b4307b
 +   #[cfg(any(x86_desktop, target_os = "macos"))]
 +   crate::redraw::install(&image, &ix);
 +   crate::settings::install(&image, &ix);
++   crate::gpui::locate_img(&ix);
 +   crate::modal::install(&image, &ix);
 +   crate::located::save();
 +   if !crate::settings::hooked() || !crate::settings::has_sidebar_pages() {
@@ -138,4 +170,31 @@ index 0000000..7b4307b
 +   let result = crate::open_access_gate(&image, &ix);
 +   crate::located::save();
 +   result
++}
++
++/// A settings card styled with the current native palette, or a supplied accent.
++pub fn settings_card(accent: Option<u32>) -> Option<RawDiv> {
++   let mut card = v_stack(12.0)?;
++   let pal = crate::mana_theme::sunbird_palette();
++   style_div(&mut card, |s| {
++      s.lengths(&s.at.padding, gpui_px(16.0));
++      s.lengths(&s.at.corner_radii, gpui_px(8.0));
++      s.lengths(&s.at.border_widths, gpui_px(1.0));
++      s.hsla(s.at.border_color, crate::mana_theme::color_to_hsla(pal.border, None));
++      s.solid_background(accent.map_or_else(|| crate::mana_theme::color_to_hsla(pal.bg_code, None), argb_to_hsla));
++   });
++   Some(card)
++}
++
++/// Change the anchor of Vencord's in-app notification stack.
++pub fn notifications_at_top(top: bool) { crate::notices::at_top(top); }
++
++/// Keep the native settings content within the same width as the host pages.
++pub fn settings_page() -> Option<RawDiv> {
++   let mut page = v_stack(16.0)?;
++   style_div(&mut page, |s| {
++      s.length(s.at.size[0], crate::gpui::W_FULL);
++      s.length(s.at.max_size[0], gpui_px(760.0));
++   });
++   Some(page)
 +}

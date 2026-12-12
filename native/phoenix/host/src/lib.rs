@@ -9,7 +9,12 @@ use std::{
     path::PathBuf,
 };
 
+mod preferences;
 mod settings;
+mod settings_ui;
+mod notifications;
+#[cfg(test)]
+static TEST_HOME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod updater;
 static INITIALIZED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 static ACCESS_SCREEN_OVERRIDE: std::sync::atomic::AtomicBool =
@@ -265,7 +270,8 @@ pub unsafe extern "system" fn phoenix_prepare_startup(module: *mut c_void) -> u3
         log("PhoenixSwitcher: local access screen unchanged by saved plugin setting");
     }
     log("startup barrier complete: native host and plugin registration ready");
-    updater::check();
+    settings_ui::apply_preferences();
+    if settings::flag("updates", "checkOnStartup") { updater::check(); }
     0
 }
 
