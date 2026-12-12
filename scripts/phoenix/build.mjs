@@ -56,9 +56,11 @@ for (const name of ["winmm.dll", "phoenix_mod_host.dll", "phoenix_mod_loader.exe
 await copyFile(join(target, "plugin-build/release/phoenix_switcher_test.dll"), join(dist, "phoenix_switcher_test.dll"));
 await copyFile(join(plugin, "plugin.json"), join(dist, "plugin.json"));
 await copyFile(join(vendor, "LICENSE"), join(dist, "SUNBIRD-LICENSE.txt"));
+await copyFile(join(native, "THIRD_PARTY_NOTICES.md"), join(dist, "THIRD-PARTY-NOTICES.txt"));
+await copyFile(join(repo, "LICENSE"), join(dist, "LICENSE.txt"));
 const files = {};
 for (const name of ["winmm.dll", "phoenix_mod_loader.exe", "phoenix_mod_host.dll", "phoenix_switcher_test.dll", "plugin.json"]) files[name] = createHash("sha256").update(await readFile(join(dist, name))).digest("hex");
 const buildRevision = run("git", ["rev-parse", "--short", "HEAD"], repo, true);
-files["SUNBIRD-LICENSE.txt"] = createHash("sha256").update(await readFile(join(dist, "SUNBIRD-LICENSE.txt"))).digest("hex");
+for (const name of ["SUNBIRD-LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "LICENSE.txt"]) files[name] = createHash("sha256").update(await readFile(join(dist, name))).digest("hex");
 await writeFile(join(dist, "build.json"), JSON.stringify({ schemaVersion: 1, revision: buildRevision, version: "2.0.101321", exeSha256: "fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1bc", files }, null, 2));
 console.log(`Built Phoenix target: ${dist}`);
