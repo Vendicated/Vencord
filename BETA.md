@@ -52,11 +52,13 @@ A changed or unsupported Discord Phoenix executable still requires a compatibili
 
 ## Native settings
 
-The Vencord page includes the upstream donation card, quick actions, native notification controls and history, and settings export/import. Donations go to upstream Vencord. Plugins now offers search, All/Enabled/Disabled/Favorites filters, saved favorites, plugin details and restart prompts. Only PhoenixSwitcher is supported; the settings pass does not port other plugins.
+The Vencord page follows the upstream donation banner and grouped quick actions. Notification preferences open in their own dialog. Plugins offers search, status/tag filters, favorites and details in compact cards. Only PhoenixSwitcher is supported.
 
-Export Settings saves a native backup and shows it in Explorer. Import Settings asks for that backup file's path; invalid files are rejected before applying changes. The previous settings are retained under `backups/before-last-restore.json`. Settings for classic Vencord remain separate.
+**Backup & Restore** has its own sidebar page with native Import/Export file dialogs. Backups use Vencord's `{ settings, quickCss }` format and preserve classic CSS, theme links and plugin settings; those classic assets are not applied to Phoenix. Native settings live in the export's Phoenix section. The previous settings are kept under `backups/before-last-restore.json`.
 
-Web/Electron-only controls such as QuickCSS and React DevTools are absent. Other features requiring native hooks remain outside this beta; see the [settings parity notes](native/phoenix/README.md#native-settings-parity).
+**Cloud** provides the existing backend protocol, manual transfer, device sync rules and cloud reset actions. Enable it only when you want to connect. The browser handles Discord OAuth; return to **Complete Authorization** and enter the cloud backend's returned secret in the secure native dialog. It does not need your Discord password or Discord token. Cloud credentials remain protected on this device and are excluded from backups. See [native settings and Cloud details](native/phoenix/README.md#native-settings-parity) for remaining native-flow differences.
+
+Themes are deferred to the next phase. This pass does not add theme support or port other plugins.
 
 ## Uninstall
 
