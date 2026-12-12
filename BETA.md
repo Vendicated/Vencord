@@ -44,11 +44,19 @@ If Phoenix is already installed, select **Phoenix** in the beta installer and ch
 
 Inside Phoenix, open **Settings → Vencord Settings → Updater**. Use **Check for Updates**, then **Update and Restart** when an update is available. The update helper downloads and validates the compatible native release before closing Phoenix. Failed downloads preserve the existing installation.
 
-Phoenix also checks the configured release channel at each managed Vencord startup. When a compatible update is available, a persistent card appears in the bottom-right corner after the client has started. It offers **Update and Restart** and can be dismissed. The card appears at most once per session; updates are installed only when requested. Unsupported client builds and failed checks do not offer an install button.
+By default, Phoenix also checks the configured release channel at each managed Vencord startup. Startup checks and update cards can be toggled on the Updater page. Checks time out after 60 seconds; **Cancel Check** stops a stuck check and restores the retry button without restarting Phoenix. When a compatible update is available, a persistent card appears in the selected notification corner (bottom-right by default) after the client has started. It offers **Update and Restart** and can be dismissed. The card appears at most once per session; updates are installed only when requested. Unsupported client builds and failed checks do not offer an install button.
 
 The graphical installer's **Reinstall / Repair** action also downloads the latest compatible build. Installer self-updates use the companion fork's release channel. Classic Vencord builds use this fork's configured beta channel as well.
 
 A changed or unsupported Discord Phoenix executable still requires a compatibility update to this port. The mod will not apply signatures from a different supported build automatically. Other plugins remain unsupported in Phoenix until ported and tested.
+
+## Native settings
+
+The Vencord page includes the upstream donation card, quick actions, native notification controls and history, and settings export/import. Donations go to upstream Vencord. Plugins now offers search, All/Enabled/Disabled/Favorites filters, saved favorites, plugin details and restart prompts. Only PhoenixSwitcher is supported; the settings pass does not port other plugins.
+
+Export Settings saves a native backup and shows it in Explorer. Import Settings asks for that backup file's path; invalid files are rejected before applying changes. The previous settings are retained under `backups/before-last-restore.json`. Settings for classic Vencord remain separate.
+
+Web/Electron-only controls such as QuickCSS and React DevTools are absent. Other features requiring native hooks remain outside this beta; see the [settings parity notes](native/phoenix/README.md#native-settings-parity).
 
 ## Uninstall
 
