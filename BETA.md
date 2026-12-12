@@ -10,6 +10,22 @@ The installer offers the usual Install, Reinstall / Repair, and Uninstall action
 
 ## First use on a non-Nitro account
 
+Select your normal **Discord** installation and choose **Unlock Phoenix** in the beta installer. It installs/enables PhoenixSwitcher in classic Discord when needed, downloads Phoenix through Discord's updater, selects Phoenix for that same Discord installation, installs the compatible native patch, and launches it. If Phoenix is already installed, it skips the classic download stage.
+
+Normal Discord shortcuts and existing startup entries then launch the managed Phoenix installation. This does not create a separate Discord root. Discord may close and reopen during setup. Progress and **Cancel Setup** are shown in the installer; cancellation finishes the current operation before cleanup.
+
+The equivalent CLI command is:
+
+```powershell
+.\VencordInstallerCli.exe --unlock-phoenix
+```
+
+For a custom Discord Stable directory, add `--location "C:\path\to\Discord"`. Automatic setup currently supports Windows x64 and the verified native build only. If Discord downloads a newer unsupported Phoenix executable, the patcher refuses it and reports the compatibility issue.
+
+### Manual fallback
+
+If automatic setup is unavailable in your Discord host, use this order:
+
 1. In the beta installer, select your normal **Discord** installation and choose **Install**. This installs the classic Vencord build from this fork.
 2. Open classic Discord, enable **PhoenixSwitcher** in Vencord's plugin settings, and restart when prompted.
 3. Use **Switch to Phoenix** to download/install Phoenix. This step must finish before Phoenix can be patched.
@@ -21,6 +37,8 @@ An unpatched Phoenix installation may show No Access between steps 3 and 4. Enab
 ## Nitro accounts
 
 If Phoenix is already installed, select **Phoenix** in the beta installer and choose **Install**. You can skip the classic switch-control steps. If Phoenix is not installed, complete Discord's normal switch/install flow first, then install the native mod.
+
+**Unlock Phoenix** can also complete the whole setup and select Phoenix as your normal Discord client, regardless of whether the native client has already been downloaded.
 
 ## Updates and repair
 

@@ -49,6 +49,7 @@ jobs:
                   pnpm buildStandalone --dev
                   pnpm buildPhoenix --dev
                   pnpm testPhoenixManifest
+                  pnpm testPhoenixSetup
                   pnpm testPhoenixAccessPlugin
                   pnpm testPhoenixStartup
                   cargo +1.100.1 test --profile dev-fast --manifest-path native/phoenix/Cargo.toml
@@ -74,5 +75,5 @@ jobs:
                   $classic = @(Get-ChildItem dist -File | Where-Object Name -Match '^(patcher\.js|preload\.js|renderer\.(js|css))' | ForEach-Object FullName)
                   gh release upload phoenix-beta --repo $env:GITHUB_REPOSITORY --clobber @classic dist/phoenix-release/phoenix-win-x64.zip dist/phoenix-release/VencordInstallerCli.exe dist/phoenix-release/checksums.json
                   if ($LASTEXITCODE -ne 0) { throw 'Beta payload upload failed' }
-                  gh release upload phoenix-beta --repo $env:GITHUB_REPOSITORY --clobber dist/phoenix-release/phoenix-build.json
+                  gh release upload phoenix-beta --repo $env:GITHUB_REPOSITORY --clobber dist/phoenix-setup.json dist/phoenix-release/phoenix-build.json
                   if ($LASTEXITCODE -ne 0) { throw 'Beta manifest upload failed' }
