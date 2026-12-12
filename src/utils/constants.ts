@@ -47,6 +47,11 @@ export interface Dev {
  * If you are fine with attribution but don't want the badge, add badge: false
  */
 export const Devs = /* #__PURE__*/ Object.freeze({
+    JohnClout: {
+        name: "John Clout",
+        id: 1196562559537520793n,
+        badge: false
+    },
     Ven: {
         name: "V",
         id: 343383572805058560n

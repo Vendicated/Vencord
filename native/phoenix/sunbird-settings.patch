@@ -1,0 +1,135 @@
+diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
+index 7810c07..5fc0e81 100644
+--- a/crates/runtime-desktop/src/gpui.rs
++++ b/crates/runtime-desktop/src/gpui.rs
+@@ -400,9 +400,9 @@ impl Tab {
+       Self::Updater,
+    ];
+ 
+-   pub(crate) const fn title(self) -> &'static str {
++   pub(crate) fn title(self) -> &'static str {
+       match self {
+-         Self::General => "Sunbird",
++         Self::General => if crate::vencord_bridge::active() { "Vencord" } else { "Sunbird" },
+          Self::Plugins => "Plugins",
+          Self::Themes => "Themes",
+          Self::Catalog => "Plugin Catalog",
+@@ -412,6 +412,9 @@ impl Tab {
+ 
+    /// Whether the tab is listed: Themes only while a theme plugin is on.
+    pub(crate) fn shown(self) -> bool {
++      if crate::vencord_bridge::active() {
++         return matches!(self, Self::General | Self::Plugins);
++      }
+       self != Self::Themes || crate::looks::themes_shown()
+    }
+ 
+@@ -2662,6 +2665,9 @@ pub fn render_sunbird_page(
+    window: *mut c_void,
+    app: *mut c_void,
+ ) -> bool {
++   if let Some(rendered) = crate::vencord_bridge::render(sret, window, app) {
++      return rendered;
++   }
+    let Some(sym) = SYMBOLS.get() else {
+       return false;
+    };
+diff --git a/crates/runtime-desktop/src/lib.rs b/crates/runtime-desktop/src/lib.rs
+index c41e24a..2025a29 100644
+--- a/crates/runtime-desktop/src/lib.rs
++++ b/crates/runtime-desktop/src/lib.rs
+@@ -43,6 +43,7 @@ mod gif_menu;
+ mod gif_paste;
+ mod gif_picker;
+ mod gpui;
++pub mod vencord_bridge;
+ #[cfg(any(x86_desktop, target_os = "macos"))]
+ mod gpui_shortcuts;
+ mod gpui_font;
+diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
+index ac70d53..c76076b 100644
+--- a/crates/runtime-desktop/src/settings.rs
++++ b/crates/runtime-desktop/src/settings.rs
+@@ -307,7 +307,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
+          "desktop settings: Sunbird has its own entry, page {} stays Phoenix",
+          phoenix_page()
+       );
+-   } else {
++   } else if !crate::vencord_bridge::active() {
+       relabel(image, ix);
+    }
+ }
+@@ -975,10 +975,10 @@ fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
+       let mut entry = Scratch::<MAX_ENTRY>::zeroed();
+       let heading = Heading {
+          kind:     group.kind,
+-         key:      SECTION_KEY.as_ptr().cast(),
+-         key_len:  SECTION_KEY.count_bytes(),
+-         text:     SECTION_TEXT.as_ptr().cast(),
+-         text_len: SECTION_TEXT.count_bytes(),
++         key:      if crate::vencord_bridge::active() { c"VENCORD_SETTINGS_SECTION" } else { SECTION_KEY }.as_ptr().cast(),
++         key_len:  if crate::vencord_bridge::active() { c"VENCORD_SETTINGS_SECTION" } else { SECTION_KEY }.count_bytes(),
++         text:     if crate::vencord_bridge::active() { c"Vencord Settings" } else { SECTION_TEXT }.as_ptr().cast(),
++         text_len: if crate::vencord_bridge::active() { c"Vencord Settings" } else { SECTION_TEXT }.count_bytes(),
+          hash:     0x5355_4E42_4752_4F55,
+       };
+       // SAFETY: the native constructor fills an entry-sized slot from static
+diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
+new file mode 100644
+index 0000000..b8c5e5b
+--- /dev/null
++++ b/crates/runtime-desktop/src/vencord_bridge.rs
+@@ -0,0 +1,53 @@
++//! A settings-only embedding seam for the local Vencord Phoenix prototype.
++//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
++
++use std::{ffi::c_void, path::Path, sync::OnceLock};
++
++pub use crate::gpui::{
++   BtnSize, BtnVariant, RawAnyElement, RawDiv, RcFnVtbl, Tab, build_raw_button,
++   build_raw_switch, push_div, push_raw_button, selected_tab, text_block, v_stack, write_any,
++};
++
++pub type Render = fn(*mut RawAnyElement, *mut c_void, *mut c_void) -> bool;
++static RENDER: OnceLock<Render> = OnceLock::new();
++
++pub fn active() -> bool {
++   RENDER.get().is_some()
++}
++
++pub(crate) fn render(out: *mut RawAnyElement, window: *mut c_void, app: *mut c_void) -> Option<bool> {
++   RENDER.get().map(|render| render(out, window, app))
++}
++
++/// Install only native settings hooks, while the newly launched client is suspended.
++/// No gateway hooks, account access changes, catalog, updater, or background runtime start.
++pub fn prepare(home: &Path, render: Render) -> Result<(), &'static str> {
++   RENDER.set(render).map_err(|_| "settings renderer already registered")?;
++   let image = phoenix_runtime::target().map_err(|_| "Phoenix image not found")?;
++   crate::located::load(&image, home);
++   let ix = crate::located::LazyIndex::new(&image);
++   crate::modal::install_redraw(&ix);
++   #[cfg(any(x86_desktop, target_os = "macos"))]
++   crate::redraw::install(&image, &ix);
++   crate::settings::install(&image, &ix);
++   crate::located::save();
++   if !crate::settings::hooked() || !crate::settings::has_sidebar_pages() {
++      return Err("native settings category could not be registered");
++   }
++   Ok(())
++}
++
++pub fn refresh() {
++   crate::settings::refresh();
++}
++
++/// Prepare the plugin's local access-screen override before client main resumes.
++pub fn prepare_access_screen_override(home: &Path) -> Result<(), String> {
++   let image = phoenix_runtime::target().map_err(|err| err.to_string())?;
++   crate::located::load(&image, home);
++   let ix = crate::located::LazyIndex::new(&image);
++   // The supported bootstrap invokes this only while the client main thread is suspended.
++   let result = crate::open_access_gate(&image, &ix);
++   crate::located::save();
++   result
++}

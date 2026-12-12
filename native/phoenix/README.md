@@ -1,0 +1,97 @@
+# Vencord for Phoenix: early beta
+
+This branch contains an early Windows x64 port of Vencord's native startup and settings integration to Discord Phoenix. **PhoenixSwitcher is the only supported plugin.** It does not provide feature parity with Vencord on Discord's Electron or web clients.
+
+The native client has a different UI and runtime. Existing JavaScript and React plugins do not run in Phoenix automatically. Support for additional plugins requires a Phoenix implementation and testing for that plugin. Expanding compatibility is intended to happen over time, including through community contributions; this is a roadmap, not a release schedule or a promise that every plugin can be ported.
+
+## Current scope
+
+| Area | Beta support |
+| --- | --- |
+| Client | Discord Phoenix 2.0.101321, Windows x64, exact executable hash |
+| Startup | Managed bootstrap before the client main thread resumes |
+| Settings | Native Vencord category and a PhoenixSwitcher control |
+| Plugin | PhoenixSwitcher, including local access-screen handling |
+| Existing Vencord plugins | Unsupported on Phoenix unless explicitly ported |
+| Updates | Unsupported client builds fall back to Discord's official launcher; new native builds need compatibility verification |
+| Other platforms | Not implemented in this beta |
+
+A user reported that the installed candidate works on their non-Nitro account. This is a single-account live result, not a complete account, messaging, voice, accessibility or regression test matrix.
+
+## Plugin layout
+
+The regular Discord implementation stays at the plugin root:
+
+```text
+src/plugins/phoenixSwitcher.discordDesktop/
+  index.tsx
+  patches.ts
+  plugin.json
+  phoenix/
+    Cargo.toml
+    Cargo.lock
+    src/lib.rs
+```
+
+`plugin.json` opts into the experimental native build:
+
+```json
+{
+    "schemaVersion": 1,
+    "name": "PhoenixSwitcher",
+    "phoenix": true
+}
+```
+
+Missing metadata or `phoenix: false` excludes a plugin from the Phoenix build. `phoenix: true` requires `phoenix/Cargo.toml`. This beta's native host and build currently support one plugin, PhoenixSwitcher; the metadata is not yet a general-purpose Phoenix plugin API.
+
+Git preserves these tracked files. This branch also preserves the optional `phoenix` flag in the generated plugin list; existing website consumers may need their own change to display it. The regular Vencord bundler builds the TypeScript entry point and does not compile or distribute the Rust implementation. The native bundle is built separately with `buildPhoenix`. A plugin-only submission therefore cannot provide native Phoenix functionality on unmodified upstream Vencord: the framework, packaging and installer changes must also be accepted and released.
+
+## First installation and account setup
+
+The native patcher needs an existing Phoenix installation. Enabling PhoenixSwitcher in classic Vencord does not by itself install the native patch.
+
+### Non-Nitro accounts
+
+1. Install this branch's classic Vencord build using the normal source-install procedure, and open classic Discord.
+2. Enable **PhoenixSwitcher** in Vencord's plugin settings. Restart classic Discord when prompted so its switch-control patches load.
+3. Open Discord's Phoenix settings and choose **Switch to Phoenix**. On a first installation, this uses Discord's own installer to download Phoenix. Complete this step before trying to patch Phoenix.
+4. If the unpatched Phoenix client displays **No Access**, fully exit Discord, including its tray process. The native plugin is not loaded yet at this point.
+5. Build the native beta and paired installer as described below, then run `pnpm injectPhoenix` to patch that installed Phoenix client.
+6. Open Discord normally. Keep PhoenixSwitcher enabled in the native plugin settings. The native startup path applies the local screen handling before the client main thread resumes.
+
+### Nitro accounts
+
+If Phoenix is already installed, fully exit it and begin with the native build/install commands below. If it is not installed, use Discord's normal **Switch to Phoenix** flow to install it first, then close it and apply the native patch. Nitro users do not need the classic switch-control plugin merely to expose a button that their account already has; the native beta still uses PhoenixSwitcher on the Phoenix side.
+
+Only the client version and hash listed above are supported. A different installed version needs a compatibility update to this beta before native patching can proceed.
+
+## Build the native beta and installer
+
+Use Windows x64 with Vencord's normal Node/pnpm dependencies, Rust 1.100.1 with the MSVC toolchain, and LLVM/libclang. The build currently defaults `LIBCLANG_PATH` to `C:\Program Files\LLVM\bin`; set it explicitly if LLVM is elsewhere. The first native build downloads the pinned Sunbird source and Cargo dependencies.
+
+From the Vencord checkout:
+
+```powershell
+pnpm buildPhoenix --dev
+pnpm testPhoenixManifest
+pnpm testPhoenixAccessPlugin
+pnpm testPhoenixStartup
+cargo +1.100.1 test --profile dev-fast --manifest-path native/phoenix/Cargo.toml
+```
+
+The paired `Vencord/Installer` branch is also required. Build its CLI and copy the result to this checkout's `dist/Installer/VencordInstallerPhoenixCli.exe`. Ensure Phoenix has already been installed through the account-specific steps above and that Discord is fully closed. Then run:
+
+```powershell
+pnpm injectPhoenix
+```
+
+The installer checks the supported executable and bundle hashes, installs the bootstrap under `%APPDATA%\Vencord\phoenix\bootstrap`, and updates managed Discord launch entries. The official Discord executable is not changed. Open Discord through a normal shortcut afterward. PhoenixSwitcher enable/disable changes take effect for local access-screen behavior after restarting Discord.
+
+To remove the managed installation:
+
+```powershell
+pnpm uninjectPhoenix
+```
+
+The native port uses the [Sunbird](https://github.com/sunbird-tools/sunbird) runtime's settings and access-screen routines. See [third-party notices](THIRD_PARTY_NOTICES.md). Native source, packaging, licensing and the plugin format need maintainer review before this can become an upstream feature.

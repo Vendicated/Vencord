@@ -1,0 +1,20 @@
+[package]
+name = "phoenix_mod_host"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json = "1.0"
+log = "0.4"
+phoenix-runtime-desktop = { path = "../vendor/sunbird/crates/runtime-desktop" }
+
+[dev-dependencies]
+phoenix-hook = { path = "../vendor/sunbird/crates/hook" }
+phoenix-sigs = { path = "../vendor/sunbird/crates/sigs" }
+
+[[example]]
+name = "access_locator"
+path = "../tests/access_locator.rs"

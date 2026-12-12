@@ -14,6 +14,12 @@
         "url": "git+https://github.com/Vendicated/Vencord.git"
     },
     "scripts": {
+        "buildPhoenix": "node scripts/phoenix/build.mjs",
+        "testPhoenixStartup": "python native/phoenix/tests/startup_order.py",
+        "testPhoenixAccessPlugin": "python native/phoenix/tests/access_plugin.py",
+        "testPhoenixManifest": "node --test native/phoenix/pluginManifest.test.mjs",
+        "injectPhoenix": "node scripts/runInstaller.mjs -- --install --branch phoenix",
+        "uninjectPhoenix": "node scripts/runInstaller.mjs -- --uninstall --branch phoenix",
         "build": "node --require=./scripts/suppressExperimentalWarnings.js scripts/build/build.mjs",
         "buildStandalone": "pnpm build --standalone",
         "buildWeb": "node --require=./scripts/suppressExperimentalWarnings.js scripts/build/buildWeb.mjs",

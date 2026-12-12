@@ -1,0 +1,72 @@
+// Vencord, a Discord client mod
+// Copyright (c) 2026 Vencord contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use phoenix_hook::image::{Format, Image, Pdata, Segment};
+use phoenix_sigs::{
+    index::{Index, Isa},
+    locate,
+};
+use std::{borrow::Cow, fs};
+
+fn main() {
+    let path = std::env::args()
+        .nth(1)
+        .expect("pass the local Phoenix executable");
+    let bytes = fs::read(&path).unwrap();
+    let word = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let dword = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let nt = dword(0x3c);
+    assert_eq!(&bytes[nt..nt + 4], b"PE\0\0");
+    let optional = nt + 24;
+    let base = u64::from_le_bytes(bytes[optional + 24..optional + 32].try_into().unwrap()) as usize;
+    let sections_at = optional + word(nt + 20) as usize;
+    let mut segments = Vec::new();
+    for i in 0..word(nt + 6) as usize {
+        let section = sections_at + i * 40;
+        let size = dword(section + 8);
+        let address = base + dword(section + 12);
+        let raw_size = dword(section + 16);
+        let raw_at = dword(section + 20);
+        let flags = dword(section + 36);
+        let mut data = bytes[raw_at..raw_at + raw_size].to_vec();
+        data.resize(size.max(raw_size), 0);
+        segments.push(Segment {
+            addr: address,
+            bytes: Cow::Owned(data),
+            executable: flags & 0x2000_0000 != 0,
+            writable: flags & 0x8000_0000 != 0,
+        });
+    }
+    let directory = optional + 112 + 3 * 8;
+    let image = Image {
+        path,
+        format: Format::Pe,
+        build_id: None,
+        segments,
+        eh_frame_hdr: None,
+        arm_exidx: None,
+        pdata: Pdata::new(
+            word(nt + 4),
+            base,
+            base + dword(directory),
+            dword(directory + 4),
+        ),
+        pointer_width: 8,
+        function_starts: None,
+        data_hits: Default::default(),
+    };
+    println!("Building the production locator index over the offline PE...");
+    let index = Index::new(&image, Isa::X86_64 { win64: true });
+    let access = locate::access_gate(&index).expect("access screen locator must match uniquely");
+    println!(
+        "PASS: production access-screen locator uniquely resolved {:#x}, RVA {:#x}",
+        access.start,
+        access.start - base
+    );
+    assert_eq!(
+        access.start - base,
+        0x63efe27,
+        "Target differs from independently reviewed disassembly"
+    );
+}

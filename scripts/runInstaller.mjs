@@ -85,12 +85,12 @@ async function ensureBinary() {
 
 
 
-const installerBin = await ensureBinary();
-
-console.log("Now running Installer...");
-
 const argStart = process.argv.indexOf("--");
 const args = argStart === -1 ? [] : process.argv.slice(argStart + 1);
+const phoenix = args.includes("--branch=phoenix") || args.some((arg, i) => arg === "--branch" && args[i + 1] === "phoenix");
+const installerBin = phoenix ? join(FILE_DIR, "VencordInstallerPhoenixCli.exe") : await ensureBinary();
+if (phoenix && !existsSync(installerBin)) throw new Error("Build the paired Phoenix installer into dist/Installer/VencordInstallerPhoenixCli.exe first.");
+console.log("Now running Installer...");
 
 try {
     execFileSync(installerBin, args, {
@@ -103,4 +103,5 @@ try {
     });
 } catch {
     console.error("Something went wrong. Please check the logs above.");
+    process.exitCode = 1;
 }

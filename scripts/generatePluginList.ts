@@ -19,10 +19,11 @@
 import { PluginTarget, PluginTargets } from "@utils/pluginTargets";
 import { Dirent, readdirSync, readFileSync, writeFileSync } from "fs";
 import { access, readFile } from "fs/promises";
-import { join, sep } from "path";
+import { dirname, join, sep } from "path";
 import { normalize as posixNormalize, sep as posixSep } from "path/posix";
 import { BigIntLiteral, createSourceFile, Identifier, isArrayLiteralExpression, isCallExpression, isExportAssignment, isIdentifier, isObjectLiteralExpression, isPropertyAccessExpression, isPropertyAssignment, isSatisfiesExpression, isStringLiteral, isVariableStatement, NamedDeclaration, NodeArray, ObjectLiteralExpression, ScriptTarget, StringLiteral, SyntaxKind } from "typescript";
 
+import { readPluginManifest } from "../native/phoenix/pluginManifest.mjs";
 import { getPluginTarget } from "./utils.mjs";
 
 interface Dev {
@@ -42,6 +43,7 @@ interface PluginData {
     required: boolean;
     enabledByDefault: boolean;
     target?: PluginTarget;
+    phoenix?: boolean;
     filePath: string;
 }
 
@@ -164,6 +166,12 @@ async function parseFile(fileName: string) {
         }
 
         if (!data.name || !data.description || !data.authors) throw fail("name, description or authors are missing");
+
+        const manifest = await readPluginManifest(dirname(fileName));
+        if (manifest) {
+            if (manifest.name !== data.name) throw fail("Phoenix manifest name does not match the plugin name");
+            data.phoenix = manifest.phoenix;
+        }
 
         const target = getPluginTarget(fileName);
         if (target) {
