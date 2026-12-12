@@ -1,6 +1,6 @@
 > **Unofficial Vencord Phoenix early beta.** Only PhoenixSwitcher is supported natively.
 > Start with the [beta setup guide](BETA.md), including the required non-Nitro first-install order.
-> This is a source-build testing fork, not an approved upstream release.
+> Use the beta installer linked in that guide. This is not an approved upstream release.
 
 # Vencord
 
@@ -58,9 +58,9 @@ Mention of it does not imply any affiliation with or endorsement by Discord Inc.
 <details>
 <summary>Using Vencord violates Discord's terms of service</summary>
 
-Client modifications are against Discord’s Terms of Service.
+Client modifications are against Discordâ€™s Terms of Service.
 
-However, Discord is pretty indifferent about them and there are no known cases of users getting banned for using client mods! So you should generally be fine as long as you don’t use any plugins that implement abusive behaviour. But no worries, all inbuilt plugins are safe to use!
+However, Discord is pretty indifferent about them and there are no known cases of users getting banned for using client mods! So you should generally be fine as long as you donâ€™t use any plugins that implement abusive behaviour. But no worries, all inbuilt plugins are safe to use!
 
 Regardless, if your account is very important to you and it getting disabled would be a disaster for you, you should probably not use any client mods (not exclusive to Vencord), just to be safe
 

@@ -1,68 +1,43 @@
 # Try the unofficial Phoenix beta
 
-This is a community testing fork, not an approved upstream Vencord release. **Only PhoenixSwitcher is supported inside Phoenix.** Other Vencord plugins and features require individual native ports. See the [compatibility table](native/phoenix/README.md#current-scope).
+This is a community testing fork, not an approved upstream Vencord release. **Only PhoenixSwitcher is supported inside Phoenix.** Other plugins and features need individual native ports.
 
-This is currently a **source-build beta**. This fork does not provide a prebuilt, one-click Phoenix installer release. The standard upstream Vencord download does not contain this native port.
+## Download the installer
 
-## Requirements
+Download [VencordInstaller.exe from the beta installer release](https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer/releases/tag/phoenix-beta). This is the graphical installer; ordinary testers do not need Node, Rust, Go or a source checkout.
 
-- Windows x64 and the supported Discord Phoenix 2.0.101321 executable. Other client builds need a compatibility update.
-- Git, Node.js 22 or newer, and the pnpm version specified by `package.json`.
-- Rust 1.100.1 with the Windows MSVC toolchain and Visual Studio C++ build tools.
-- LLVM/libclang; the native build defaults to `C:\Program Files\LLVM\bin`. Set `LIBCLANG_PATH` if yours is elsewhere.
-- Go 1.25 or newer for the companion installer, subject to its `go.mod` requirements.
+The installer offers the usual Install, Reinstall / Repair, and Uninstall actions. The native client is listed as **Phoenix**. This beta currently supports Windows x64 and the verified Phoenix 2.0.101321 executable.
 
-## Get both forks
+## First use on a non-Nitro account
 
-In a development folder of your choice:
-
-```powershell
-git clone --branch beta/phoenix https://github.com/Swagi-REDACTED/Vencord-Phoenix.git
-git clone --branch beta/phoenix https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer.git
-cd Vencord-Phoenix
-pnpm install --frozen-lockfile
-```
-
-## Install Phoenix before applying its native patch
-
-For **non-Nitro accounts**:
-
-1. Build and install this fork's classic Vencord client with `pnpm build --dev` and `pnpm inject`. Select the classic Discord installation you use.
+1. In the beta installer, select your normal **Discord** installation and choose **Install**. This installs the classic Vencord build from this fork.
 2. Open classic Discord, enable **PhoenixSwitcher** in Vencord's plugin settings, and restart when prompted.
-3. Use Discord's **Switch to Phoenix** button to download/install Phoenix. Complete this installation before using the native patcher.
-4. Fully close Discord, including its tray process. The unpatched client may show **No Access** until the native plugin is installed.
+3. Use **Switch to Phoenix** to download/install Phoenix. This step must finish before Phoenix can be patched.
+4. Reopen or refresh the beta installer, select **Phoenix**, and choose **Install**. It downloads the compatible native bundle and installs the plugin. If Phoenix is running, the installer closes and relaunches it through the managed startup path.
+5. Open Discord normally if it was not already running. PhoenixSwitcher can now load before the local access screen.
 
-For **Nitro accounts with Phoenix already installed**, fully close Phoenix and continue below. If it is not installed, complete Discord's normal Phoenix switch/install flow first. Installing classic Vencord is not required merely to expose a switch button that the account already has.
+An unpatched Phoenix installation may show No Access between steps 3 and 4. Enabling the classic plugin alone does not install the native patch.
 
-## Build and apply the native beta
+## Nitro accounts
 
-From the `Vencord-Phoenix` checkout:
+If Phoenix is already installed, select **Phoenix** in the beta installer and choose **Install**. You can skip the classic switch-control steps. If Phoenix is not installed, complete Discord's normal switch/install flow first, then install the native mod.
 
-```powershell
-pnpm buildPhoenix --dev
-New-Item -ItemType Directory -Force dist/Installer | Out-Null
-cd ../Vencord-Phoenix-Installer
-go build -tags cli -o ../Vencord-Phoenix/dist/Installer/VencordInstallerPhoenixCli.exe
-cd ../Vencord-Phoenix
-pnpm injectPhoenix
-```
+## Updates and repair
 
-Now open Discord normally. The bootstrap loads the native plugin before Phoenix's main thread resumes. Keep PhoenixSwitcher enabled in native Vencord settings; enable/disable changes to its local screen handling take effect after a restart.
+Inside Phoenix, open **Settings → Vencord Settings → Updater**. Use **Check for Updates**, then **Update and Restart** when an update is available. The update helper downloads and validates the compatible native release before closing Phoenix. Failed downloads preserve the existing installation.
 
-The patcher checks the installed client version and SHA-256. A mismatch means that client is unsupported by this beta; a source checkout does not make a different Phoenix version compatible automatically.
+The graphical installer's **Reinstall / Repair** action also downloads the latest compatible build. Installer self-updates use the companion fork's release channel. Classic Vencord builds use this fork's configured beta channel as well.
 
-## Remove the native beta
+A changed or unsupported Discord Phoenix executable still requires a compatibility update to this port. The mod will not apply signatures from a different supported build automatically. Other plugins remain unsupported in Phoenix until ported and tested.
 
-Fully close Discord and run this from `Vencord-Phoenix`:
+## Uninstall
 
-```powershell
-pnpm uninjectPhoenix
-```
+Select **Phoenix** and choose **Uninstall** in the beta installer. Managed launch entries are restored. Native plugin preferences are retained, as are normal Discord account data. Classic Vencord is a separate installation target and can be uninstalled separately.
 
-This removes the managed native installation and restores owned launch entries. Classic Vencord has its separate `pnpm uninject` command.
+## Developers
 
-## Development and attribution
+[Native build instructions, the plugin format and tests](native/phoenix/README.md) are available for contributors. The [companion installer fork](https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer) includes `build-phoenix.ps1` for reproducible CLI/GUI builds.
 
-The [native documentation](native/phoenix/README.md) describes the plugin format, tests and known limits. The [companion installer fork](https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer) supplies installation support. Broader compatibility is expected to require community plugin ports and testing over time.
+The reusable code retains official Vencord repositories as source defaults. Fork release builds select their repository/channel with build-time configuration. The fork-specific release workflows are separate from the code intended for future upstream review.
 
-This port uses pinned Sunbird components; see [third-party notices](native/phoenix/THIRD_PARTY_NOTICES.md). Codex assisted with implementation, analysis, tests and documentation, and the commits carry `Assisted-by` disclosure.
+The port uses pinned Sunbird components; see [third-party notices](native/phoenix/THIRD_PARTY_NOTICES.md). Codex assisted with implementation, analysis, tests and documentation; the commits disclose that assistance.
