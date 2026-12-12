@@ -1,0 +1,10 @@
+.vc-group-dms-title {
+    color: var(--text-default);
+    margin-block: 16px;
+    margin-inline-end: 20px;
+    margin-inline-start: var(--space-24);
+}
+
+.vc-group-dms-empty {
+    color: var(--text-subtle);
+}
