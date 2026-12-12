@@ -15,6 +15,7 @@ pub fn normalize(mut value: Value) -> Result<Value, String> {
         "schemaVersion": 1,
         "plugins": {"PhoenixSwitcher": {"enabled": true, "isFavorite": false}},
         "updates": {"checkOnStartup": true, "notify": true},
+        "cloud": {"url":"https://api.vencord.dev/", "enabled":false, "settingsSync":false},
         "notifications": {"position": "bottom-right", "timeoutMs": 5000, "logLimit": 50}
     });
     fn fill(value: &mut Value, defaults: &Value) -> Result<(), String> {
@@ -58,19 +59,19 @@ pub fn read(path: &std::path::Path) -> Result<Value, String> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .map_err(|e| e.to_string())?
-        .take(65537)
+        .take(2097153)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() > 65536 {
-        return Err("Native settings exceed 64 KiB.".into());
+    if bytes.len() > 2097152 {
+        return Err("Native settings exceed 2 MiB.".into());
     }
     normalize(serde_json::from_slice(&bytes).map_err(|e| format!("Invalid settings JSON: {e}"))?)
 }
 
 pub fn write(path: &std::path::Path, value: Value) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&normalize(value)?).map_err(|e| e.to_string())?;
-    if bytes.len() > 65536 {
-        return Err("Native settings exceed 64 KiB.".into());
+    if bytes.len() > 2097152 {
+        return Err("Native settings exceed 2 MiB.".into());
     }
     replace(path, &bytes)
 }

@@ -108,20 +108,37 @@ fn commit(data: serde_json::Value) -> Result<(), String> {
         .ok_or("Settings not ready")?
         .lock()
         .map_err(|_| "Settings lock poisoned")? = data;
+    super::cloud::mark_dirty();
     super::settings_ui::apply_preferences();
     Ok(())
 }
 
-pub fn restore(path: &std::path::Path) -> Result<(), String> {
-    let data = super::preferences::read(path)?;
+pub fn restore_value(data: serde_json::Value) -> Result<(), String> {
+    restore_at_generation(data, None, false).map(|_| ())
+}
+pub fn restore_cloud(data: serde_json::Value, expected: Option<u64>) -> Result<u64, String> {
+    restore_at_generation(data, expected, true)
+}
+fn restore_at_generation(
+    mut data: serde_json::Value,
+    expected: Option<u64>,
+    cloud: bool,
+) -> Result<u64, String> {
     let _guard = CHANGE.lock().map_err(|_| "Settings lock poisoned")?;
+    if expected.is_some_and(|generation| super::cloud::generation() != generation) {
+        return Err("Local settings changed during cloud sync. Please retry.".into());
+    }
     let previous = config();
+    if cloud {
+        data["cloud"] = previous["cloud"].clone();
+    }
+    let data = super::preferences::normalize(data)?;
     let on = data["plugins"]["PhoenixSwitcher"]["enabled"]
         .as_bool()
         .unwrap_or(true);
     super::preferences::write(&home().join("backups/before-last-restore.json"), previous)?;
     change_plugin(on, data)?;
-    Ok(())
+    Ok(super::cloud::generation())
 }
 
 pub fn set_enabled(on: bool) -> Result<(), String> {
@@ -182,9 +199,7 @@ pub fn plugin_switch() -> Option<ui::RawDiv> {
     ui::build_raw_switch(
         "vencord-phoenix-switcher",
         "PhoenixSwitcher",
-        Some(
-            "Shows Phoenix switch controls in classic Discord and provides native startup support. Requires a restart.",
-        ),
+        None,
         enabled(),
         &raw const SWITCH,
         0,
@@ -228,14 +243,20 @@ mod tests {
         assert_eq!(saved["plugins"]["PhoenixSwitcher"]["extra"], 42);
         assert_eq!(saved["future"]["kept"], true);
         assert!(needs_restart());
+        let pending = super::super::cloud::generation();
+        change("updates", "checkOnStartup", serde_json::json!(false)).unwrap();
+        let local = config();
+        assert!(restore_cloud(saved.clone(), Some(pending)).is_err());
+        assert_eq!(config(), local);
+        change("updates", "checkOnStartup", serde_json::json!(true)).unwrap();
         let bad = root.join("invalid.json");
         std::fs::write(&bad, "[]").unwrap();
-        assert!(restore(&bad).is_err());
+        assert!(super::super::backup::import_file(&bad).is_err());
         assert_eq!(config(), saved);
         assert!(!enabled());
         let good = root.join("good.json");
         super::super::preferences::write(&good,serde_json::json!({"plugins":{"PhoenixSwitcher":{"enabled":true}},"notifications":{"position":"top-right"}})).unwrap();
-        restore(&good).unwrap();
+        super::super::backup::import_file(&good).unwrap();
         assert!(enabled());
         assert!(!needs_restart());
         assert_eq!(

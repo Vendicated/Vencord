@@ -1,9 +1,25 @@
 diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
-index 7810c07..019392b 100644
+index 7810c07..fd45cba 100644
 --- a/crates/runtime-desktop/src/gpui.rs
 +++ b/crates/runtime-desktop/src/gpui.rs
-@@ -400,9 +400,9 @@ impl Tab {
+@@ -389,30 +389,39 @@ pub enum Tab {
+    Catalog,
+    General,
+    Updater,
++   Cloud,
++   Backup,
+ }
+ 
+ impl Tab {
+-   pub(crate) const ALL: [Self; 5] = [
++   pub(crate) const ALL: [Self; 7] = [
+       Self::General,
+       Self::Plugins,
+       Self::Themes,
+       Self::Catalog,
        Self::Updater,
++      Self::Cloud,
++      Self::Backup,
     ];
  
 -   pub(crate) const fn title(self) -> &'static str {
@@ -14,17 +30,54 @@ index 7810c07..019392b 100644
           Self::Plugins => "Plugins",
           Self::Themes => "Themes",
           Self::Catalog => "Plugin Catalog",
-@@ -412,6 +412,9 @@ impl Tab {
+          Self::Updater => "Updater",
++         Self::Cloud => "Cloud",
++         Self::Backup => "Backup & Restore",
+       }
+    }
  
     /// Whether the tab is listed: Themes only while a theme plugin is on.
     pub(crate) fn shown(self) -> bool {
+-      self != Self::Themes || crate::looks::themes_shown()
 +      if crate::vencord_bridge::active() {
-+         return matches!(self, Self::General | Self::Plugins | Self::Updater);
++         return matches!(self, Self::General | Self::Plugins | Self::Updater | Self::Cloud | Self::Backup);
 +      }
-       self != Self::Themes || crate::looks::themes_shown()
++      !matches!(self, Self::Cloud | Self::Backup) && (self != Self::Themes || crate::looks::themes_shown())
     }
  
-@@ -2662,6 +2665,9 @@ pub fn render_sunbird_page(
+    /// The tab, or General in place of one that is hidden.
+@@ -427,6 +436,8 @@ impl Tab {
+          Self::Themes => "sunbird-themes",
+          Self::Catalog => "sunbird-catalog",
+          Self::Updater => "sunbird-updater",
++         Self::Cloud => "vencord-cloud",
++         Self::Backup => "vencord-backup",
+       }
+    }
+ }
+@@ -2326,6 +2337,9 @@ pub fn image_any(source: &str, width: f32, height: f32, radius: f32) -> Option<R
+ 
+ /// [`image_any`] taking encoded [`gpui_px`] or [`gpui_rems`] lengths.
+ fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<RawAnyElement> {
++   image_sized_styled(source, width, height, radius, false)
++}
++fn image_sized_styled(source: &str, width: u64, height: u64, radius: u64, background: bool) -> Option<RawAnyElement> {
+    let sym = SYMBOLS.get()?;
+    let img = IMG.get()?;
+    let mut built = RawImg::zeroed();
+@@ -2357,6 +2371,11 @@ fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<Raw
+          ptr: style,
+          at:  &sym.layout.style,
+       };
++      if background {
++         s.set(s.at.position, 1);
++         s.length(s.at.inset[0], gpui_px(0.0));
++         s.length(s.at.inset[3], gpui_px(0.0));
++      }
+       s.length(s.at.size[0], width);
+       s.length(s.at.size[1], height);
+       s.lengths(&s.at.corner_radii, radius);
+@@ -2662,6 +2681,9 @@ pub fn render_sunbird_page(
     window: *mut c_void,
     app: *mut c_void,
  ) -> bool {
@@ -34,6 +87,33 @@ index 7810c07..019392b 100644
     let Some(sym) = SYMBOLS.get() else {
        return false;
     };
+@@ -2783,3 +2805,14 @@ mod tests {
+       assert!(!matches_query("message-logger", desc, "typing"));
+    }
+ }
++
++/// A text line for an embedded settings page with explicit typography.
++pub fn settings_text(text: &str, size: f32, color: Option<u32>, bold: bool) -> Option<RawDiv> {
++   let b = Builder::new(SYMBOLS.get()?);
++   b.text_line_weighted(text, color.map_or(b.theme.text, argb_to_hsla), size, bold.then_some(600.0))
++}
++
++/// A full-size image layer beneath an embedded donation card's content.
++pub fn settings_background(source: &str) -> Option<RawAnyElement> {
++   image_sized_styled(source, W_FULL, W_FULL, gpui_px(8.0), true)
++}
+diff --git a/crates/runtime-desktop/src/gpui/page.rs b/crates/runtime-desktop/src/gpui/page.rs
+index 6c09430..ee4fafb 100644
+--- a/crates/runtime-desktop/src/gpui/page.rs
++++ b/crates/runtime-desktop/src/gpui/page.rs
+@@ -74,6 +74,7 @@ pub(super) fn render(
+       Tab::Themes => themes::render_tab(b, column),
+       Tab::General => general::render_tab(b, column),
+       Tab::Updater => b.push_div(column, general::updater_card(b)),
++      Tab::Cloud | Tab::Backup => column,
+    };
+ 
+    page = b.push_div(page, column);
 diff --git a/crates/runtime-desktop/src/lib.rs b/crates/runtime-desktop/src/lib.rs
 index c41e24a..2025a29 100644
 --- a/crates/runtime-desktop/src/lib.rs
@@ -75,9 +155,20 @@ index a658dac..b5a643f 100644
     });
     // A press on a banner stays on it: under Settings lies its backdrop, which
 diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
-index ac70d53..c76076b 100644
+index ac70d53..be936d7 100644
 --- a/crates/runtime-desktop/src/settings.rs
 +++ b/crates/runtime-desktop/src/settings.rs
+@@ -239,8 +239,8 @@ struct Group {
+    after:     usize,
+    kind:      usize,
+    separator: u32,
+-   icons:     [u16; 5],
+-   clicks:    [RcFnVtbl; 5],
++   icons:     [u16; 7],
++   clicks:    [RcFnVtbl; 7],
+ }
+ 
+ pub fn has_sidebar_pages() -> bool {
 @@ -307,7 +307,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
           "desktop settings: Sunbird has its own entry, page {} stays Phoenix",
           phoenix_page()
@@ -87,7 +178,24 @@ index ac70d53..c76076b 100644
        relabel(image, ix);
     }
  }
-@@ -975,10 +975,10 @@ fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
+@@ -444,13 +444,15 @@ fn sidebar_group(
+       page_clicked::<2> as *const c_void,
+       page_clicked::<3> as *const c_void,
+       page_clicked::<4> as *const c_void,
++      page_clicked::<5> as *const c_void,
++      page_clicked::<6> as *const c_void,
+    ];
+    Some(Group {
+       heading,
+       after: group.after,
+       kind: group.kind,
+       separator: group.separator,
+-      icons: group.icons,
++      icons: [group.icons[0], group.icons[1], group.icons[2], group.icons[3], group.icons[4], group.icons[3], group.icons[4]],
+       clicks: callbacks.map(|callback| RcFnVtbl::sized(callback, size, align)),
+    })
+ }
+@@ -975,10 +977,10 @@ fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
        let mut entry = Scratch::<MAX_ENTRY>::zeroed();
        let heading = Heading {
           kind:     group.kind,
@@ -104,10 +212,10 @@ index ac70d53..c76076b 100644
        // SAFETY: the native constructor fills an entry-sized slot from static
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..2cb7e3b
+index 0000000..2dd4c4d
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,111 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -116,9 +224,9 @@ index 0000000..2cb7e3b
 +pub use crate::gpui::{
 +   BtnSize, BtnVariant, RawAnyElement, RawDiv, RcFnVtbl, Tab, build_raw_button,
 +   build_raw_switch, push_div, push_raw_button, selected_tab, text_block, v_stack, write_any,
-+   argb_to_hsla, gpui_px, h_row, image_any, native_select, push_any, style_div, with_app, shared_str, SharedString,
++   argb_to_hsla, gpui_px, h_row, image_any, native_select, push_any, style_div, with_app, shared_str, SharedString, settings_text, settings_background,
 +};
-+pub use crate::modal::{ModalButton, ModalSection, PageModalSpec, Prompt, open_page, open_prompt, search_field};
++pub use crate::modal::{ModalButton, ModalSection, OnPress, PageModalSpec, Prompt, open_page, open_prompt, search_field};
 +pub use phoenix_ui_desktop::open_url;
 +pub use crate::notices::{Notice, NoticeAction, dismiss as dismiss_notice, show as show_notice};
 +
@@ -197,4 +305,25 @@ index 0000000..2cb7e3b
 +      s.length(s.at.max_size[0], gpui_px(760.0));
 +   });
 +   Some(page)
++}
++
++/// A divider using the native settings palette.
++pub fn divider() -> Option<RawDiv> {
++   let mut line = v_stack(0.0)?;
++   style_div(&mut line, |s| {
++      s.length(s.at.size[0], crate::gpui::W_FULL);
++      s.length(s.at.size[1], gpui_px(1.0));
++      s.solid_background(crate::mana_theme::color_to_hsla(crate::mana_theme::sunbird_palette().border, Some(0.5)));
++   });
++   Some(line)
++}
++
++/// Arrange a compact card as one half of the plugin grid.
++pub fn half_width(div: &mut RawDiv) {
++   style_div(div, |s| s.length(s.at.size[0], crate::gpui::fraction(0.49)));
++}
++
++/// Keep action controls at their natural width instead of stretching the column.
++pub fn compact_button(page: RawDiv, button: crate::gpui::RawButton) -> RawDiv {
++   if let Some(row) = h_row(8.0, false) { push_div(page, push_raw_button(row, button)) } else { push_raw_button(page, button) }
 +}

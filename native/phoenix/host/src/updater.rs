@@ -466,18 +466,18 @@ pub fn render(mut page: ui::RawDiv) -> ui::RawDiv {
             &raw const BUTTON,
             3,
         ) {
-            page = ui::push_raw_button(page, button);
+            page = ui::compact_button(page, button);
         }
     } else if !BUSY.load(Ordering::Acquire) {
         if let Some(button) = ui::build_raw_button(
             "vencord-check-updates",
             "Check for Updates",
-            ui::BtnVariant::Secondary,
+            ui::BtnVariant::Primary,
             ui::BtnSize::Medium,
             &raw const BUTTON,
             1,
         ) {
-            page = ui::push_raw_button(page, button);
+            page = ui::compact_button(page, button);
         }
         if matches!(&*state, State::Ready(data) if data["supported"] == true && data["updateAvailable"] == true)
         {
@@ -489,7 +489,7 @@ pub fn render(mut page: ui::RawDiv) -> ui::RawDiv {
                 &raw const BUTTON,
                 2,
             ) {
-                page = ui::push_raw_button(page, button);
+                page = ui::compact_button(page, button);
             }
         }
     }

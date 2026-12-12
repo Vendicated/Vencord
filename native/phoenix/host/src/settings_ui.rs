@@ -13,12 +13,12 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 static BUTTON: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(clicked as *const c_void);
 static SWITCH: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(toggled as *const c_void);
 static SELECT: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(selected as *const c_void);
+static TAG: AtomicUsize = AtomicUsize::new(0);
 static FILTER: AtomicUsize = AtomicUsize::new(0);
 static SEARCH: Mutex<String> = Mutex::new(String::new());
 static STATUS: Mutex<String> = Mutex::new(String::new());
@@ -31,14 +31,23 @@ fn remote() -> &'static str {
 fn source() -> String {
     format!("https://github.com/{}", remote())
 }
-fn text(page: ui::RawDiv, title: &str, body: &str) -> ui::RawDiv {
-    if let Some(child) = ui::text_block(title, body) {
-        ui::push_div(page, child)
-    } else {
-        page
+pub(super) fn text(page: ui::RawDiv, title: &str, body: &str) -> ui::RawDiv {
+    let Some(mut block) = ui::v_stack(6.0) else {
+        return page;
+    };
+    if !title.is_empty() {
+        if let Some(line) = ui::settings_text(title, 16.0, None, true) {
+            block = ui::push_div(block, line);
+        }
     }
+    if !body.is_empty() {
+        if let Some(line) = ui::settings_text(body, 14.0, None, false) {
+            block = ui::push_div(block, line);
+        }
+    }
+    ui::push_div(page, block)
 }
-fn button(page: ui::RawDiv, id: u64, label: &str, primary: bool) -> ui::RawDiv {
+pub(super) fn button(page: ui::RawDiv, id: u64, label: &str, primary: bool) -> ui::RawDiv {
     if let Some(b) = ui::build_raw_button(
         &format!("vencord-action-{id}"),
         label,
@@ -51,12 +60,18 @@ fn button(page: ui::RawDiv, id: u64, label: &str, primary: bool) -> ui::RawDiv {
         &raw const BUTTON,
         id,
     ) {
-        ui::push_raw_button(page, b)
+        ui::compact_button(page, b)
     } else {
         page
     }
 }
-fn switch(page: ui::RawDiv, id: u64, title: &str, description: &str, on: bool) -> ui::RawDiv {
+pub(super) fn switch(
+    page: ui::RawDiv,
+    id: u64,
+    title: &str,
+    description: &str,
+    on: bool,
+) -> ui::RawDiv {
     if let Some(s) = ui::build_raw_switch(
         &format!("vencord-setting-{id}"),
         title,
@@ -70,7 +85,7 @@ fn switch(page: ui::RawDiv, id: u64, title: &str, description: &str, on: bool) -
         page
     }
 }
-fn select(
+pub(super) fn select(
     mut page: ui::RawDiv,
     id: u64,
     title: &str,
@@ -91,7 +106,7 @@ fn select(
         button(page, id, labels.get(current).unwrap_or(&"Change"), false)
     }
 }
-fn report(result: Result<String, String>) {
+pub(super) fn report(result: Result<String, String>) {
     let message = result.unwrap_or_else(|e| format!("Action failed: {e}"));
     if let Ok(mut status) = STATUS.lock() {
         *status = message;
@@ -115,19 +130,19 @@ fn explorer(path: &std::path::Path, file: bool) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     Ok(String::new())
 }
-fn modal(title: &str, sections: Vec<ui::ModalSection>) {
+pub(super) fn modal(title: &str, sections: Vec<ui::ModalSection>) {
     ui::open_page(ui::PageModalSpec {
         title: title.into(),
         sections,
     });
 }
-fn paragraph(title: &str, body: &str) -> ui::ModalSection {
+pub(super) fn paragraph(title: &str, body: &str) -> ui::ModalSection {
     ui::ModalSection::Text {
         title: Some(title.into()),
         text: body.into(),
     }
 }
-fn modal_button(label: &str, action: fn()) -> ui::ModalButton {
+pub(super) fn modal_button(label: &str, action: fn()) -> ui::ModalButton {
     ui::ModalButton {
         label: label.into(),
         danger: false,
@@ -211,28 +226,6 @@ fn plugin_details() {
         ],
     );
 }
-fn backup() -> Result<String, String> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let file = settings::home().join(format!("backups/native-settings-{stamp}.json"));
-    super::preferences::write(&file, settings::config())?;
-    explorer(&file, true)?;
-    Ok(format!("Settings exported to {}", file.display()))
-}
-fn restore_prompt() {
-    ui::open_prompt(ui::Prompt {
-        title: "Restore Native Settings — paste a backup JSON file path".into(),
-        on_submit: Arc::new(|path| {
-            let path = std::path::PathBuf::from(path.trim().trim_matches('"'));
-            let result = settings::restore(&path).map(|_| {
-                "Settings restored. Restart Phoenix to apply plugin startup changes.".into()
-            });
-            report(result);
-        }),
-    });
-}
 fn action(id: u64) {
     let result = match id {
         1 => open("https://github.com/sponsors/Vendicated"),
@@ -243,11 +236,8 @@ fn action(id: u64) {
             history();
             Ok(String::new())
         }
-        6 => backup(),
-        7 => {
-            restore_prompt();
-            Ok(String::new())
-        }
+        6 => super::backup::export_dialog(),
+        7 => super::backup::import_dialog(),
         8 => {
             plugin_details();
             Ok(String::new())
@@ -287,6 +277,15 @@ fn action(id: u64) {
             });
             Ok(String::new())
         }
+        16 => {
+            notification_settings();
+            Ok(String::new())
+        }
+        17 => {
+            plugin_ui_elements();
+            Ok(String::new())
+        }
+        30..=39 => super::cloud_ui::action(id),
         203 => {
             let current = settings::config()["notifications"]["timeoutMs"]
                 .as_u64()
@@ -325,17 +324,33 @@ unsafe fn toggled(id: *const u64, on: u8, _: *mut c_void, _: *mut c_void) {
     }
     let id = unsafe { *id };
     let _ = std::panic::catch_unwind(|| {
-        let result = match id {
-            100 => settings::change("updates", "checkOnStartup", json!(on != 0)),
-            101 => settings::change("updates", "notify", json!(on != 0)),
-            102 => settings::change(
-                "notifications",
-                "position",
-                json!(if on != 0 { "top-right" } else { "bottom-right" }),
-            ),
-            _ => Ok(()),
-        };
-        report(result.map(|_| String::new()));
+        std::thread::spawn(move || {
+            let result = match id {
+                100 => settings::change("updates", "checkOnStartup", json!(on != 0)),
+                101 => settings::change("updates", "notify", json!(on != 0)),
+                102 => settings::change(
+                    "notifications",
+                    "position",
+                    json!(if on != 0 { "top-right" } else { "bottom-right" }),
+                ),
+                110 => {
+                    if on != 0 {
+                        super::cloud::begin_authorize(false).map(|_| ())
+                    } else {
+                        settings::change("cloud", "enabled", json!(false))
+                    }
+                }
+                111 => {
+                    if super::cloud::authenticated() {
+                        settings::change("cloud", "settingsSync", json!(on != 0))
+                    } else {
+                        Err("Authorize Cloud Integrations first.".into())
+                    }
+                }
+                _ => Ok(()),
+            };
+            report(result.map(|_| String::new()));
+        });
     });
 }
 fn pick(id: u64, at: usize) -> Result<String, String> {
@@ -355,6 +370,16 @@ fn pick(id: u64, at: usize) -> Result<String, String> {
                 FILTER.store(at, Ordering::Release);
             }
         }
+        206 => {
+            TAG.store(at.min(2), Ordering::Release);
+        }
+        207 => {
+            super::cloud::set_rule(
+                ["both", "push", "pull", "manual"]
+                    .get(at)
+                    .unwrap_or(&"both"),
+            )?;
+        }
         _ => (),
     }
     Ok(String::new())
@@ -372,116 +397,259 @@ unsafe fn selected(id: *const u64, value: *const ui::SharedString, _: *mut c_voi
 }
 
 fn general(mut page: ui::RawDiv) -> ui::RawDiv {
-    if let Some(mut card) = ui::settings_card(Some(0x332e203a)) {
+    if let Some(mut card) = ui::settings_card(Some(0xffc3a3ce)) {
+        if let Some(mut background) = ui::settings_background(
+            "https://media.discordapp.net/stickers/1311070116305436712.png?size=2048",
+        ) {
+            ui::push_any(&mut card, &mut background);
+        }
         if let Some(mut row) = ui::h_row(16.0, true) {
-            if let Some(words) = ui::text_block(
-                "Support the Project",
-                "Please consider supporting the development of Vencord by donating!",
-            ) {
+            if let Some(mut words) = ui::v_stack(12.0) {
+                for (title, size, bold) in [
+                    ("Support the Project", 16.0, true),
+                    (
+                        "Please consider supporting the development of Vencord by donating!",
+                        14.0,
+                        false,
+                    ),
+                ] {
+                    if let Some(line) = ui::settings_text(title, size, Some(0xff17131c), bold) {
+                        words = ui::push_div(words, line);
+                    }
+                }
+                words = button(words, 1, "♡ Donate", true);
                 row = ui::push_div(row, words);
             }
-            if let Some(mut image) = ui::image_any(
-                "https://media.discordapp.net/stickers/1039992459209490513.png",
-                80.0,
-                80.0,
-                0.0,
-            ) {
-                ui::push_any(&mut row, &mut image);
+            if let Some(mut circle) = ui::settings_card(Some(0xffffffff)) {
+                ui::style_div(&mut circle, |s| {
+                    s.lengths(&s.at.corner_radii, ui::gpui_px(50.0));
+                    s.lengths(&s.at.padding, ui::gpui_px(16.0));
+                });
+                if let Some(mut image) = ui::image_any(
+                    "https://cdn.discordapp.com/emojis/1026533090627174460.png",
+                    65.0,
+                    65.0,
+                    0.0,
+                ) {
+                    ui::push_any(&mut circle, &mut image);
+                }
+                row = ui::push_div(row, circle);
             }
             card = ui::push_div(card, row);
         }
-        card = button(card, 1, "♥ Donate", true);
         page = ui::push_div(page, card);
     }
     page = text(page, "Quick Actions", "");
-    for group in [
-        vec![(5, "Notification Log"), (2, "Open Settings Folder")],
-        vec![
-            (10, "Relaunch Phoenix"),
-            (3, "View Source Code"),
-            (4, "Open Log Folder"),
-        ],
-    ] {
-        if let Some(mut row) = ui::h_row(8.0, false) {
-            for (id, label) in group {
-                row = button(row, id, label, false);
+    if let Some(mut card) = ui::settings_card(None) {
+        for group in [
+            vec![
+                (5, "▤ Notification Log"),
+                (10, "⟳ Relaunch Phoenix"),
+                (2, "▣ Open Settings Folder"),
+            ],
+            vec![(3, "⌘ View Source Code"), (4, "▤ Open Log Folder")],
+        ] {
+            if let Some(mut row) = ui::h_row(8.0, false) {
+                for (id, label) in group {
+                    row = button(row, id, label, false);
+                }
+                card = ui::push_div(card, row);
             }
-            page = ui::push_div(page, row);
         }
+        page = ui::push_div(page, card);
     }
-    let config = settings::config();
+    if let Some(line) = ui::divider() {
+        page = ui::push_div(page, line);
+    }
+    page = text(
+        page,
+        "Settings",
+        "Vencord for Phoenix · Early beta. PhoenixSwitcher is the only supported native plugin.",
+    );
     page = text(
         page,
         "Notifications",
-        "Vencord in-app notifications. Discord message notifications remain in Discord's settings.",
-    );
-    page = switch(
-        page,
-        102,
-        "Show notifications at the top right",
-        "Turn off to use the bottom right.",
-        config["notifications"]["position"] == "top-right",
-    );
-    let timeout = config["notifications"]["timeoutMs"]
-        .as_u64()
-        .unwrap_or(5000);
-    page = select(
-        page,
-        203,
-        "Notification Timeout",
-        &[
-            "Never automatically close",
-            "1 second",
-            "2.5 seconds",
-            "5 seconds",
-            "10 seconds",
-            "20 seconds",
-        ],
-        TIMEOUTS.iter().position(|&v| v == timeout).unwrap_or(3),
-    );
-    page = text(
-        page,
-        "Update cards",
-        "Update cards stay until dismissed or acted on, regardless of the notification timeout.",
-    );
-    let limit = config["notifications"]["logLimit"].as_u64().unwrap_or(50);
-    page = select(
-        page,
-        204,
-        "Notification Log Limit",
-        &["Disabled", "25", "50", "75", "100", "150", "200"],
-        LIMITS.iter().position(|&v| v == limit).unwrap_or(2),
+        "Settings for notifications sent by Vencord. Discord message notifications are configured in Discord.",
     );
     if let Some(row) = ui::h_row(8.0, false) {
-        let row = button(row, 11, "Test Notification", false);
-        page = ui::push_div(page, button(row, 5, "View Notification Log", false));
+        let row = button(row, 16, "Notification Settings", true);
+        page = ui::push_div(page, button(row, 5, "View Notification Log", true));
     }
-    page = text(
-        page,
-        "Backup & Restore",
-        "Export native preferences and plugin settings. Restore a native JSON backup by file path. Classic Vencord settings are separate.",
-    );
-    if let Some(row) = ui::h_row(8.0, false) {
-        let row = button(row, 6, "Export Settings", false);
-        page = ui::push_div(page, button(row, 7, "Import Settings", false));
+    if let Some(line) = ui::divider() {
+        page = ui::push_div(page, line);
     }
-    page = text(
-        page,
-        "Phoenix Compatibility",
-        "Early beta. Only plugins with a Phoenix implementation can run here. More compatibility is expected over time, including community contributions. QuickCSS, React DevTools and Electron window settings do not apply to the native client.",
-    );
     text(
         page,
         "About",
-        "Vencord for Phoenix · Native settings bridge based on Sunbird (EUPL-1.2). Vencord and PhoenixSwitcher are GPL-3.0-or-later. Donations support upstream Vencord.",
+        "Native settings bridge based on Sunbird (EUPL-1.2). Vencord and PhoenixSwitcher are GPL-3.0-or-later. Donations support upstream Vencord.",
     )
 }
-fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::RawDiv {
+fn notification_settings() {
+    let config = settings::config();
+    let timeout = config["notifications"]["timeoutMs"]
+        .as_u64()
+        .unwrap_or(5000);
+    let limit = config["notifications"]["logLimit"].as_u64().unwrap_or(50);
+    let sections = vec![
+        paragraph(
+            "Notification Style",
+            "Vencord in-app notifications. Desktop notification integration is not yet ported.",
+        ),
+        ui::ModalSection::Switch {
+            id: "vencord-notification-position".into(),
+            label: "Show notifications at the top right".into(),
+            description: Some("Turn off to use the bottom right.".into()),
+            checked: config["notifications"]["position"] == "top-right",
+            on_toggle: Arc::new(|on| {
+                report(
+                    settings::change(
+                        "notifications",
+                        "position",
+                        json!(if on { "top-right" } else { "bottom-right" }),
+                    )
+                    .map(|_| String::new()),
+                );
+                notification_settings();
+            }),
+        },
+        ui::ModalSection::Select {
+            id: "vencord-notification-timeout".into(),
+            label: "Notification Timeout".into(),
+            description: Some(
+                "0 means never automatically close. Update cards always stay until dismissed."
+                    .into(),
+            ),
+            chosen: format!("{} seconds", timeout as f64 / 1000.0),
+            open: false,
+            checks: false,
+            toggle: Arc::new(|| {}),
+            options: TIMEOUTS
+                .iter()
+                .map(|&ms| {
+                    (
+                        format!("{} seconds", ms as f64 / 1000.0),
+                        ms == timeout,
+                        Arc::new(move || {
+                            report(
+                                settings::change("notifications", "timeoutMs", json!(ms))
+                                    .map(|_| String::new()),
+                            );
+                            notification_settings();
+                        }) as ui::OnPress,
+                    )
+                })
+                .collect(),
+        },
+        ui::ModalSection::Select {
+            id: "vencord-notification-log-limit".into(),
+            label: "Notification Log Limit".into(),
+            description: Some("0 disables logging.".into()),
+            chosen: limit.to_string(),
+            open: false,
+            checks: false,
+            toggle: Arc::new(|| {}),
+            options: LIMITS
+                .iter()
+                .map(|&n| {
+                    (
+                        n.to_string(),
+                        n == limit,
+                        Arc::new(move || {
+                            report(
+                                settings::change("notifications", "logLimit", json!(n))
+                                    .map(|_| String::new()),
+                            );
+                            notification_settings();
+                        }) as ui::OnPress,
+                    )
+                })
+                .collect(),
+        },
+        ui::ModalSection::Buttons {
+            title: None,
+            buttons: vec![modal_button("Test Notification", || action(11))],
+        },
+    ];
+    modal("Notification Settings", sections);
+}
+fn plugin_ui_elements() {
+    modal(
+        "Manage plugin UI elements",
+        vec![
+            paragraph(
+                "Chatbar Buttons",
+                "Buttons of enabled native plugins will appear here.",
+            ),
+            paragraph(
+                "Message Popover Buttons",
+                "Buttons of enabled native plugins will appear here.",
+            ),
+            paragraph(
+                "Native support",
+                "PhoenixSwitcher does not add chatbar or message popover buttons.",
+            ),
+        ],
+    );
+}
+fn backup_page(mut page: ui::RawDiv) -> ui::RawDiv {
+    if let Some(card) = ui::settings_card(Some(0x333e3010)) {
+        page = ui::push_div(
+            page,
+            text(
+                card,
+                "Warning",
+                "Importing a settings file will overwrite your current settings.",
+            ),
+        );
+    }
     page = text(
         page,
-        "Plugin Management",
-        "Search by name, description or author. Open Details for compatibility, credits and source.",
+        "",
+        "You can import and export your Vencord settings as a JSON file. Transfer them to another device, or recover your preferences after reinstalling Vencord or Discord.",
     );
+    page = text(
+        page,
+        "Settings Export contains:",
+        "— Phoenix preferences and plugin settings\n— Preserved classic plugin settings and theme links\n— Preserved QuickCSS from imported classic backups",
+    );
+    page = text(
+        page,
+        "",
+        "Classic CSS and theme data are retained for round trips; they are not applied to Phoenix. Cloud credentials and device sync rules are not exported.",
+    );
+    if let Some(row) = ui::h_row(16.0, false) {
+        let row = button(row, 7, "Import Settings", true);
+        page = ui::push_div(page, button(row, 6, "Export Settings", true));
+    }
+    page
+}
+fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::RawDiv {
+    if let Some(card) = ui::settings_card(None) {
+        page = ui::push_div(
+            page,
+            text(
+                card,
+                "Plugin Management",
+                "Press the info button to get more information on a plugin. Plugins with settings expose them in their details.",
+            ),
+        );
+    }
+    if let Some(card) = ui::settings_card(None) {
+        page = ui::push_div(
+            page,
+            button(
+                text(
+                    card,
+                    "Manage plugin UI elements",
+                    "Allows you to hide buttons you don't like",
+                ),
+                17,
+                "Manage plugin UI elements  ›",
+                false,
+            ),
+        );
+    }
+    page = text(page, "Filters", "");
     let search = if let Some(mut field) = ui::search_field(app, window) {
         let text = field.text;
         ui::push_any(&mut page, &mut field.element);
@@ -491,61 +659,68 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
         SEARCH.lock().map(|s| s.clone()).unwrap_or_default()
     };
     let filter = FILTER.load(Ordering::Acquire);
-    page = select(
-        page,
-        205,
-        "Show",
-        &["All Plugins", "Enabled", "Disabled", "Favorites"],
-        filter,
-    );
+    let tag = TAG.load(Ordering::Acquire);
+    if let Some(mut row) = ui::h_row(10.0, false) {
+        if let Some(mut left) = ui::v_stack(0.0) {
+            ui::half_width(&mut left);
+            left = select(
+                left,
+                205,
+                "",
+                &["Show All", "Enabled", "Disabled", "Favorites"],
+                filter,
+            );
+            row = ui::push_div(row, left);
+        }
+        if let Some(mut right) = ui::v_stack(0.0) {
+            ui::half_width(&mut right);
+            right = select(
+                right,
+                206,
+                "",
+                &["Filter by Tags", "Utility", "Developers"],
+                tag,
+            );
+            row = ui::push_div(row, right);
+        }
+        page = ui::push_div(page, row);
+    }
+    page = text(page, "Plugins", "");
     let favorite = settings::config()["plugins"]["PhoenixSwitcher"]["isFavorite"]
         .as_bool()
         .unwrap_or(false);
     let matches = (filter != 1 || settings::enabled())
         && (filter != 2 || !settings::enabled())
         && (filter != 3 || favorite)
-        && "phoenixswitcher phoenix switch native startup discord john clout"
+        && tag < 2
+        && "phoenixswitcher phoenix switch native startup discord john clout utility"
             .contains(&search.trim().to_lowercase());
     if matches {
         if let Some(mut card) = ui::settings_card(None) {
+            ui::half_width(&mut card);
             if let Some(control) = settings::plugin_switch() {
                 card = ui::push_div(card, control);
             }
             card = text(
                 card,
-                "Compatibility",
-                "Native Phoenix support · GPL-3.0-or-later · John Clout",
+                "",
+                "Shows Phoenix switch controls and provides native startup support.",
             );
             if let Some(row) = ui::h_row(8.0, false) {
-                let row = button(row, 8, "Details", false);
+                let row = button(row, 8, "ⓘ Details", false);
                 card = ui::push_div(
                     card,
-                    button(
-                        row,
-                        9,
-                        if favorite {
-                            "★ Favorited"
-                        } else {
-                            "☆ Add to Favorites"
-                        },
-                        false,
-                    ),
+                    button(row, 9, if favorite { "★" } else { "☆" }, false),
                 );
             }
-            page = ui::push_div(page, card);
+            if let Some(row) = ui::h_row(12.0, false) {
+                page = ui::push_div(page, ui::push_div(row, card));
+            }
         }
     } else {
-        page = text(
-            page,
-            "No plugins meet the search criteria.",
-            "Only plugins ported to Phoenix appear in this list.",
-        );
+        page = text(page, "", "No plugins meet the search criteria.");
     }
-    text(
-        page,
-        "Phoenix plugin support",
-        "PhoenixSwitcher is the only supported plugin in this beta. Classic Vencord's JavaScript plugin catalog needs native ports before it can run here.",
-    )
+    page
 }
 pub fn updater_preferences(mut page: ui::RawDiv) -> ui::RawDiv {
     page = switch(
@@ -564,29 +739,23 @@ pub fn updater_preferences(mut page: ui::RawDiv) -> ui::RawDiv {
     );
     page = text(
         page,
-        "Repository",
+        "Repo",
         &format!(
             "{} · channel: {}",
             remote(),
             option_env!("VENCORD_RELEASE_TAG").unwrap_or("latest")
         ),
     );
-    button(page, 13, "Release Notes", false)
+    if let Some(line) = ui::divider() {
+        page = ui::push_div(page, line);
+    }
+    page
 }
 pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void) -> bool {
     let Some(mut page) = ui::settings_page() else {
         return false;
     };
     let tab = ui::selected_tab();
-    page = text(
-        page,
-        match tab {
-            ui::Tab::Plugins => "Plugins",
-            ui::Tab::Updater => "Updater",
-            _ => "Vencord",
-        },
-        "Vencord for Phoenix · Early beta",
-    );
     if settings::needs_restart() {
         if let Some(card) = ui::settings_card(Some(0x332e2610)) {
             let card = text(
@@ -600,6 +769,8 @@ pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void
     page = match tab {
         ui::Tab::Plugins => plugins(page, window, app),
         ui::Tab::Updater => super::updater::render(updater_preferences(page)),
+        ui::Tab::Cloud => super::cloud_ui::render(page),
+        ui::Tab::Backup => backup_page(page),
         _ => general(page),
     };
     let status = STATUS.lock().map(|s| s.clone()).unwrap_or_default();

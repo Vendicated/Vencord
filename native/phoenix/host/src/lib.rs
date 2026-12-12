@@ -9,10 +9,14 @@ use std::{
     path::PathBuf,
 };
 
+mod backup;
+mod cloud;
+mod cloud_ui;
+mod dialogs;
+mod notifications;
 mod preferences;
 mod settings;
 mod settings_ui;
-mod notifications;
 #[cfg(test)]
 static TEST_HOME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod updater;
@@ -271,7 +275,10 @@ pub unsafe extern "system" fn phoenix_prepare_startup(module: *mut c_void) -> u3
     }
     log("startup barrier complete: native host and plugin registration ready");
     settings_ui::apply_preferences();
-    if settings::flag("updates", "checkOnStartup") { updater::check(); }
+    cloud::start();
+    if settings::flag("updates", "checkOnStartup") {
+        updater::check();
+    }
     0
 }
 
