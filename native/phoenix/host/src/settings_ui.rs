@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Vencord contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::settings;
+use super::{artwork, settings};
 use phoenix_runtime_desktop::vencord_bridge as ui;
 use serde_json::json;
 use std::{
@@ -15,8 +15,6 @@ use std::{
     },
 };
 
-static BUTTON: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(clicked as *const c_void);
-static SWITCH: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(toggled as *const c_void);
 static SELECT: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(selected as *const c_void);
 static TAG: AtomicUsize = AtomicUsize::new(0);
 static FILTER: AtomicUsize = AtomicUsize::new(0);
@@ -32,6 +30,9 @@ fn source() -> String {
     format!("https://github.com/{}", remote())
 }
 pub(super) fn text(page: ui::RawDiv, title: &str, body: &str) -> ui::RawDiv {
+    if title.is_empty() && body.is_empty() {
+        return page;
+    }
     let Some(mut block) = ui::v_stack(6.0) else {
         return page;
     };
@@ -48,22 +49,97 @@ pub(super) fn text(page: ui::RawDiv, title: &str, body: &str) -> ui::RawDiv {
     ui::push_div(page, block)
 }
 pub(super) fn button(page: ui::RawDiv, id: u64, label: &str, primary: bool) -> ui::RawDiv {
-    if let Some(b) = ui::build_raw_button(
-        &format!("vencord-action-{id}"),
-        label,
-        if primary {
-            ui::BtnVariant::Primary
+    if let Some(control) = action_control(id, label, None, if primary { 1 } else { 0 }, None, false)
+    {
+        if let Some(row) = ui::h_row(0.0, false) {
+            ui::push_div(page, ui::push_div(row, control))
         } else {
-            ui::BtnVariant::Secondary
-        },
-        ui::BtnSize::Medium,
-        &raw const BUTTON,
-        id,
-    ) {
-        ui::compact_button(page, b)
+            page
+        }
     } else {
         page
     }
+}
+pub(super) fn action_control(
+    id: u64,
+    label: &str,
+    icon: Option<&str>,
+    kind: u8,
+    width: Option<f32>,
+    disabled: bool,
+) -> Option<ui::RawDiv> {
+    let mut control = ui::h_row(8.0, false)?;
+    let foreground = if kind == 5 {
+        0xff00a8fc
+    } else if kind == 2 {
+        0xff17131c
+    } else if kind == 1 {
+        0xffffffff
+    } else {
+        ui::color("text")
+    };
+    ui::style_div(&mut control, |s| {
+        s.lengths(
+            &s.at.corner_radii,
+            ui::gpui_px(if kind >= 3 { 16.0 } else { 8.0 }),
+        );
+        s.pad_xy(
+            if kind == 5 {
+                0.0
+            } else if kind >= 3 {
+                4.0
+            } else {
+                12.0
+            },
+            if kind == 5 {
+                0.0
+            } else if kind >= 3 {
+                4.0
+            } else {
+                8.0
+            },
+        );
+        if let Some(width) = width {
+            s.length(s.at.size[0], ui::gpui_px(width));
+        }
+        if disabled {
+            s.float(s.at.opacity, 0.5);
+        }
+        if kind < 3 {
+            s.solid_background(ui::argb_to_hsla(if kind == 1 {
+                ui::color("accent")
+            } else if kind == 2 {
+                0xffffffff
+            } else {
+                ui::color("secondary")
+            }));
+        }
+        if kind == 3 {
+            s.solid_background(ui::argb_to_hsla(ui::color("secondary")));
+        }
+    });
+    if let Some(source) = icon {
+        if let Some(mut svg) = ui::svg(
+            source,
+            if kind >= 3 { 20.0 } else { 24.0 },
+            if kind == 2 { 0xffec68a4 } else { foreground },
+        ) {
+            ui::push_any(&mut control, &mut svg);
+        }
+    }
+    if !label.is_empty() {
+        if let Some(words) = ui::settings_text(label, 14.0, Some(foreground), false) {
+            control = ui::push_div(control, words);
+        }
+    }
+    if !disabled && (kind == 0 || kind == 3) {
+        ui::action_hover(&mut control, &format!("{id}-{label}"));
+    }
+    Some(if disabled {
+        control
+    } else {
+        ui::clickable_named(control, id, &format!("{id}-{label}"))
+    })
 }
 pub(super) fn switch(
     page: ui::RawDiv,
@@ -72,18 +148,74 @@ pub(super) fn switch(
     description: &str,
     on: bool,
 ) -> ui::RawDiv {
-    if let Some(s) = ui::build_raw_switch(
-        &format!("vencord-setting-{id}"),
-        title,
-        Some(description),
-        on,
-        &raw const SWITCH,
-        id,
-    ) {
-        ui::push_div(page, s)
-    } else {
-        page
+    switch_disabled(page, id, title, description, on, false)
+}
+pub(super) fn switch_disabled(
+    page: ui::RawDiv,
+    id: u64,
+    title: &str,
+    description: &str,
+    on: bool,
+    disabled: bool,
+) -> ui::RawDiv {
+    let Some(mut row) = ui::h_row(16.0, true) else {
+        return page;
+    };
+    if let Some(mut words) = ui::v_stack(6.0) {
+        if let Some(title) = ui::settings_text(title, 16.0, None, true) {
+            words = ui::push_div(words, title);
+        }
+        if !description.is_empty() {
+            if let Some(desc) =
+                ui::settings_text(description, 14.0, Some(ui::color("muted")), false)
+            {
+                words = ui::push_div(words, desc);
+            }
+        }
+        row = ui::push_div(row, words);
     }
+    if let Some(track) = toggle_control(id, on, disabled) {
+        row = ui::push_div(row, track);
+    }
+    if disabled {
+        ui::style_div(&mut row, |s| s.float(s.at.opacity, 0.5));
+    }
+    ui::push_div(page, row)
+}
+fn toggle_control(id: u64, on: bool, disabled: bool) -> Option<ui::RawDiv> {
+    let mut track = ui::v_stack(0.0)?;
+    let color = if on { ui::color("accent") } else { 0xff80848e };
+    ui::style_div(&mut track, |s| {
+        s.length(s.at.size[0], ui::gpui_px(44.0));
+        s.length(s.at.min_size[0], ui::gpui_px(44.0));
+        s.length(s.at.size[1], ui::gpui_px(24.0));
+        s.lengths(&s.at.corner_radii, ui::gpui_px(12.0));
+        s.float(s.at.flex_shrink, 0.0);
+        s.solid_background(ui::argb_to_hsla(color));
+    });
+    let mut thumb = ui::h_row(0.0, false)?;
+    ui::style_div(&mut thumb, |s| {
+        s.set(s.at.position, 1);
+        s.length(s.at.inset[0], ui::gpui_px(3.0));
+        s.length(s.at.inset[3], ui::gpui_px(if on { 23.0 } else { 3.0 }));
+        s.lengths(&s.at.size, ui::gpui_px(18.0));
+        s.lengths(&s.at.corner_radii, ui::gpui_px(9.0));
+        s.solid_background(ui::argb_to_hsla(0xffffffff));
+        s.pad_xy(2.0, 2.0);
+    });
+    if let Some(mut icon) = ui::svg(
+        if on { artwork::CHECK } else { artwork::CLOSE },
+        14.0,
+        color,
+    ) {
+        ui::push_any(&mut thumb, &mut icon);
+    }
+    track = ui::push_div(track, thumb);
+    Some(if disabled {
+        track
+    } else {
+        ui::clickable(track, id)
+    })
 }
 pub(super) fn select(
     mut page: ui::RawDiv,
@@ -198,36 +330,145 @@ fn history() {
     modal("Notification Log", sections);
 }
 fn plugin_details() {
-    modal(
-        "PhoenixSwitcher",
-        vec![
-            paragraph(
-                "Description",
-                "Shows Discord's Phoenix switch controls and provides native startup support for the early Phoenix beta.",
-            ),
-            paragraph("Author", "John Clout · Discord 1196562559537520793"),
-            paragraph(
-                "Compatibility",
-                "Classic Discord and the supported Windows x64 Phoenix build. Phoenix support is early beta; other plugins need their own native implementations. Changes to native startup support require a restart.",
-            ),
-            paragraph(
-                "License",
-                "GPL-3.0-or-later. Native settings bridge derived from Sunbird under EUPL-1.2.",
-            ),
-            ui::ModalSection::Buttons {
-                title: None,
-                buttons: vec![modal_button("View Source Code", || {
-                    report(open(&format!(
-                        "{}/tree/HEAD/src/plugins/phoenixSwitcher.discordDesktop",
-                        source()
-                    )))
-                })],
-            },
-        ],
-    );
+    ui::open_page(ui::PageModalSpec {
+        title: "PhoenixSwitcher".into(),
+        sections: vec![ui::ModalSection::Embedded(plugin_modal)],
+    });
 }
-fn action(id: u64) {
+fn plugin_modal(_window: *mut c_void, _app: *mut c_void) -> Option<ui::RawDiv> {
+    let mut card = ui::settings_card(None)?;
+    ui::style_div(&mut card, |s| {
+        s.length(s.at.size[0], ui::gpui_px(680.0));
+        s.lengths(&s.at.padding, ui::gpui_px(24.0));
+    });
+    let mut header = ui::h_row(4.0, true)?;
+    let mut toolbar = ui::h_row(4.0, false)?;
+    let title = ui::settings_text("PhoenixSwitcher", 20.0, None, true)?;
+    header = ui::push_div(header, title);
+    let favorite = settings::config()["plugins"]["PhoenixSwitcher"]["isFavorite"]
+        .as_bool()
+        .unwrap_or(false);
+    for (id, icon) in [
+        (
+            9,
+            if favorite {
+                artwork::STAR_FILLED
+            } else {
+                artwork::STAR_OUTLINED
+            },
+        ),
+        (21, artwork::WEBSITE_ICON),
+        (20, artwork::GITHUB_ICON),
+        (19, artwork::CLOSE),
+    ] {
+        if let Some(control) = action_control(
+            id,
+            "",
+            Some(icon),
+            if id == 19 { 4 } else { 3 },
+            None,
+            false,
+        ) {
+            toolbar = ui::push_div(toolbar, control);
+        }
+    }
+    header = ui::push_div(header, toolbar);
+    card = ui::push_div(card, header);
+    card = text(
+        card,
+        "",
+        "Shows Discord's Phoenix switch controls and provides native startup support for the early Phoenix beta.",
+    );
+    if let Some(mut tags) = ui::h_row(4.0, false) {
+        if let Some(mut tag) = ui::settings_text("Utility", 14.0, None, false) {
+            ui::style_div(&mut tag, |s| {
+                s.pad_xy(10.0, 6.0);
+                s.lengths(&s.at.corner_radii, ui::gpui_px(18.0));
+                s.lengths(&s.at.border_widths, ui::gpui_px(1.0));
+                s.hsla(s.at.border_color, ui::argb_to_hsla(ui::color("border")));
+            });
+            tags = ui::push_div(tags, tag);
+        }
+        card = ui::push_div(card, tags);
+    }
+    card = text(card, "Authors", "");
+    if let Some(mut author) = ui::h_row(8.0, false) {
+        let id = 1196562559537520793u64;
+        let url = format!(
+            "https://cdn.discordapp.com/embed/avatars/{}.png",
+            (id >> 22) % 6
+        );
+        if let Some(mut avatar) = ui::image_any(&url, 32.0, 32.0, 16.0) {
+            ui::push_any(&mut author, &mut avatar);
+        }
+        if let Some(name) = ui::settings_text("John Clout", 14.0, None, false) {
+            author = ui::push_div(author, name);
+        }
+        card = ui::push_div(card, ui::clickable(author, 22));
+    }
+    card = text(card, "Settings", "There are no settings for this plugin.");
+    Some(card)
+}
+pub(super) fn action(id: u64) {
     let result = match id {
+        19 => {
+            ui::dismiss_modal();
+            Ok(String::new())
+        }
+        20 => open(&format!(
+            "{}/tree/HEAD/src/plugins/phoenixSwitcher.discordDesktop",
+            source()
+        )),
+        21 => open(&format!("{}/blob/HEAD/native/phoenix/README.md", source())),
+        22 => {
+            modal(
+                "John Clout",
+                vec![paragraph(
+                    "Contributor",
+                    "PhoenixSwitcher · Discord 1196562559537520793",
+                )],
+            );
+            Ok(String::new())
+        }
+        24 => {
+            if let Some(revision) = super::updater::installed_revision() {
+                open(&format!("{}/commit/{revision}", source()))
+            } else {
+                Ok(String::new())
+            }
+        }
+        23 => settings::set_enabled(!settings::enabled()).map(|_| String::new()),
+        100 => settings::change(
+            "updates",
+            "checkOnStartup",
+            json!(!settings::flag("updates", "checkOnStartup")),
+        )
+        .map(|_| String::new()),
+        101 => settings::change(
+            "updates",
+            "notify",
+            json!(!settings::flag("updates", "notify")),
+        )
+        .map(|_| String::new()),
+        110 => {
+            if super::cloud::authenticated() {
+                settings::change("cloud", "enabled", json!(false)).map(|_| String::new())
+            } else {
+                super::cloud::begin_authorize(false)
+            }
+        }
+        111 => {
+            if super::cloud::authenticated() {
+                settings::change(
+                    "cloud",
+                    "settingsSync",
+                    json!(!settings::flag("cloud", "settingsSync")),
+                )
+                .map(|_| String::new())
+            } else {
+                Err("Authorize Cloud Integrations first.".into())
+            }
+        }
         1 => open("https://github.com/sponsors/Vendicated"),
         2 => explorer(&settings::home(), false),
         3 => open(&source()),
@@ -309,50 +550,6 @@ fn action(id: u64) {
     };
     report(result);
 }
-unsafe extern "C" fn clicked(id: *const u64, _: *const c_void, _: *mut c_void, _: *mut c_void) {
-    if id.is_null() {
-        return;
-    }
-    let id = unsafe { *id };
-    let _ = std::panic::catch_unwind(|| {
-        std::thread::spawn(move || action(id));
-    });
-}
-unsafe fn toggled(id: *const u64, on: u8, _: *mut c_void, _: *mut c_void) {
-    if id.is_null() {
-        return;
-    }
-    let id = unsafe { *id };
-    let _ = std::panic::catch_unwind(|| {
-        std::thread::spawn(move || {
-            let result = match id {
-                100 => settings::change("updates", "checkOnStartup", json!(on != 0)),
-                101 => settings::change("updates", "notify", json!(on != 0)),
-                102 => settings::change(
-                    "notifications",
-                    "position",
-                    json!(if on != 0 { "top-right" } else { "bottom-right" }),
-                ),
-                110 => {
-                    if on != 0 {
-                        super::cloud::begin_authorize(false).map(|_| ())
-                    } else {
-                        settings::change("cloud", "enabled", json!(false))
-                    }
-                }
-                111 => {
-                    if super::cloud::authenticated() {
-                        settings::change("cloud", "settingsSync", json!(on != 0))
-                    } else {
-                        Err("Authorize Cloud Integrations first.".into())
-                    }
-                }
-                _ => Ok(()),
-            };
-            report(result.map(|_| String::new()));
-        });
-    });
-}
 fn pick(id: u64, at: usize) -> Result<String, String> {
     match id {
         203 => {
@@ -396,8 +593,9 @@ unsafe fn selected(id: *const u64, value: *const ui::SharedString, _: *mut c_voi
     });
 }
 
-fn general(mut page: ui::RawDiv) -> ui::RawDiv {
+fn general(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::RawDiv {
     if let Some(mut card) = ui::settings_card(Some(0xffc3a3ce)) {
+        ui::style_div(&mut card, |s| s.pad_xy(24.0, 16.0));
         if let Some(mut background) = ui::settings_background(
             "https://media.discordapp.net/stickers/1311070116305436712.png?size=2048",
         ) {
@@ -417,20 +615,23 @@ fn general(mut page: ui::RawDiv) -> ui::RawDiv {
                         words = ui::push_div(words, line);
                     }
                 }
-                words = button(words, 1, "♡ Donate", true);
+                if let Some(control) =
+                    action_control(1, "Donate", Some(artwork::HEART), 2, None, false)
+                {
+                    if let Some(row) = ui::h_row(0.0, false) {
+                        words = ui::push_div(words, ui::push_div(row, control));
+                    }
+                }
                 row = ui::push_div(row, words);
             }
             if let Some(mut circle) = ui::settings_card(Some(0xffffffff)) {
                 ui::style_div(&mut circle, |s| {
                     s.lengths(&s.at.corner_radii, ui::gpui_px(50.0));
                     s.lengths(&s.at.padding, ui::gpui_px(16.0));
+                    s.lengths(&s.at.border_widths, ui::gpui_px(0.0));
+                    s.float(s.at.flex_shrink, 0.0);
                 });
-                if let Some(mut image) = ui::image_any(
-                    "https://cdn.discordapp.com/emojis/1026533090627174460.png",
-                    65.0,
-                    65.0,
-                    0.0,
-                ) {
+                if let Some(mut image) = super::banner::render(window, app) {
                     ui::push_any(&mut circle, &mut image);
                 }
                 row = ui::push_div(row, circle);
@@ -441,17 +642,39 @@ fn general(mut page: ui::RawDiv) -> ui::RawDiv {
     }
     page = text(page, "Quick Actions", "");
     if let Some(mut card) = ui::settings_card(None) {
-        for group in [
-            vec![
-                (5, "▤ Notification Log"),
-                (10, "⟳ Relaunch Phoenix"),
-                (2, "▣ Open Settings Folder"),
-            ],
-            vec![(3, "⌘ View Source Code"), (4, "▤ Open Log Folder")],
-        ] {
+        ui::style_div(&mut card, |s| {
+            s.lengths(&s.at.padding, ui::gpui_px(8.0));
+            s.lengths(&s.at.gap, ui::gpui_px(8.0));
+        });
+        let columns = if super::dialogs::window_width().is_some_and(|width| width <= 1040.0) {
+            2
+        } else {
+            3
+        };
+        let actions = [
+            (5, "Notification Log", artwork::LOG_ICON),
+            (10, "Relaunch Phoenix", artwork::RESTART_ICON),
+            (2, "Open Settings Folder", artwork::FOLDER_ICON),
+            (3, "View Source Code", artwork::GITHUB_ICON),
+            (4, "Open Log Folder", artwork::LOG_ICON),
+        ];
+        for group in actions.chunks(columns) {
             if let Some(mut row) = ui::h_row(8.0, false) {
-                for (id, label) in group {
-                    row = button(row, id, label, false);
+                for index in 0..columns {
+                    let control = if let Some(&(id, label, icon)) = group.get(index) {
+                        action_control(id, label, Some(icon), 0, None, false)
+                    } else {
+                        ui::v_stack(0.0)
+                    };
+                    if let Some(mut control) = control {
+                        ui::style_div(&mut control, |s| {
+                            s.length(s.at.size[0], ui::fraction(1.0 / columns as f32));
+                            s.length(s.at.min_size[0], ui::gpui_px(0.0));
+                            s.float(s.at.flex_shrink, 1.0);
+                            s.pad_xy(9.0, 8.0);
+                        });
+                        row = ui::push_div(row, control);
+                    }
                 }
                 card = ui::push_div(card, row);
             }
@@ -592,7 +815,10 @@ fn plugin_ui_elements() {
     );
 }
 fn backup_page(mut page: ui::RawDiv) -> ui::RawDiv {
-    if let Some(card) = ui::settings_card(Some(0x333e3010)) {
+    if let Some(mut card) = ui::settings_card(Some(0x263f2e00)) {
+        ui::style_div(&mut card, |s| {
+            s.hsla(s.at.border_color, ui::argb_to_hsla(0xff8b6500))
+        });
         page = ui::push_div(
             page,
             text(
@@ -624,30 +850,41 @@ fn backup_page(mut page: ui::RawDiv) -> ui::RawDiv {
     page
 }
 fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::RawDiv {
-    if let Some(card) = ui::settings_card(None) {
-        page = ui::push_div(
-            page,
-            text(
-                card,
-                "Plugin Management",
-                "Press the info button to get more information on a plugin. Plugins with settings expose them in their details.",
-            ),
+    if let Some(mut card) = ui::settings_card(None) {
+        ui::style_div(&mut card, |s| {
+            s.length(s.at.min_size[1], ui::gpui_px(128.0))
+        });
+        card = text(
+            card,
+            "Plugin Management",
+            "Press the cog wheel or info icon to get more info on a plugin\nPlugins with a cog wheel have settings you can modify!",
         );
+        page = ui::push_div(page, card);
     }
-    if let Some(card) = ui::settings_card(None) {
-        page = ui::push_div(
-            page,
-            button(
-                text(
-                    card,
-                    "Manage plugin UI elements",
+    if let Some(mut card) = ui::settings_card(None) {
+        if let Some(mut row) = ui::h_row(12.0, true) {
+            if let Some(mut words) = ui::v_stack(4.0) {
+                if let Some(title) =
+                    ui::settings_text("Manage plugin UI elements", 16.0, None, true)
+                {
+                    words = ui::push_div(words, title);
+                }
+                if let Some(body) = ui::settings_text(
                     "Allows you to hide buttons you don't like",
-                ),
-                17,
-                "Manage plugin UI elements  ›",
-                false,
-            ),
-        );
+                    12.0,
+                    Some(ui::color("muted")),
+                    false,
+                ) {
+                    words = ui::push_div(words, body);
+                }
+                row = ui::push_div(row, words);
+            }
+            if let Some(mut icon) = ui::svg(artwork::CHEVRON, 24.0, ui::color("muted")) {
+                ui::push_any(&mut row, &mut icon);
+            }
+            card = ui::push_div(card, row);
+        }
+        page = ui::push_div(page, ui::clickable(card, 17));
     }
     page = text(page, "Filters", "");
     let search = if let Some(mut field) = ui::search_field(app, window) {
@@ -698,21 +935,31 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
     if matches {
         if let Some(mut card) = ui::settings_card(None) {
             ui::half_width(&mut card);
-            if let Some(control) = settings::plugin_switch() {
-                card = ui::push_div(card, control);
+            ui::style_div(&mut card, |s| {
+                s.lengths(&s.at.padding, ui::gpui_px(12.0));
+            });
+            if let Some(mut header) = ui::h_row(8.0, true) {
+                if let Some(title) = ui::settings_text("PhoenixSwitcher", 16.0, None, true) {
+                    header = ui::push_div(header, title);
+                }
+                if let Some(mut controls) = ui::h_row(8.0, false) {
+                    if let Some(info) =
+                        action_control(8, "", Some(artwork::INFO_ICON), 4, None, false)
+                    {
+                        controls = ui::push_div(controls, info);
+                    }
+                    if let Some(toggle) = toggle_control(23, settings::enabled(), false) {
+                        controls = ui::push_div(controls, toggle);
+                    }
+                    header = ui::push_div(header, controls);
+                }
+                card = ui::push_div(card, header);
             }
             card = text(
                 card,
                 "",
                 "Shows Phoenix switch controls and provides native startup support.",
             );
-            if let Some(row) = ui::h_row(8.0, false) {
-                let row = button(row, 8, "ⓘ Details", false);
-                card = ui::push_div(
-                    card,
-                    button(row, 9, if favorite { "★" } else { "☆" }, false),
-                );
-            }
             if let Some(row) = ui::h_row(12.0, false) {
                 page = ui::push_div(page, ui::push_div(row, card));
             }
@@ -737,15 +984,23 @@ pub fn updater_preferences(mut page: ui::RawDiv) -> ui::RawDiv {
         "Show an actionable in-app card when a compatible update is available.",
         settings::flag("updates", "notify"),
     );
-    page = text(
-        page,
-        "Repo",
-        &format!(
-            "{} · channel: {}",
-            remote(),
-            option_env!("VENCORD_RELEASE_TAG").unwrap_or("latest")
-        ),
-    );
+    if let Some(mut group) = ui::v_stack(8.0) {
+        group = text(group, "Repo", "");
+        if let Some(mut row) = ui::h_row(4.0, false) {
+            if let Some(link) = action_control(3, remote(), None, 5, None, false) {
+                row = ui::push_div(row, link);
+            }
+            if let Some(revision) = super::updater::installed_revision() {
+                if let Some(link) =
+                    action_control(24, &format!("({revision})"), None, 5, None, false)
+                {
+                    row = ui::push_div(row, link);
+                }
+            }
+            group = ui::push_div(group, row);
+        }
+        page = ui::push_div(page, group);
+    }
     if let Some(line) = ui::divider() {
         page = ui::push_div(page, line);
     }
@@ -755,6 +1010,7 @@ pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void
     let Some(mut page) = ui::settings_page() else {
         return false;
     };
+    ui::set_actions(action);
     let tab = ui::selected_tab();
     if settings::needs_restart() {
         if let Some(card) = ui::settings_card(Some(0x332e2610)) {
@@ -769,17 +1025,13 @@ pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void
     page = match tab {
         ui::Tab::Plugins => plugins(page, window, app),
         ui::Tab::Updater => super::updater::render(updater_preferences(page)),
-        ui::Tab::Cloud => super::cloud_ui::render(page),
+        ui::Tab::Cloud => super::cloud_ui::render(page, window, app),
         ui::Tab::Backup => backup_page(page),
-        _ => general(page),
+        _ => general(page, window, app),
     };
     let status = STATUS.lock().map(|s| s.clone()).unwrap_or_default();
     if !status.is_empty() {
         page = text(page, "Status", &status);
-    }
-    let error = settings::status();
-    if !error.is_empty() {
-        page = text(page, "Plugin change failed", &error);
     }
     ui::write_any(page, out);
     true

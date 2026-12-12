@@ -21,9 +21,7 @@ static CONTROL: OnceLock<Control> = OnceLock::new();
 static DATA: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
 static STARTED_ENABLED: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
-static STATUS: Mutex<String> = Mutex::new(String::new());
 static CHANGE: Mutex<()> = Mutex::new(());
-static SWITCH: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(switch_changed as *const c_void);
 
 pub fn home() -> PathBuf {
     std::env::var_os("VENCORD_PHOENIX_TEST_HOME")
@@ -177,37 +175,8 @@ fn change_plugin(on: bool, data: serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
-unsafe fn switch_changed(_: *const u64, checked: u8, _: *mut c_void, _: *mut c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let result = set_enabled(checked != 0);
-        let message = result.err().unwrap_or_default();
-        if !message.is_empty() {
-            super::log(&message);
-        }
-        if let Ok(mut status) = STATUS.lock() {
-            *status = message;
-        }
-        ui::refresh();
-    });
-}
-
 pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void) -> bool {
     ui::with_app(app, || super::settings_ui::render(out, window, app))
-}
-
-pub fn plugin_switch() -> Option<ui::RawDiv> {
-    ui::build_raw_switch(
-        "vencord-phoenix-switcher",
-        "PhoenixSwitcher",
-        None,
-        enabled(),
-        &raw const SWITCH,
-        0,
-    )
-}
-
-pub fn status() -> String {
-    STATUS.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
 pub fn needs_restart() -> bool {

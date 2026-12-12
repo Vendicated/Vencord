@@ -517,3 +517,13 @@ pub fn notifications_changed() {
         clear_notice();
     }
 }
+
+pub fn installed_revision() -> Option<String> {
+    let state = STATE.lock().ok()?;
+    let State::Ready(data) = &*state else {
+        return None;
+    };
+    let revision = data["installedVersion"].as_str()?;
+    (revision.len() >= 4 && revision.len() <= 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| revision.to_owned())
+}

@@ -70,7 +70,11 @@ pub fn action(id: u64) -> Result<String, String> {
         _ => Ok(String::new()),
     }
 }
-pub fn render(mut page: ui::RawDiv) -> ui::RawDiv {
+pub fn render(
+    mut page: ui::RawDiv,
+    window: *mut std::ffi::c_void,
+    app: *mut std::ffi::c_void,
+) -> ui::RawDiv {
     let config = settings::config();
     let authenticated = cloud::authenticated();
     page = text(
@@ -97,19 +101,31 @@ pub fn render(mut page: ui::RawDiv) -> ui::RawDiv {
         "Backend URL",
         "Which backend to use when using cloud integrations.",
     );
-    if let Some(card) = ui::settings_card(None) {
-        page = ui::push_div(
-            page,
-            text(
-                card,
-                "",
-                config["cloud"]["url"]
-                    .as_str()
-                    .unwrap_or("https://api.vencord.dev/"),
-            ),
-        );
+    if let Some(mut input) = ui::input(
+        window,
+        app,
+        "vencord-cloud-backend",
+        config["cloud"]["url"]
+            .as_str()
+            .unwrap_or("https://api.vencord.dev/"),
+        Arc::new(|url| report(cloud::set_backend(&url))),
+    ) {
+        ui::push_any(&mut page, &mut input);
+    } else {
+        page = button(page, 30, "Edit Backend URL", false);
     }
-    page = button(page, 30, "Edit Backend URL", false);
+    if let Some(control) = super::settings_ui::action_control(
+        33,
+        "Reauthorise",
+        Some(super::artwork::RESTART_ICON),
+        1,
+        None,
+        !authenticated,
+    ) {
+        let mut control = control;
+        ui::style_div(&mut control, |s| s.length(s.at.size[0], ui::fraction(1.0)));
+        page = ui::push_div(page, control);
+    }
     if cloud::AUTH_PENDING.load(Ordering::Acquire) {
         page = text(
             page,
@@ -118,19 +134,19 @@ pub fn render(mut page: ui::RawDiv) -> ui::RawDiv {
         );
         page = button(page, 32, "Complete Authorization", true);
     } else if authenticated {
-        page = button(page, 33, "⟳ Reauthorise", true);
         page = text(page, "Connected account", &cloud::connected_user());
     }
     if let Some(line) = ui::divider() {
         page = ui::push_div(page, line);
     }
     page = text(page, "Settings Sync", "");
-    page = switch(
+    page = super::settings_ui::switch_disabled(
         page,
         111,
         "Enable Settings Sync",
         "Save Vencord settings to the cloud to keep preferences the same on all your devices.",
         authenticated && settings::flag("cloud", "settingsSync"),
+        !authenticated,
     );
     if !authenticated {
         page = text(page, "", "Authorize Cloud Integrations to enable sync.");

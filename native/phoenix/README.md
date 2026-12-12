@@ -86,7 +86,9 @@ Update checks have a 60-second deadline and a **Cancel Check** button. A timed-o
 
 ## Native settings parity
 
-The General page follows classic Vencord's donation banner, grouped Quick Actions, divider and Notifications section. Plugin management has an information card, UI-elements dialog, search, status/tag filters, compact plugin cards, favorites, details and restart prompts. Updater actions use compact buttons. Native widgets and fonts still differ from the React implementation; this is not a pixel-identical theme port.
+The General page follows classic Vencord's donation banner, grouped Quick Actions, divider and Notifications section. Quick Actions use Vencord SVG icons and equal columns, switching from three to two at a 1040-logical-pixel window width. The banner uses the upstream animated Shiggy APNG variant; native playback decodes and registers its individual frames rather than flattening the image to its preview. Fetch or asset-registration failure leaves a still-image fallback.
+
+Plugin management has an information card, one clickable UI-elements row, search, status/tag filters and compact plugin cards. Info appears beside the enable switch; favorites, source links, tags, authors and settings appear in the details modal. The author currently uses a public default avatar, without fetching a Discord user profile. Updater actions use compact buttons and repository/revision links. Cards, controls and text observe Phoenix's semantic palette without applying a theme. Native widgets and font metrics still differ from the React implementation; this is not a pixel-identical theme port.
 
 **Backup & Restore** is a separate sidebar page. Import/Export use Windows file dialogs and the classic `{ settings, quickCss }` JSON envelope. Phoenix preferences occupy `settings.phoenix`; classic plugin settings, theme links, QuickCSS and unknown fields are retained for round trips without being applied to the native renderer. Legacy native-only backup files still import. Invalid files and unsafe object keys are rejected before replacement; the prior config is saved to `backups/before-last-restore.json`.
 

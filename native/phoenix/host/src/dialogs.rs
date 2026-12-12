@@ -30,6 +30,15 @@ fn owner() -> HWND {
     }
     result
 }
+pub fn window_width() -> Option<f32> {
+    let hwnd = owner();
+    let mut rect = unsafe { std::mem::zeroed() };
+    if hwnd.is_null() || unsafe { GetClientRect(hwnd, &mut rect) } == 0 {
+        return None;
+    }
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(hwnd) }.max(96);
+    Some((rect.right - rect.left) as f32 * 96.0 / dpi as f32)
+}
 pub fn choose(save: bool) -> Result<Option<PathBuf>, String> {
     let mut buffer = vec![0u16; 32768];
     if save {

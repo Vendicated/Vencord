@@ -9,7 +9,9 @@ use std::{
     path::PathBuf,
 };
 
+mod artwork;
 mod backup;
+mod banner;
 mod cloud;
 mod cloud_ui;
 mod dialogs;

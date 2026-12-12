@@ -114,6 +114,29 @@ index 6c09430..ee4fafb 100644
     };
  
     page = b.push_div(page, column);
+diff --git a/crates/runtime-desktop/src/icons.rs b/crates/runtime-desktop/src/icons.rs
+index 3c5203b..10381cf 100644
+--- a/crates/runtime-desktop/src/icons.rs
++++ b/crates/runtime-desktop/src/icons.rs
+@@ -69,6 +69,18 @@ pub fn register(svg: &str) -> Option<&'static str> {
+    Some(path)
+ }
+ 
++/// Register an owned PNG frame for native settings animation.
++pub fn register_image(bytes: &[u8]) -> Option<&'static str> {
++   if !ready() || bytes.len() > 256 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return None; }
++   let name = format!("{PREFIX}{:016x}.png", fnv1a(bytes));
++   let mut icons = ICONS.write().unwrap_or_else(PoisonError::into_inner);
++   if let Some((&known, _)) = icons.get_key_value(name.as_str()) { return Some(known); }
++   if icons.len() >= MAX_ICONS { return None; }
++   let name = gpui::intern_str(&name);
++   icons.insert(name, bytes.into());
++   Some(name)
++}
++
+ /// The asset path GPUI's `svg()` draws `icon` from: a plugin's SVG source
+ /// filed by [`register`], or one of Discord's own `icons/<Name>.svg` Mana
+ /// icons. URL icons have none.
 diff --git a/crates/runtime-desktop/src/lib.rs b/crates/runtime-desktop/src/lib.rs
 index c41e24a..2025a29 100644
 --- a/crates/runtime-desktop/src/lib.rs
@@ -126,6 +149,153 @@ index c41e24a..2025a29 100644
  #[cfg(any(x86_desktop, target_os = "macos"))]
  mod gpui_shortcuts;
  mod gpui_font;
+diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
+index abd0506..cd9408a 100644
+--- a/crates/runtime-desktop/src/mana_theme.rs
++++ b/crates/runtime-desktop/src/mana_theme.rs
+@@ -367,6 +367,23 @@ const fn layout_within_bounds(size: usize, colors_size: usize, layout: ManaTheme
+       && layout.gradient_tag < size
+ }
+ 
++static OBSERVE_ONLY: AtomicBool = AtomicBool::new(false);
++
++/// Observe Discord's palette for embedded controls without applying a theme.
++pub fn install_palette(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
++   OBSERVE_ONLY.store(true, Ordering::Release);
++   install(image, ix);
++}
++
++fn observe_palette(hooks: &Hooks, incoming: *mut u8) {
++   if incoming.is_null() { return; }
++   // SAFETY: called with the owned theme passed to the validated setters.
++   let bytes = unsafe { std::slice::from_raw_parts(incoming, hooks.size) };
++   if valid_theme_ref(hooks, bytes) && let Some(colors) = read_semantic_colors(hooks, bytes) {
++      refresh_palette_cache(hooks, &colors);
++   }
++}
++
+ /// Locates, self-tests, and hooks `App::set_global::<ManaTheme>` during
+ /// `prepare()`.
+ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
+@@ -1162,6 +1179,15 @@ fn store_palette_cache(pal: SunbirdPalette) {
+    }
+ }
+ 
++static CONTROL_COLORS: [AtomicU32; 3] = [
++   AtomicU32::new(0xff232428), AtomicU32::new(0xff34353c), AtomicU32::new(0xff3d3e45),
++];
++
++/// Exact native semantic tokens for the embedded Vencord cards and actions.
++pub fn control_color(index: usize) -> u32 {
++   CONTROL_COLORS[index].load(Ordering::Relaxed)
++}
++
+ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
+    let fallback = SunbirdPalette::default();
+    let mut table = colors.clone();
+@@ -1174,6 +1200,14 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
+       }
+       default
+    };
++   for (index, names) in [
++      ["card-background-default", "background-surface-high"],
++      ["control-secondary-background-default", "background-mod-subtle"],
++      ["control-secondary-background-hover", "background-mod-normal"],
++   ].iter().enumerate() {
++      let fallback = Color::from_rgba_u32(control_color(index).rotate_left(8));
++      CONTROL_COLORS[index].store(color_to_argb(pick(names, fallback)), Ordering::Relaxed);
++   }
+    store_palette_cache(SunbirdPalette {
+       bg_surface: pick(
+          &["background-surface-high", "background-base-lower"],
+@@ -1422,6 +1456,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
+       unsafe { orig_fn(app, incoming) };
+       return;
+    };
++   if OBSERVE_ONLY.load(Ordering::Acquire) {
++      let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observe_palette(hooks, incoming)));
++      // SAFETY: the observer neither modifies nor consumes the incoming theme.
++      unsafe { (hooks.orig_set_global)(app, incoming) };
++      return;
++   }
+    if incoming.is_null() || IN_DETOUR.with(Cell::get) {
+       // SAFETY: forwarding untouched arguments to original `set_global`.
+       unsafe { (hooks.orig_set_global)(app, incoming) };
+@@ -1455,7 +1495,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
+       && !theme.is_null()
+       && !IN_DETOUR.with(Cell::get)
+       && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+-         patch_window_theme(hooks, theme);
++         if OBSERVE_ONLY.load(Ordering::Acquire) { observe_palette(hooks, theme); } else { patch_window_theme(hooks, theme); }
+       }))
+       .is_err()
+    {
+diff --git a/crates/runtime-desktop/src/modal.rs b/crates/runtime-desktop/src/modal.rs
+index efdad45..46b74b1 100644
+--- a/crates/runtime-desktop/src/modal.rs
++++ b/crates/runtime-desktop/src/modal.rs
+@@ -179,6 +179,8 @@ pub type OnPress = Arc<dyn Fn() + Send + Sync>;
+ /// A section inside a native GPUI page modal (`phoenix.ui.openPage`).
+ #[derive(Clone)]
+ pub enum ModalSection {
++   /// An embedded native settings modal, keeping the existing scrim and dismissal behavior.
++   Embedded(fn(*mut c_void, *mut c_void) -> Option<RawDiv>),
+    Buttons {
+       title:   Option<String>,
+       buttons: Vec<ModalButton>,
+@@ -3408,7 +3410,7 @@ fn build_page_body(
+             block = gpui::push_div(block, row);
+             body = gpui::push_div(body, block);
+          },
+-         ModalSection::Footer(_) | ModalSection::Dialog { .. } => {},
++         ModalSection::Footer(_) | ModalSection::Dialog { .. } | ModalSection::Embedded(_) => {},
+          ModalSection::Text { title, text } => {
+             let mut block = titled_block(6.0, None, title.as_deref())?;
+             for line in text.lines() {
+@@ -4096,6 +4098,12 @@ fn titled_block(gap: f32, label: Option<&str>, description: Option<&str>) -> Opt
+    Some(block)
+ }
+ 
++/// Native input field for an external settings page; called during its UI render.
++pub fn inline_field(window: *mut c_void, app: *mut c_void, id: &str, initial: &str, changed: &Arc<dyn Fn(String) + Send + Sync>) -> Option<RawAnyElement> {
++   // SAFETY: the external settings renderer passes its live Window and App.
++   unsafe { page_field(window, app, &PageFieldSpec { id, initial, placeholder: "", multiline: false, on_change: changed }) }
++}
++
+ /// A [`ModalSection::Field`]: its label, description, and text box.
+ fn field_block(
+    window: *mut c_void,
+@@ -4262,6 +4270,12 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+       schedule_next_frame(window, app);
+    }
+ 
++   if let Snapshot::Page(spec) = &modal_snapshot {
++      if let Some(render) = spec.sections.iter().find_map(|section| match section { ModalSection::Embedded(render) => Some(*render), _ => None }) {
++         return frame_overlay(gpui::div_any(render(window, app)?)?, progress, instance_id, interactive);
++      }
++   }
++
+    MODAL_ACTIONS
+       .lock()
+       .unwrap_or_else(PoisonError::into_inner)
+@@ -4583,6 +4597,10 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+       any.assume_init()
+    };
+ 
++   frame_overlay(modal_any, progress, instance_id, interactive)
++}
++
++fn frame_overlay(modal_any: RawAnyElement, progress: f32, instance_id: u64, interactive: bool) -> Option<RawDiv> {
+    let alpha = progress.clamp(0.0, 1.0);
+    let mut scrim = gpui::raw_div()?;
+    gpui::style_div(&mut scrim, |s| {
+@@ -4696,3 +4714,6 @@ mod tests {
+       assert_eq!(super::caret_indent("x", 1), 0);
+    }
+ }
++
++/// Dismiss the current embedded page through the existing modal lifecycle.
++pub fn dismiss() { close_active(); }
 diff --git a/crates/runtime-desktop/src/notices.rs b/crates/runtime-desktop/src/notices.rs
 index a658dac..b5a643f 100644
 --- a/crates/runtime-desktop/src/notices.rs
@@ -155,7 +325,7 @@ index a658dac..b5a643f 100644
     });
     // A press on a banner stays on it: under Settings lies its backdrop, which
 diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
-index ac70d53..be936d7 100644
+index ac70d53..ccb06cb 100644
 --- a/crates/runtime-desktop/src/settings.rs
 +++ b/crates/runtime-desktop/src/settings.rs
 @@ -239,8 +239,8 @@ struct Group {
@@ -191,7 +361,7 @@ index ac70d53..be936d7 100644
        kind: group.kind,
        separator: group.separator,
 -      icons: group.icons,
-+      icons: [group.icons[0], group.icons[1], group.icons[2], group.icons[3], group.icons[4], group.icons[3], group.icons[4]],
++      icons: [group.icons[0], group.icons[1], group.icons[2], group.icons[3], group.icons[4], locate::mana_icon(ix, "Cloud").unwrap_or(group.icons[3]), locate::mana_icon(ix, "ArrowsRotate").or_else(|_| locate::mana_icon(ix, "ArrowClockwise")).unwrap_or(group.icons[4])],
        clicks: callbacks.map(|callback| RcFnVtbl::sized(callback, size, align)),
     })
  }
@@ -212,10 +382,10 @@ index ac70d53..be936d7 100644
        // SAFETY: the native constructor fills an entry-sized slot from static
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..2dd4c4d
+index 0000000..0f27a0e
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,187 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -224,9 +394,10 @@ index 0000000..2dd4c4d
 +pub use crate::gpui::{
 +   BtnSize, BtnVariant, RawAnyElement, RawDiv, RcFnVtbl, Tab, build_raw_button,
 +   build_raw_switch, push_div, push_raw_button, selected_tab, text_block, v_stack, write_any,
-+   argb_to_hsla, gpui_px, h_row, image_any, native_select, push_any, style_div, with_app, shared_str, SharedString, settings_text, settings_background,
++   argb_to_hsla, gpui_px, fraction, h_row, image_any, native_select, push_any, style_div, with_app, shared_str, SharedString, settings_text, settings_background,
 +};
-+pub use crate::modal::{ModalButton, ModalSection, OnPress, PageModalSpec, Prompt, open_page, open_prompt, search_field};
++pub use crate::icons::register_image;
++pub use crate::modal::{dismiss as dismiss_modal, request_animation_frame,ModalButton, ModalSection, OnPress, PageModalSpec, Prompt, open_page, open_prompt, search_field};
 +pub use phoenix_ui_desktop::open_url;
 +pub use crate::notices::{Notice, NoticeAction, dismiss as dismiss_notice, show as show_notice};
 +
@@ -251,7 +422,10 @@ index 0000000..2dd4c4d
 +   crate::modal::install_redraw(&ix);
 +   #[cfg(any(x86_desktop, target_os = "macos"))]
 +   crate::redraw::install(&image, &ix);
++   crate::mana_theme::install_palette(&image, &ix);
 +   crate::settings::install(&image, &ix);
++   crate::gpui::locate_svg(&ix);
++   crate::icons::install(&image, &ix);
 +   crate::gpui::locate_img(&ix);
 +   crate::modal::install(&image, &ix);
 +   crate::located::save();
@@ -289,7 +463,7 @@ index 0000000..2dd4c4d
 +      s.lengths(&s.at.corner_radii, gpui_px(8.0));
 +      s.lengths(&s.at.border_widths, gpui_px(1.0));
 +      s.hsla(s.at.border_color, crate::mana_theme::color_to_hsla(pal.border, None));
-+      s.solid_background(accent.map_or_else(|| crate::mana_theme::color_to_hsla(pal.bg_code, None), argb_to_hsla));
++      s.solid_background(argb_to_hsla(accent.unwrap_or_else(|| color("card"))));
 +   });
 +   Some(card)
 +}
@@ -327,3 +501,98 @@ index 0000000..2dd4c4d
 +pub fn compact_button(page: RawDiv, button: crate::gpui::RawButton) -> RawDiv {
 +   if let Some(row) = h_row(8.0, false) { push_div(page, push_raw_button(row, button)) } else { push_raw_button(page, button) }
 +}
++
++static ACTION: OnceLock<fn(u64)> = OnceLock::new();
++static PRESS: RcFnVtbl = RcFnVtbl {
++   drop_in_place: no_drop as *const c_void, size: 0, align: 1,
++   call_once: press as *const c_void, call_mut: press as *const c_void,
++   call: press as *const c_void, extra: std::ptr::null(),
++};
++unsafe extern "C" fn no_drop(_: *mut u8) {}
++unsafe fn press(data: *const u8, _: *mut u8, phase: u8, hitbox: *const c_void, window: *const c_void, app: *mut u8) {
++   let _ = std::panic::catch_unwind(|| {
++      if phase == crate::modal::PHASE_BUBBLE && crate::modal::hovered(hitbox, window) {
++         // A child action must not trigger its surrounding clickable row.
++         unsafe { crate::modal::stop_propagation(app) };
++         if let Some(run) = ACTION.get().copied() { let id = data as u64; std::thread::spawn(move || run(id)); }
++      }
++   });
++}
++
++/// Register the embedded settings page's stable action dispatcher.
++pub fn set_actions(run: fn(u64)) { let _ = ACTION.set(run); }
++
++/// Make an owned native div clickable using the already located mouse listener.
++pub fn clickable(div: RawDiv, id: u64) -> RawDiv {
++   clickable_named(div, id, &format!("{id}"))
++}
++
++/// Give repeated actions distinct, stable element IDs within a page.
++pub fn clickable_named(mut div: RawDiv, id: u64, key: &str) -> RawDiv {
++   crate::gpui::pointing(&mut div);
++   crate::modal::set_div_id(&mut div, &format!("vencord-click-{key}"));
++   crate::modal::listen_mouse_down(&mut div, id as *mut u8, &PRESS);
++   div
++}
++
++/// Native hover feedback for an embedded action with a stable element ID.
++pub fn action_hover(div: &mut RawDiv, key: &str) {
++   #[cfg(all(windows, x86_desktop))]
++   crate::gpui::hover_background(div, &format!("vencord-click-{key}"), argb_to_hsla(color("secondary-hover")));
++}
++
++/// A Vencord SVG drawn by Phoenix's own image and SVG pipeline.
++pub fn svg(source: &str, size: f32, color: u32) -> Option<RawAnyElement> {
++   let path = crate::icons::register(source)?;
++   crate::gpui::svg_any(path, gpui_px(size), argb_to_hsla(color))
++}
++
++/// Semantic colors observed from the native client's current palette.
++pub fn color(role: &str) -> u32 {
++   let pal = crate::mana_theme::sunbird_palette();
++   if role == "card" { return crate::mana_theme::control_color(0); }
++   if role == "secondary" { return crate::mana_theme::control_color(1); }
++   if role == "secondary-hover" { return crate::mana_theme::control_color(2); }
++   crate::mana_theme::color_to_argb(match role {
++      "surface" => pal.bg_surface, "muted" => pal.text_muted, "accent" => pal.accent,
++      "border" => pal.border, "icon" => pal.icon, _ => pal.text,
++   })
++}
++
++/// A compact switch without an allocated label row.
++pub fn toggle(id: &str, checked: bool, vtbl: *const RcFnVtbl, action: u64) -> Option<RawDiv> {
++   let mut div = build_raw_switch(id, "", None, checked, vtbl, action)?;
++   style_div(&mut div, |s| {
++      s.length(s.at.size[0], gpui_px(44.0)); s.length(s.at.min_size[0], gpui_px(44.0));
++      s.lengths(&s.at.padding, gpui_px(0.0)); s.float(s.at.flex_shrink, 0.0);
++   });
++   Some(div)
++}
++
++/// A real native text input embedded in a settings page.
++pub fn input(window: *mut c_void, app: *mut c_void, id: &str, initial: &str, changed: std::sync::Arc<dyn Fn(String) + Send + Sync>) -> Option<RawAnyElement> {
++   crate::modal::inline_field(window, app, id, initial, &changed)
++}
+diff --git a/crates/sigs/src/locate.rs b/crates/sigs/src/locate.rs
+index 347a130..7681764 100644
+--- a/crates/sigs/src/locate.rs
++++ b/crates/sigs/src/locate.rs
+@@ -2929,3 +2929,5 @@ mod tests {
+       assert_eq!(text(Frame::Stack, Register::R9), "lea r9,[rsp+8]");
+    }
+ }
++
++pub use settings::mana_icon;
+diff --git a/crates/sigs/src/locate/settings.rs b/crates/sigs/src/locate/settings.rs
+index 20e2a5c..3d66929 100644
+--- a/crates/sigs/src/locate/settings.rs
++++ b/crates/sigs/src/locate/settings.rs
+@@ -745,7 +745,7 @@ fn title_helper<'ix>(
+ /// pointer to each); Linux has an array of records that start with the name's
+ /// pointer and length. Names may share bytes with other strings, so Log Out's
+ /// `DoorExit` finds the table by a pointer to it that sits in one.
+-fn mana_icon(ix: &Index<'_>, name: &str) -> Found<u16> {
++pub fn mana_icon(ix: &Index<'_>, name: &str) -> Found<u16> {
+    const ANCHOR: &[u8] = b"DoorExit";
+    const LONGEST: usize = 64;
+    const RECORD: usize = 0x100;
