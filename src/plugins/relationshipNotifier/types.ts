@@ -51,3 +51,15 @@ export interface SimpleGuild {
     name: string;
     iconURL?: string;
 }
+
+export interface SimpleFriend {
+    username: string;
+    nickname?: string;
+    avatarURL?: string;
+}
+
+export interface SimpleFriends {
+    friends: string[];
+    requests: string[];
+    users?: Map<string, SimpleFriend>;
+}
