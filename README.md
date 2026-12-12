@@ -1,3 +1,7 @@
+> **Unofficial Vencord Phoenix early beta.** Only PhoenixSwitcher is supported natively.
+> Start with the [beta setup guide](BETA.md), including the required non-Nitro first-install order.
+> This is a source-build testing fork, not an approved upstream release.
+
 # Vencord
 
 ![](https://img.shields.io/github/package-json/v/Vendicated/Vencord?style=for-the-badge&logo=github&logoColor=d3869b&label=&color=1d2021&labelColor=282828)
