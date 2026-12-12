@@ -26,6 +26,7 @@ const expected = {
     channel: option("--channel", "")
 };
 const configured = JSON.parse(execFileSync(installer, ["--release-info"], { encoding: "utf8" }));
+if (configured.phoenixSetupProtocol !== 1) throw new Error("Build the paired installer with automatic Phoenix setup support before packaging this release");
 for (const [key, value] of Object.entries(expected)) {
     if (configured[key] !== value) throw new Error(`Update helper ${key} does not match the package release configuration`);
 }
