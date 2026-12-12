@@ -112,6 +112,14 @@ if (!IS_VANILLA) {
             if (disableMinSize) {
                 // Disable the Electron call entirely so that Discord can't dynamically change the size
                 this.setMinimumSize = (_width: number, _height: number) => { };
+
+                this.webContents.on("did-create-window", (childWindow, { frameName }) => {
+                    if (frameName === "DISCORD_OutOfProcessOverlay") return;
+
+                    // 0, 0 is ignored on some platforms
+                    childWindow.setMinimumSize(1, 1);
+                    childWindow.setMinimumSize = (_width: number, _height: number) => { };
+                });
             }
         }
     }
