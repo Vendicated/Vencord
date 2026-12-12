@@ -2,6 +2,8 @@
 
 The notification baseline is commit `48c2e19`. This subsequent documentation-only revision is a harmless update target: its native behavior is identical, while the packaged source revision changes so the normal release updater detects it.
 
+The first live update reached notification-enabled build `bfff0c7`, including a successful restart and automatic up-to-date check. When this build is already installed, preserve it as the baseline and publish a subsequent documentation-only revision to test the startup card. Reinstalling the older preserved baseline is unnecessary.
+
 Use a preserved, hash-verified bundle built from the baseline with the companion beta-configured CLI helper. Install it through the source-install path, then launch through the managed bootstrap. Do this after the newer beta release is published so the update check selects the intended target.
 
 Expected behavior:
