@@ -87,7 +87,11 @@ async function ensureBinary() {
 
 const argStart = process.argv.indexOf("--");
 const args = argStart === -1 ? [] : process.argv.slice(argStart + 1);
-const phoenix = args.includes("--branch=phoenix") || args.some((arg, i) => arg === "--branch" && args[i + 1] === "phoenix");
+const unlockPhoenix = args.includes("--unlock-phoenix");
+const phoenix = unlockPhoenix || args.includes("--branch=phoenix") || args.some((arg, i) => arg === "--branch" && args[i + 1] === "phoenix");
+const setupData = process.env.VENCORD_USER_DATA_DIR ?? (process.env.DISCORD_USER_DATA_DIR
+    ? join(process.env.DISCORD_USER_DATA_DIR, "..", "VencordData")
+    : join(process.env.APPDATA ?? "", "Vencord"));
 const installerBin = phoenix ? join(FILE_DIR, "VencordInstallerPhoenixCli.exe") : await ensureBinary();
 if (phoenix && !existsSync(installerBin)) throw new Error("Build the paired Phoenix installer into dist/Installer/VencordInstallerPhoenixCli.exe first.");
 console.log("Now running Installer...");
@@ -97,6 +101,7 @@ try {
         stdio: "inherit",
         env: {
             ...process.env,
+            ...(unlockPhoenix ? { VENCORD_PHOENIX_SETUP_DATA_DIR: setupData } : {}),
             VENCORD_USER_DATA_DIR: BASE_DIR,
             VENCORD_DEV_INSTALL: "1"
         }

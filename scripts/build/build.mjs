@@ -19,10 +19,11 @@
 
 // @ts-check
 
-import { readdir } from "fs/promises";
+import { createHash } from "crypto";
+import { readdir, readFile, writeFile } from "fs/promises";
 import { join, resolve } from "path";
 
-import { BUILD_TIMESTAMP, buildOrWatchAll, commonOpts, commonRendererPlugins, exists, getMonacoEditorCdnUrl,globPlugins, IS_ANTI_CRASH_TEST, IS_DEV, IS_REPORTER, IS_STANDALONE, IS_UPDATER_DISABLED, resolvePluginName, stringifyValues, VERSION, watch } from "./common.mjs";
+import { BUILD_TIMESTAMP, buildOrWatchAll, commonOpts, commonRendererPlugins, exists, getMonacoEditorCdnUrl, gitHash,globPlugins, IS_ANTI_CRASH_TEST, IS_DEV, IS_REPORTER, IS_STANDALONE, IS_UPDATER_DISABLED, resolvePluginName, stringifyValues, VERSION, watch } from "./common.mjs";
 
 const defines = stringifyValues({
     IS_STANDALONE,
@@ -220,3 +221,8 @@ const buildConfigs = ([
 ]);
 
 await buildOrWatchAll(buildConfigs);
+const setupFiles = {};
+for (const name of ["patcher.js", "preload.js", "renderer.js", "renderer.css"]) {
+    setupFiles[name] = createHash("sha256").update(await readFile(join("dist", name))).digest("hex");
+}
+await writeFile("dist/phoenix-setup.json", JSON.stringify({ schemaVersion: 1, protocolVersion: 1, revision: gitHash, files: setupFiles }));

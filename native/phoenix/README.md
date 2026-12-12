@@ -49,6 +49,14 @@ Git preserves these tracked files. This branch also preserves the optional `phoe
 
 ## First installation and account setup
 
+The paired installer offers **Unlock Phoenix**, or CLI `--unlock-phoenix`, to automate the Windows x64 Discord Stable flow. It keeps the existing Discord root, uses PhoenixSwitcher and Discord's own updater when a native download is needed, installs the supported native bundle, selects Phoenix for ordinary Discord launches and starts the managed loader. An existing Phoenix installation skips the classic-client stage. Unsupported native builds are refused.
+
+For a source checkout, build classic Vencord with `pnpm build --dev`, build the native bundle, copy the paired CLI as described below, then run `pnpm unlockPhoenix`. The classic build emits `phoenix-setup.json` containing its setup protocol and runtime-file hashes. Setup requires a matching marker so it cannot launch an older classic build without the automation bridge.
+
+The plugin acts only on an explicit, expiring installer request bound to that Discord root and installer process. Closing/cancelling the installer prevents a later plugin-side switch. Existing unrelated settings are preserved. The installer attempts to restore its previous launcher selection/preferences on failure; completed official downloads or the classic Vencord installation may remain available for a retry.
+
+### Manual installation
+
 The native patcher needs an existing Phoenix installation. Enabling PhoenixSwitcher in classic Vencord does not by itself install the native patch.
 
 ### Non-Nitro accounts

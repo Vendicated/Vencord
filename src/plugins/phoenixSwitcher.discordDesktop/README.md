@@ -8,4 +8,6 @@ See the [native beta documentation](../../../native/phoenix/README.md) for the s
 
 For a first installation on a **non-Nitro account**, enable PhoenixSwitcher in classic Vencord and restart when prompted, then use **Switch to Phoenix** to install Phoenix. Fully close Discord before running the native patcher. Only after that patch is installed can PhoenixSwitcher load inside Phoenix and handle the local access screen.
 
+The paired beta installer's **Unlock Phoenix** button and CLI `--unlock-phoenix` automate this order. When the installer explicitly requests setup, this plugin uses Discord's native updater, verifies the download, flushes storage, selects Phoenix for normal Discord launches and hands back to the installer for native patching and launch. Ordinary plugin startup without a valid installer request does not download or switch anything. Other plugin preferences are preserved.
+
 **Nitro users with Phoenix already installed** can go straight to closing Phoenix and applying the native patch. If Phoenix is not installed yet, install it through Discord's normal switch flow first. The patcher cannot patch a client that has not been installed.
