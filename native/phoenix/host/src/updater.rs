@@ -12,8 +12,9 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 enum State {
@@ -26,6 +27,8 @@ enum State {
 
 static STATE: Mutex<State> = Mutex::new(State::Idle);
 static BUSY: AtomicBool = AtomicBool::new(false);
+static NOTIFIED: AtomicBool = AtomicBool::new(false);
+static NOTICE_ID: AtomicU64 = AtomicU64::new(0);
 static BUTTON: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(clicked as *const c_void);
 
 fn command() -> Result<Command, String> {
@@ -80,14 +83,94 @@ pub fn check() {
         return;
     }
     set(State::Checking);
+    super::log("Updater: checking the configured release channel");
     std::thread::spawn(|| {
         let result = command().and_then(query);
+        let pending_notice = match result {
+            Ok(data) => {
+                super::log(&format!(
+                    "Updater: installed={} latest={} supported={} update_available={}",
+                    data["installedVersion"],
+                    data["latestVersion"],
+                    data["supported"],
+                    data["updateAvailable"]
+                ));
+                if notice_for(&data).is_none() {
+                    clear_notice();
+                }
+                set(State::Ready(data.clone()));
+                Some(data)
+            }
+            Err(error) => {
+                super::log(&format!("Updater: check failed: {error}"));
+                set(State::Error(error));
+                None
+            }
+        };
         BUSY.store(false, Ordering::Release);
-        set(match result {
-            Ok(data) => State::Ready(data),
-            Err(error) => State::Error(error),
-        });
+        if let Some(data) = pending_notice {
+            notify_when_ready(data);
+        }
     });
+}
+
+fn notice_for(data: &Value) -> Option<ui::Notice> {
+    if data["supported"] != true || data["updateAvailable"] != true {
+        return None;
+    }
+    let latest = data["latestVersion"].as_str().unwrap_or("the latest build");
+    let body = format!(
+        "Phoenix build {latest} is ready. View it in Vencord Settings → Updater, or update and restart now."
+    );
+    let mut notice = ui::Notice::plain("Vencord", "A Vencord update is available!", Some(&body));
+    notice.duration = None;
+    notice
+        .actions
+        .push(ui::NoticeAction::new("Update and Restart", true, update));
+    Some(notice)
+}
+
+fn clear_notice() {
+    let id = NOTICE_ID.swap(0, Ordering::AcqRel);
+    if id != 0 {
+        ui::dismiss_notice(id);
+    }
+}
+
+fn notify_when_ready(data: Value) {
+    let Some(notice) = notice_for(&data) else {
+        return;
+    };
+    if NOTIFIED.load(Ordering::Acquire) {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ui::notifications_ready() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if !ui::notifications_ready() {
+        super::log(
+            "Updater: in-app notification unavailable; update remains available in Settings",
+        );
+        return;
+    }
+    // Match classic Vencord's startup delay so the card appears after the client settles.
+    std::thread::sleep(Duration::from_secs(10));
+    let current = STATE.lock().ok().is_some_and(|state| matches!(&*state, State::Ready(current) if notice_for(current).is_some() && current["latestVersion"] == data["latestVersion"]));
+    if !current
+        || NOTIFIED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
+        return;
+    }
+    if let Some(id) = ui::show_notice(notice) {
+        NOTICE_ID.store(id, Ordering::Release);
+        super::log("Updater: bottom-right update card shown");
+    } else {
+        NOTIFIED.store(false, Ordering::Release);
+        super::log("Updater: update card could not be shown");
+    }
 }
 
 fn query(mut command: Command) -> Result<Value, String> {
@@ -112,6 +195,23 @@ fn query(mut command: Command) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_compatible_available_updates_get_a_permanent_actionable_card() {
+        let mut report = serde_json::json!({"supported":true,"updateAvailable":true,"latestVersion":"new-build"});
+        let notice = notice_for(&report).unwrap();
+        assert_eq!(notice.source, "Vencord");
+        assert!(notice.body.unwrap().contains("new-build"));
+        assert!(notice.duration.is_none());
+        assert_eq!(notice.actions.len(), 1);
+        assert_eq!(notice.actions[0].label, "Update and Restart");
+        report["supported"] = serde_json::json!(false);
+        assert!(notice_for(&report).is_none());
+        report["supported"] = serde_json::json!(true);
+        report["updateAvailable"] = serde_json::json!(false);
+        assert!(notice_for(&report).is_none());
+        assert!(notice_for(&serde_json::json!({})).is_none());
+    }
 
     #[test]
     fn owned_helper_checks_use_the_installed_location_and_reject_redirects() {
@@ -168,6 +268,7 @@ fn update() {
     {
         return;
     }
+    clear_notice();
     set(State::Updating);
     std::thread::spawn(|| {
         let result = (|| {

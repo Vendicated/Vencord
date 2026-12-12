@@ -1,5 +1,5 @@
 diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
-index 7810c07..5fc0e81 100644
+index 7810c07..019392b 100644
 --- a/crates/runtime-desktop/src/gpui.rs
 +++ b/crates/runtime-desktop/src/gpui.rs
 @@ -400,9 +400,9 @@ impl Tab {
@@ -76,11 +76,11 @@ index ac70d53..c76076b 100644
        // SAFETY: the native constructor fills an entry-sized slot from static
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..b8c5e5b
+index 0000000..7b4307b
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,53 @@
-+//! A settings-only embedding seam for the local Vencord Phoenix prototype.
+@@ -0,0 +1,59 @@
++//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
 +use std::{ffi::c_void, path::Path, sync::OnceLock};
@@ -89,6 +89,7 @@ index 0000000..b8c5e5b
 +   BtnSize, BtnVariant, RawAnyElement, RawDiv, RcFnVtbl, Tab, build_raw_button,
 +   build_raw_switch, push_div, push_raw_button, selected_tab, text_block, v_stack, write_any,
 +};
++pub use crate::notices::{Notice, NoticeAction, dismiss as dismiss_notice, show as show_notice};
 +
 +pub type Render = fn(*mut RawAnyElement, *mut c_void, *mut c_void) -> bool;
 +static RENDER: OnceLock<Render> = OnceLock::new();
@@ -101,7 +102,7 @@ index 0000000..b8c5e5b
 +   RENDER.get().map(|render| render(out, window, app))
 +}
 +
-+/// Install only native settings hooks, while the newly launched client is suspended.
++/// Install native settings and notification hooks while the client is suspended.
 +/// No gateway hooks, account access changes, catalog, updater, or background runtime start.
 +pub fn prepare(home: &Path, render: Render) -> Result<(), &'static str> {
 +   RENDER.set(render).map_err(|_| "settings renderer already registered")?;
@@ -112,6 +113,7 @@ index 0000000..b8c5e5b
 +   #[cfg(any(x86_desktop, target_os = "macos"))]
 +   crate::redraw::install(&image, &ix);
 +   crate::settings::install(&image, &ix);
++   crate::modal::install(&image, &ix);
 +   crate::located::save();
 +   if !crate::settings::hooked() || !crate::settings::has_sidebar_pages() {
 +      return Err("native settings category could not be registered");
@@ -121,6 +123,10 @@ index 0000000..b8c5e5b
 +
 +pub fn refresh() {
 +   crate::settings::refresh();
++}
++
++pub fn notifications_ready() -> bool {
++   crate::modal::hooked() && crate::modal::window_seen()
 +}
 +
 +/// Prepare the plugin's local access-screen override before client main resumes.

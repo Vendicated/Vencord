@@ -91,7 +91,7 @@ foreach ($process in @(Get-Process -Name Discord -ErrorAction SilentlyContinue))
 }
 $logs = @(
     @{ Path = (Join-Path $bootstrap 'bootstrap.log'); Pattern = 'managed launch requested|native mod inactive|supported Phoenix build selected|client_pid=|launch result:' },
-    @{ Path = (Join-Path $PhoenixHome 'runtime.log'); Pattern = 'native host entered|startup barrier|startup plugin|PhoenixSwitcher:|plugin control ready|test plugin|plugin stop export missing|plugin controller not ready|native Vencord settings category prepared|access gate:|access screen preparation|startup rejected|failed to resolve host DLL path|native settings preparation panicked' }
+    @{ Path = (Join-Path $PhoenixHome 'runtime.log'); Pattern = 'native host entered|startup barrier|startup plugin|PhoenixSwitcher:|Updater:|plugin control ready|test plugin|plugin stop export missing|plugin controller not ready|native Vencord settings category prepared|access gate:|access screen preparation|startup rejected|failed to resolve host DLL path|native settings preparation panicked' }
 )
 foreach ($log in $logs) {
     Add-Line ('Startup log: ' + $log.Path)

@@ -72,6 +72,8 @@ The testing fork provides a graphical installer; see its root beta guide for dow
 
 Native **Vencord Settings → Updater** checks for updates in the background and offers Check for Updates and Update and Restart. The installed CLI helper uses the same validated download/install path as the GUI. Native archives are staged before replacement, and failed downloads leave the existing bundle untouched. New Discord client versions still require matching compatibility metadata and verified native signatures.
 
+At each managed startup, a compatible available update also raises a permanent native card in the bottom-right corner, after the window starts drawing and a ten-second settling delay. It offers **Update and Restart**, supports dismissal, and appears at most once per process session. It uses the pinned runtime's in-app notification overlay; it does not enable the runtime's own catalog or updater. If the overlay is unavailable, the update remains accessible from the Updater page and the limitation is logged.
+
 Source defaults remain the official Vencord repositories and latest release channel. Release builders can override repositories/channel with the installer's linker build options and the classic build's `VENCORD_REMOTE` / `VENCORD_RELEASE_TAG` settings. A configured fork never silently falls back to official binaries. Fork-specific workflows supply beta settings separately from reusable upstream code.
 
 ## Build the native beta and installer
