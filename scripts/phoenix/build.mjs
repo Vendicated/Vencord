@@ -33,6 +33,11 @@ if (!existsSync(join(vendor, ".git"))) {
     run("git", ["checkout", "--detach", revision], vendor);
 }
 if (run("git", ["rev-parse", "HEAD"], vendor, true) !== revision) throw new Error("Unexpected Sunbird revision");
+for (const [folder, name] of [["fakeNitro", "FakeNitro"], ["messageLogger", "MessageLogger"], ["showHiddenThings", "ShowHiddenThings"]]) {
+    const root = join(repo, "src/plugins", folder);
+    if (!await resolvePhoenixPlugin(root) || (await readPluginManifest(root)).name !== name)
+        throw new Error(`Missing explicit Phoenix implementation: ${name}`);
+}
 const patch = join(native, "sunbird-settings.patch");
 const patchId = createHash("sha256").update(await readFile(patch)).digest("hex");
 const marker = join(vendor, ".vencord-settings-patch");

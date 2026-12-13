@@ -58,6 +58,19 @@ fn main() {
     };
     println!("Building the production locator index over the offline PE...");
     let index = Index::new(&image, Isa::X86_64 { win64: true });
+    if std::env::args().any(|arg| arg == "--plugins") {
+        println!("emoji: {:?}", locate::emoji_check(&index));
+        println!("sticker gates: {:?}", locate::sticker::locked_gates(&index));
+        println!("sticker send: {:?}", locate::sticker::sticker_send(&index));
+        println!(
+            "stream quality: {:?}",
+            locate::stream::stream_quality(&index)
+        );
+        println!("message row: {:?}", locate::message::message_row(&index));
+        println!("pending delete: {:?}", locate::pending::pending_delete(&index));
+        println!("server tooltip: {:?}", locate::server_tooltip::tooltip(&index));
+        return;
+    }
     let access = locate::access_gate(&index).expect("access screen locator must match uniquely");
     println!(
         "PASS: production access-screen locator uniquely resolved {:#x}, RVA {:#x}",

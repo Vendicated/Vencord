@@ -16,6 +16,7 @@ use std::{
 };
 
 static SELECT: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(selected as *const c_void);
+static DETAILS: AtomicUsize = AtomicUsize::new(2);
 static TAG: AtomicUsize = AtomicUsize::new(0);
 static FILTER: AtomicUsize = AtomicUsize::new(0);
 static SEARCH: Mutex<String> = Mutex::new(String::new());
@@ -284,6 +285,7 @@ pub(super) fn modal_button(label: &str, action: fn()) -> ui::ModalButton {
 }
 
 pub fn apply_preferences() {
+    super::plugins::apply();
     super::updater::notifications_changed();
     ui::notifications_at_top(settings::config()["notifications"]["position"] == "top-right");
     if let Err(error) = super::notifications::trim(false) {
@@ -329,23 +331,28 @@ fn history() {
     });
     modal("Notification Log", sections);
 }
+fn selected_plugin() -> &'static super::plugins::Plugin {
+    &super::plugins::CATALOG[DETAILS.load(Ordering::Acquire).min(3)]
+}
 fn plugin_details() {
     ui::open_page(ui::PageModalSpec {
-        title: "PhoenixSwitcher".into(),
+        title: selected_plugin().name.into(),
         sections: vec![ui::ModalSection::Embedded(plugin_modal)],
     });
 }
-fn plugin_modal(_window: *mut c_void, _app: *mut c_void) -> Option<ui::RawDiv> {
+fn plugin_modal(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
+    let plugin = selected_plugin();
     let mut card = ui::settings_card(None)?;
     ui::style_div(&mut card, |s| {
         s.length(s.at.size[0], ui::gpui_px(680.0));
+        s.length(s.at.max_size[1], ui::gpui_px(700.0));
         s.lengths(&s.at.padding, ui::gpui_px(24.0));
+        s.set(s.at.overflow_y, 3);
     });
     let mut header = ui::h_row(4.0, true)?;
+    header = ui::push_div(header, ui::settings_text(plugin.name, 20.0, None, true)?);
     let mut toolbar = ui::h_row(4.0, false)?;
-    let title = ui::settings_text("PhoenixSwitcher", 20.0, None, true)?;
-    header = ui::push_div(header, title);
-    let favorite = settings::config()["plugins"]["PhoenixSwitcher"]["isFavorite"]
+    let favorite = settings::config()["plugins"][plugin.name]["isFavorite"]
         .as_bool()
         .unwrap_or(false);
     for (id, icon) in [
@@ -374,50 +381,65 @@ fn plugin_modal(_window: *mut c_void, _app: *mut c_void) -> Option<ui::RawDiv> {
     }
     header = ui::push_div(header, toolbar);
     card = ui::push_div(card, header);
-    card = text(
-        card,
-        "",
-        "Shows Discord's Phoenix switch controls and provides native startup support for the early Phoenix beta.",
-    );
-    if let Some(mut tags) = ui::h_row(4.0, false) {
-        if let Some(mut tag) = ui::settings_text("Utility", 14.0, None, false) {
+    card = text(card, "", plugin.description);
+    let mut tags = ui::h_row(4.0, false)?;
+    for label in plugin.tags {
+        if let Some(mut tag) = ui::settings_text(label, 14.0, None, false) {
             ui::style_div(&mut tag, |s| {
-                s.pad_xy(10.0, 6.0);
+                s.pad_xy(12.0, 6.0);
                 s.lengths(&s.at.corner_radii, ui::gpui_px(18.0));
                 s.lengths(&s.at.border_widths, ui::gpui_px(1.0));
                 s.hsla(s.at.border_color, ui::argb_to_hsla(ui::color("border")));
             });
             tags = ui::push_div(tags, tag);
         }
-        card = ui::push_div(card, tags);
     }
-    card = text(card, "Authors", "");
-    if let Some(mut author) = ui::h_row(8.0, false) {
-        let id = 1196562559537520793u64;
-        let url = format!(
-            "https://cdn.discordapp.com/embed/avatars/{}.png",
-            (id >> 22) % 6
-        );
-        if let Some(mut avatar) = ui::image_any(&url, 32.0, 32.0, 16.0) {
-            ui::push_any(&mut author, &mut avatar);
-        }
-        if let Some(name) = ui::settings_text("John Clout", 14.0, None, false) {
-            author = ui::push_div(author, name);
-        }
-        card = ui::push_div(card, ui::clickable(author, 22));
+    card = ui::push_div(card, tags);
+    card = text(card, "Authors", plugin.authors);
+    card = text(card, "Settings", "");
+    if plugin.name == "PhoenixSwitcher" {
+        return Some(text(card, "", "There are no settings for this plugin."));
     }
-    card = text(card, "Settings", "There are no settings for this plugin.");
+    card = super::plugins::settings_ui(
+        card,
+        plugin.name,
+        DETAILS.load(Ordering::Acquire),
+        window,
+        app,
+    );
     Some(card)
 }
 pub(super) fn action(id: u64) {
+    if id >= (1u64 << 62) {
+        super::plugins::message_action(id);
+        return;
+    }
+    if (1000..1004).contains(&id) {
+        DETAILS.store((id - 1000) as usize, Ordering::Release);
+        plugin_details();
+        return;
+    }
+    if (2000..2004).contains(&id) {
+        let name = super::plugins::CATALOG[(id - 2000) as usize].name;
+        report(
+            settings::plugin_option(name, "enabled", json!(!super::plugins::enabled(name)))
+                .map(|_| String::new()),
+        );
+        return;
+    }
+    if (4000..4128).contains(&id) {
+        report(super::plugins::toggle_option(id - 4000));
+        return;
+    }
     let result = match id {
         19 => {
             ui::dismiss_modal();
             Ok(String::new())
         }
         20 => open(&format!(
-            "{}/tree/HEAD/src/plugins/phoenixSwitcher.discordDesktop",
-            source()
+            "{}/tree/HEAD/src/plugins/{}",
+            source(),
+            selected_plugin().folder
         )),
         21 => open(&format!("{}/blob/HEAD/native/phoenix/README.md", source())),
         22 => {
@@ -483,10 +505,14 @@ pub(super) fn action(id: u64) {
             plugin_details();
             Ok(String::new())
         }
-        9 => settings::set_favorite(
-            !settings::config()["plugins"]["PhoenixSwitcher"]["isFavorite"]
-                .as_bool()
-                .unwrap_or(false),
+        9 => settings::plugin_option(
+            selected_plugin().name,
+            "isFavorite",
+            json!(
+                !settings::config()["plugins"][selected_plugin().name]["isFavorite"]
+                    .as_bool()
+                    .unwrap_or(false)
+            ),
         )
         .map(|_| String::new()),
         10 => super::updater::relaunch().map(|_| String::new()),
@@ -551,6 +577,9 @@ pub(super) fn action(id: u64) {
     report(result);
 }
 fn pick(id: u64, at: usize) -> Result<String, String> {
+    if (6000..6128).contains(&id) {
+        return super::plugins::select_option(id - 6000, at);
+    }
     match id {
         203 => {
             if let Some(value) = TIMEOUTS.get(at) {
@@ -568,7 +597,7 @@ fn pick(id: u64, at: usize) -> Result<String, String> {
             }
         }
         206 => {
-            TAG.store(at.min(2), Ordering::Release);
+            TAG.store(at.min(4), Ordering::Release);
         }
         207 => {
             super::cloud::set_rule(
@@ -915,7 +944,7 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
                 right,
                 206,
                 "",
-                &["Filter by Tags", "Utility", "Developers"],
+                &["Filter by Tags", "Utility", "Chat", "Appearance", "Servers"],
                 tag,
             );
             row = ui::push_div(row, right);
@@ -923,52 +952,77 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
         page = ui::push_div(page, row);
     }
     page = text(page, "Plugins", "");
-    let favorite = settings::config()["plugins"]["PhoenixSwitcher"]["isFavorite"]
-        .as_bool()
-        .unwrap_or(false);
-    let matches = (filter != 1 || settings::enabled())
-        && (filter != 2 || !settings::enabled())
-        && (filter != 3 || favorite)
-        && tag < 2
-        && "phoenixswitcher phoenix switch native startup discord john clout utility"
-            .contains(&search.trim().to_lowercase());
-    if matches {
-        if let Some(mut card) = ui::settings_card(None) {
-            ui::half_width(&mut card);
-            ui::style_div(&mut card, |s| {
-                s.lengths(&s.at.padding, ui::gpui_px(12.0));
-            });
-            if let Some(mut header) = ui::h_row(8.0, true) {
-                if let Some(title) = ui::settings_text("PhoenixSwitcher", 16.0, None, true) {
-                    header = ui::push_div(header, title);
-                }
-                if let Some(mut controls) = ui::h_row(8.0, false) {
-                    if let Some(info) =
-                        action_control(8, "", Some(artwork::INFO_ICON), 4, None, false)
-                    {
-                        controls = ui::push_div(controls, info);
+    let tags = ["", "Utility", "Chat", "Appearance", "Servers"];
+    let matches = super::plugins::CATALOG
+        .iter()
+        .enumerate()
+        .filter(|(_, plugin)| {
+            let on = super::plugins::enabled(plugin.name);
+            let favorite = settings::config()["plugins"][plugin.name]["isFavorite"]
+                .as_bool()
+                .unwrap_or(false);
+            let query = format!(
+                "{} {} {} {}",
+                plugin.name,
+                plugin.description,
+                plugin.authors,
+                plugin.tags.join(" ")
+            )
+            .to_lowercase();
+            (filter != 1 || on)
+                && (filter != 2 || !on)
+                && (filter != 3 || favorite)
+                && (tag == 0 || plugin.tags.contains(&tags[tag.min(4)]))
+                && search
+                    .split_whitespace()
+                    .all(|word| query.contains(&word.to_lowercase()))
+        })
+        .collect::<Vec<_>>();
+    if matches.is_empty() {
+        return text(page, "", "No plugins meet the search criteria.");
+    }
+    for group in matches.chunks(2) {
+        if let Some(mut row) = ui::h_row(16.0, false) {
+            for &(index, plugin) in group {
+                if let Some(mut card) = ui::settings_card(None) {
+                    ui::half_width(&mut card);
+                    ui::style_div(&mut card, |s| s.lengths(&s.at.padding, ui::gpui_px(12.0)));
+                    if let Some(mut header) = ui::h_row(8.0, true) {
+                        if let Some(title) = ui::settings_text(plugin.name, 16.0, None, true) {
+                            header = ui::push_div(header, title);
+                        }
+                        if let Some(mut controls) = ui::h_row(8.0, false) {
+                            if let Some(info) = action_control(
+                                1000 + index as u64,
+                                "",
+                                Some(artwork::INFO_ICON),
+                                4,
+                                None,
+                                false,
+                            ) {
+                                controls = ui::push_div(controls, info);
+                            }
+                            if let Some(toggle) = toggle_control(
+                                2000 + index as u64,
+                                super::plugins::enabled(plugin.name),
+                                false,
+                            ) {
+                                controls = ui::push_div(controls, toggle);
+                            }
+                            header = ui::push_div(header, controls);
+                        }
+                        card = ui::push_div(card, header);
                     }
-                    if let Some(toggle) = toggle_control(23, settings::enabled(), false) {
-                        controls = ui::push_div(controls, toggle);
-                    }
-                    header = ui::push_div(header, controls);
+                    card = text(card, "", plugin.description);
+                    row = ui::push_div(row, card);
                 }
-                card = ui::push_div(card, header);
             }
-            card = text(
-                card,
-                "",
-                "Shows Phoenix switch controls and provides native startup support.",
-            );
-            if let Some(row) = ui::h_row(12.0, false) {
-                page = ui::push_div(page, ui::push_div(row, card));
-            }
+            page = ui::push_div(page, row);
         }
-    } else {
-        page = text(page, "", "No plugins meet the search criteria.");
     }
     page
 }
+
 pub fn updater_preferences(mut page: ui::RawDiv) -> ui::RawDiv {
     page = switch(
         page,

@@ -2,7 +2,7 @@
 
 Shows Discord's Phoenix settings and switch controls on supported installations. On the experimental native Phoenix build, it requests local access-screen handling before the client starts.
 
-**Phoenix support is an early beta.** PhoenixSwitcher is the only native plugin currently supported. The rest of Vencord's plugin and feature set has not been ported. Additional compatibility requires individual Phoenix implementations and testing, with further community contributions expected over time.
+**Phoenix support is an early beta.** The fork also includes initial native ports of FakeNitro, MessageLogger and ShowHiddenThings, with their coverage and differences documented in the native beta guide. Other plugins require individual Phoenix implementations and testing, with further community contributions expected over time.
 
 See the [native beta documentation](../../../native/phoenix/README.md) for the supported client build, separate build/install steps and compatibility limits. The `phoenix/` directory is source for the experimental native build; the regular Vencord bundle does not compile it.
 

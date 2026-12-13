@@ -1,3 +1,61 @@
+diff --git a/crates/runtime-desktop/src/accessories.rs b/crates/runtime-desktop/src/accessories.rs
+index 12cb0c9..3f466a5 100644
+--- a/crates/runtime-desktop/src/accessories.rs
++++ b/crates/runtime-desktop/src/accessories.rs
+@@ -262,7 +262,7 @@ static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
+ 
+ /// Whether any plugin draws message accessories.
+ pub fn active() -> bool {
+-   ACTIVE_COUNT.load(Ordering::Relaxed) > 0 || wasm_active()
++   crate::vencord_bridge::embedded_messages() || ACTIVE_COUNT.load(Ordering::Relaxed) > 0 || wasm_active()
+ }
+ 
+ /// The places wasm decorators draw on a message.
+@@ -578,6 +578,7 @@ impl BodyColor {
+ /// How plugins recolor `message_id`'s body text, for the body detour (called
+ /// inside `MessageRow::render`). The last tint wins over every text color.
+ fn cached_body_color(message_id: u64) -> Option<BodyColor> {
++   if let Some(color) = crate::vencord_bridge::embedded_message_color(message_id) { return Some(BodyColor::Tint(color)); }
+    let cache = CACHE.read().ok()?;
+    let items = cache.get(message_id)?.shown();
+    let last = |color: fn(&RenderedAccessory) -> Option<u32>| items.iter().rev().find_map(color);
+@@ -907,7 +908,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
+       return;
+    }
+    double_click::wrap_row(sret, message_id);
+-   if !active() {
++   crate::vencord_bridge::embedded_message_row(sret, message_id, render.window, render.app);
++   if ACTIVE_COUNT.load(Ordering::Relaxed) == 0 && !wasm_active() {
+       return;
+    }
+ 
+diff --git a/crates/runtime-desktop/src/composer/input.rs b/crates/runtime-desktop/src/composer/input.rs
+index 78b60c6..72220c1 100644
+--- a/crates/runtime-desktop/src/composer/input.rs
++++ b/crates/runtime-desktop/src/composer/input.rs
+@@ -64,7 +64,7 @@ struct Edit {
+    done:    mpsc::Sender<()>,
+ }
+ 
+-pub(super) fn install(image: &Image<'static>, ix: &located::LazyIndex<'_>) {
++pub(crate) fn install(image: &Image<'static>, ix: &located::LazyIndex<'_>) {
+    let input = match located::COMPOSER_INPUT.get(ix) {
+       Ok(input) => input,
+       Err(err) => {
+diff --git a/crates/runtime-desktop/src/discord.rs b/crates/runtime-desktop/src/discord.rs
+index 2da2b1d..36b8c54 100644
+--- a/crates/runtime-desktop/src/discord.rs
++++ b/crates/runtime-desktop/src/discord.rs
+@@ -1637,6 +1637,9 @@ fn observe(
+    headers: &[(String, String)],
+    body: &[u8],
+ ) -> (Observed, Option<Vec<u8>>) {
++   if let Some(body) = crate::vencord_bridge::embedded_request(method, url, body) {
++      return (Observed::Now(RequestAction::Replace(body)), None);
++   }
+    // The account switched to starts sending requests at once, whatever page
+    // it opens on.
+    phoenix_runtime::account::nudge();
 diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
 index 7810c07..fd45cba 100644
 --- a/crates/runtime-desktop/src/gpui.rs
@@ -150,7 +208,7 @@ index c41e24a..2025a29 100644
  mod gpui_shortcuts;
  mod gpui_font;
 diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
-index abd0506..cd9408a 100644
+index abd0506..43a3585 100644
 --- a/crates/runtime-desktop/src/mana_theme.rs
 +++ b/crates/runtime-desktop/src/mana_theme.rs
 @@ -367,6 +367,23 @@ const fn layout_within_bounds(size: usize, colors_size: usize, layout: ManaTheme
@@ -181,8 +239,8 @@ index abd0506..cd9408a 100644
     }
  }
  
-+static CONTROL_COLORS: [AtomicU32; 3] = [
-+   AtomicU32::new(0xff232428), AtomicU32::new(0xff34353c), AtomicU32::new(0xff3d3e45),
++static CONTROL_COLORS: [AtomicU32; 4] = [
++   AtomicU32::new(0xff232428), AtomicU32::new(0xff34353c), AtomicU32::new(0xff3d3e45), AtomicU32::new(0xff232428),
 +];
 +
 +/// Exact native semantic tokens for the embedded Vencord cards and actions.
@@ -193,7 +251,7 @@ index abd0506..cd9408a 100644
  fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
     let fallback = SunbirdPalette::default();
     let mut table = colors.clone();
-@@ -1174,6 +1200,14 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
+@@ -1174,6 +1200,15 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
        }
        default
     };
@@ -201,6 +259,7 @@ index abd0506..cd9408a 100644
 +      ["card-background-default", "background-surface-high"],
 +      ["control-secondary-background-default", "background-mod-subtle"],
 +      ["control-secondary-background-hover", "background-mod-normal"],
++      ["background-base-low", "background-surface-high"],
 +   ].iter().enumerate() {
 +      let fallback = Color::from_rgba_u32(control_color(index).rotate_left(8));
 +      CONTROL_COLORS[index].store(color_to_argb(pick(names, fallback)), Ordering::Relaxed);
@@ -208,7 +267,7 @@ index abd0506..cd9408a 100644
     store_palette_cache(SunbirdPalette {
        bg_surface: pick(
           &["background-surface-high", "background-base-lower"],
-@@ -1422,6 +1456,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
+@@ -1422,6 +1457,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
        unsafe { orig_fn(app, incoming) };
        return;
     };
@@ -221,7 +280,7 @@ index abd0506..cd9408a 100644
     if incoming.is_null() || IN_DETOUR.with(Cell::get) {
        // SAFETY: forwarding untouched arguments to original `set_global`.
        unsafe { (hooks.orig_set_global)(app, incoming) };
-@@ -1455,7 +1495,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
+@@ -1455,7 +1496,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
        && !theme.is_null()
        && !IN_DETOUR.with(Cell::get)
        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -297,7 +356,7 @@ index efdad45..46b74b1 100644
 +/// Dismiss the current embedded page through the existing modal lifecycle.
 +pub fn dismiss() { close_active(); }
 diff --git a/crates/runtime-desktop/src/notices.rs b/crates/runtime-desktop/src/notices.rs
-index a658dac..b5a643f 100644
+index a658dac..eea2eb3 100644
 --- a/crates/runtime-desktop/src/notices.rs
 +++ b/crates/runtime-desktop/src/notices.rs
 @@ -128,6 +128,14 @@ struct Shown {
@@ -315,7 +374,76 @@ index a658dac..b5a643f 100644
  static READY: AtomicBool = AtomicBool::new(false);
  static SHOWN: Mutex<Vec<Shown>> = Mutex::new(Vec::new());
  /// Wakes [`expire`] when a banner starts counting down.
-@@ -551,7 +559,7 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+@@ -343,7 +351,14 @@ unsafe fn close_press(
+ /// the header as tall as its text.
+ fn push_close(header: RawDiv, id: u64) -> Option<RawDiv> {
+    let muted = crate::mana_theme::color_to_argb(crate::mana_theme::sunbird_palette().text_muted);
+-   let mut cross = text("\u{d7}", muted, 20.0)?;
++   let mut cross = if crate::vencord_bridge::active() {
++      let mut div = gpui::raw_div()?;
++      let path = crate::icons::register(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M18.4 4 12 10.4 5.6 4 4 5.6 10.4 12 4 18.4 5.6 20 12 13.6 18.4 20 20 18.4 13.6 12 20 5.6Z"/></svg>"#)?;
++      let mut icon = gpui::svg_any(path,gpui_px(24.0),argb_to_hsla(muted))?;
++      gpui::push_any(&mut div,&mut icon);
++      gpui::style_div(&mut div,|s|s.float(s.at.opacity,0.5));
++      div
++   } else { text("\u{d7}", muted, 20.0)? };
+    gpui::style_div(&mut cross, |s| {
+       s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(4.0));
+       s.set(s.at.mouse_cursor, CURSOR_POINTING_HAND);
+@@ -395,6 +410,7 @@ fn text(text: &str, argb: u32, font_px: f32) -> Option<RawDiv> {
+ /// banners come and go.
+ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<RawDiv> {
+    const ALIGN_START: u8 = 2;
++   let classic = crate::vencord_bridge::active();
+    let pal = crate::mana_theme::sunbird_palette();
+    let accent_hsla = notice.accent.map_or_else(
+       || crate::mana_theme::color_to_hsla(pal.accent, None),
+@@ -408,7 +424,12 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
+       s.float(s.at.flex_shrink, 1.0);
+    });
+    let body = notice.body.as_deref().unwrap_or_default();
+-   words = gpui::push_div(words, gpui::text_block(&notice.title, body)?);
++   if classic {
++      let mut content = gpui::v_stack(8.0)?;
++      content = gpui::push_div(content,gpui::settings_text(&notice.title.to_uppercase(),16.0,None,true)?);
++      if !body.is_empty() {content=gpui::push_div(content,text(body,crate::mana_theme::color_to_argb(pal.text),14.0)?);}
++      words = gpui::push_div(words,content);
++   } else { words = gpui::push_div(words, gpui::text_block(&notice.title, body)?); }
+    let mut heading = gpui::h_row(8.0, true)?;
+    gpui::style_div(&mut heading, |s| s.set(s.at.align_items, ALIGN_START));
+    // The heading spreads its children apart, so a picture goes in a row of its
+@@ -437,14 +458,15 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
+ 
+    let mut card = gpui::v_stack(12.0)?;
+    gpui::style_div(&mut card, |s| {
+-      s.lengths(&s.at.padding, gpui_px(16.0));
+-      s.lengths(&s.at.corner_radii, gpui_px(8.0));
+-      s.lengths(&s.at.border_widths, gpui_px(1.0));
++      s.lengths(&s.at.padding, gpui_px(if classic {20.0} else {16.0}));
++      s.lengths(&s.at.corner_radii, gpui_px(if classic {6.0} else {8.0}));
++      s.lengths(&s.at.border_widths, gpui_px(if classic {0.0} else {1.0}));
++      if classic {if let Some((_,height))=crate::vencord_bridge::notification_metrics(){s.length(s.at.min_size[1],gpui_px(height*0.1));}}
+       s.hsla(
+          s.at.border_color,
+          crate::mana_theme::color_to_hsla(pal.border, Some(0.5)),
+       );
+-      s.solid_background(surface());
++      s.solid_background(if classic {argb_to_hsla(crate::mana_theme::control_color(3))}else{surface()});
+    });
+    card = gpui::push_div(card, heading);
+    if notice.pressable
+@@ -542,7 +564,9 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+    if up.is_empty() {
+       return None;
+    }
+-   let width = if up.iter().any(|(_, notice, _)| notice.actions.len() > 2) {
++   let width = if let Some((width,_))=crate::vencord_bridge::notification_metrics() {
++      (width*0.25).min(400.0)
++   } else if up.iter().any(|(_, notice, _)| notice.actions.len() > 2) {
+       WIDE
+    } else {
+       WIDTH
+@@ -551,7 +575,7 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
     gpui::style_div(&mut stack, |s| {
        s.set(s.at.position, POSITION_ABSOLUTE);
        s.length(s.at.inset[1], gpui_px(MARGIN));
@@ -324,6 +452,38 @@ index a658dac..b5a643f 100644
        s.length(s.at.size[0], gpui_px(width));
     });
     // A press on a banner stays on it: under Settings lies its backdrop, which
+diff --git a/crates/runtime-desktop/src/rows.rs b/crates/runtime-desktop/src/rows.rs
+index cd3e5cb..87ada44 100644
+--- a/crates/runtime-desktop/src/rows.rs
++++ b/crates/runtime-desktop/src/rows.rs
+@@ -22,6 +22,7 @@ type Seen = (usize, Option<Arc<str>>);
+ /// Message id to what its row last rendered.
+ static LIVE: LazyLock<RwLock<BoundedCache<Seen>>> =
+    LazyLock::new(|| RwLock::new(BoundedCache::new(MAX_MESSAGES)));
++pub fn clear() { LIVE.write().unwrap_or_else(PoisonError::into_inner).clear(); }
+ 
+ /// Notes the message a row is about to render. It is serialized once per
+ /// allocation: an edit replaces the shared `Message`, so a new address means
+@@ -47,6 +48,7 @@ pub unsafe fn rendering(message: *const u8, id: u64) {
+       .unwrap_or_else(PoisonError::into_inner)
+       .insert(id, (at, json.clone()));
+    crate::headers::rendered(id, json.as_deref());
++   if let Some(json) = json { crate::vencord_bridge::embedded_message_seen(id, &json); }
+ }
+ 
+ /// The JSON of message `id` as its row last rendered it.
+diff --git a/crates/runtime-desktop/src/server_tooltip.rs b/crates/runtime-desktop/src/server_tooltip.rs
+index a28778c..74e7762 100644
+--- a/crates/runtime-desktop/src/server_tooltip.rs
++++ b/crates/runtime-desktop/src/server_tooltip.rs
+@@ -397,6 +397,7 @@ extern "C" fn render(
+    // SAFETY: the tooltip receives the live Window during GPUI rendering.
+    unsafe { crate::redraw::capture(crate::redraw::Target::ServerTooltip(guild), window) };
+    let opened = SHOWN.swap(guild, Ordering::AcqRel) != guild;
++   crate::vencord_bridge::embedded_server_tooltip(out, guild, cx);
+    if !active() {
+       return returned;
+    }
 diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
 index ac70d53..ccb06cb 100644
 --- a/crates/runtime-desktop/src/settings.rs
@@ -380,12 +540,46 @@ index ac70d53..ccb06cb 100644
           hash:     0x5355_4E42_4752_4F55,
        };
        // SAFETY: the native constructor fills an entry-sized slot from static
+diff --git a/crates/runtime-desktop/src/sticker.rs b/crates/runtime-desktop/src/sticker.rs
+index 9e7c4af..ab2544c 100644
+--- a/crates/runtime-desktop/src/sticker.rs
++++ b/crates/runtime-desktop/src/sticker.rs
+@@ -81,7 +81,9 @@ fn apply() {
+       return;
+    }
+    // Without the send hooked, a sticker needing Nitro would reach Discord.
+-   let (Some(gates), Some(_), Some(state)) = (GATES.get(), SEND.get(), phoenix_runtime::state())
++   let target = phoenix_runtime::target().ok();
++   let image = phoenix_runtime::state().map(|state| &state.image).or(target.as_ref());
++   let (Some(gates), Some(_), Some(image)) = (GATES.get(), SEND.get(), image)
+    else {
+       return;
+    };
+@@ -90,7 +92,7 @@ fn apply() {
+       // SAFETY: the locator patches one x86 opcode byte or one aligned arm64
+       // instruction, so a thread at the site runs the old or the new
+       // instruction whole.
+-      if let Err(err) = unsafe { state.image.write_code(gate.site, &bytes[..gate.len]) } {
++      if let Err(err) = unsafe { image.write_code(gate.site, &bytes[..gate.len]) } {
+          log::error!("sticker gates: {err}");
+       }
+    }
+@@ -142,7 +144,8 @@ extern "C" fn send(
+             log::warn!("sticker send: no sticker and channel where expected");
+             return false;
+          };
+-         phoenix_runtime::wasm_sticker_pick(id, Some(channel))
++         crate::vencord_bridge::embedded_sticker(id, channel)
++            || phoenix_runtime::wasm_sticker_pick(id, Some(channel))
+             || phoenix_runtime::engine()
+                .is_some_and(|engine| crate::js::ui::pick_sticker(&engine, id, channel))
+       })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..0f27a0e
+index 0000000..ca1c5ba
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,284 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -403,6 +597,9 @@ index 0000000..0f27a0e
 +
 +pub type Render = fn(*mut RawAnyElement, *mut c_void, *mut c_void) -> bool;
 +static RENDER: OnceLock<Render> = OnceLock::new();
++static NOTIFICATION_METRICS: OnceLock<fn() -> Option<(f32, f32)>> = OnceLock::new();
++pub fn set_notification_metrics(metrics: fn() -> Option<(f32, f32)>) { let _ = NOTIFICATION_METRICS.set(metrics); }
++pub fn notification_metrics() -> Option<(f32, f32)> { NOTIFICATION_METRICS.get().and_then(|metrics| metrics()) }
 +
 +pub fn active() -> bool {
 +   RENDER.get().is_some()
@@ -573,6 +770,204 @@ index 0000000..0f27a0e
 +pub fn input(window: *mut c_void, app: *mut c_void, id: &str, initial: &str, changed: std::sync::Arc<dyn Fn(String) + Send + Sync>) -> Option<RawAnyElement> {
 +   crate::modal::inline_field(window, app, id, initial, &changed)
 +}
++
++pub use phoenix_runtime::gateway::EmbeddedAction;
++pub struct EmbeddedPlugins {
++   pub gateway: fn(&str, &str) -> EmbeddedAction,
++   pub request: fn(&str, &str, &[u8]) -> Option<Vec<u8>>,
++   pub response: fn(&str, &str, i32, &[u8]) -> Option<Vec<u8>>,
++   pub sticker: fn(u64, u64) -> bool,
++   pub message_seen: fn(u64, &str),
++   pub message_row: fn(u64, *mut c_void, *mut c_void) -> Option<RawDiv>,
++   pub message_color: fn(u64) -> Option<u32>,
++   pub message_style: fn(u64) -> u8,
++   pub server_tooltip: fn(u64) -> Option<String>,
++}
++static PLUGINS: OnceLock<EmbeddedPlugins> = OnceLock::new();
++
++/// Prepare only the native facilities used by the embedded plugins, before client resume.
++pub fn prepare_plugins(home: &Path, plugins: EmbeddedPlugins) -> Result<(), String> {
++   PLUGINS.set(plugins).map_err(|_| "native plugins already prepared")?;
++   let image = phoenix_runtime::target().map_err(|e| e.to_string())?;
++   crate::located::load(&image, home);
++   let ix = crate::located::LazyIndex::new(&image);
++   phoenix_runtime::gateway::set_embedded(PLUGINS.get().unwrap().gateway);
++   phoenix_runtime::discord::set_embedded_response(PLUGINS.get().unwrap().response);
++   phoenix_runtime::hook(&image).map_err(|e| e.to_string())?;
++   crate::emoji::install(&image, &ix);
++   crate::sticker::install(&image, &ix);
++   crate::stream::install(&image, &ix);
++   crate::composer::input::install(&image, &ix);
++   crate::discord::install(&image, &ix);
++   crate::ready::install(&image, &ix);
++   crate::observers::install(&image, &ix);
++   crate::message::install(&ix);
++   crate::accessories::install(&image, &ix);
++   crate::accessories::install_optimistic_delete(&image, &ix);
++   crate::pending_delete::install(&image, &ix);
++   crate::server_tooltip::install(&image, &ix);
++   crate::located::save();
++   Ok(())
++}
++pub fn embedded_messages() -> bool { PLUGINS.get().is_some() }
++pub fn embedded_message_seen(id: u64, json: &str) {
++   if let Some(plugins) = PLUGINS.get() { (plugins.message_seen)(id, json); }
++}
++pub fn embedded_message_color(id: u64) -> Option<u32> {
++   (PLUGINS.get()?.message_color)(id)
++}
++pub fn embedded_request(method: &str, url: &str, body: &[u8]) -> Option<Vec<u8>> {
++   (PLUGINS.get()?.request)(method, url, body)
++}
++pub fn embedded_sticker(id: u64, channel: u64) -> bool {
++   PLUGINS.get().is_some_and(|plugins| (plugins.sticker)(id, channel))
++}
++pub fn embedded_message_row(out: *mut RawAnyElement, id: u64, window: *mut c_void, app: *mut c_void) {
++   if out.is_null() { return; }
++   let Some(plugins) = PLUGINS.get() else { return; };
++   let _ = std::panic::catch_unwind(|| with_app(app, || {
++      let Some(details) = (plugins.message_row)(id, window, app) else { return; };
++      let Some(mut wrapper) = v_stack(4.0) else { return; };
++      // SAFETY: the caller owns the initialized row AnyElement during its render.
++      let mut original = unsafe { std::ptr::read(out) };
++      let style = (plugins.message_style)(id);
++      if style & 1 != 0 {
++         if let Some(mut collapsed) = v_stack(0.0) {
++            style_div(&mut collapsed, |s| { s.length(s.at.size[1], gpui_px(0.0)); s.set(s.at.overflow_y, 2); });
++            push_any(&mut collapsed, &mut original);
++            wrapper = push_div(wrapper, collapsed);
++         } else { push_any(&mut wrapper, &mut original); }
++      } else { push_any(&mut wrapper, &mut original); }
++      if style & 2 != 0 { style_div(&mut wrapper, |s| s.solid_background(argb_to_hsla(0x28f04747))); }
++      wrapper = push_div(wrapper, details);
++      write_any(wrapper, out);
++   }));
++}
++pub fn native_picker_options(emoji: bool, sticker: bool, stream: bool) {
++   crate::emoji::unlock(emoji);
++   crate::sticker::set_wasm(sticker);
++   crate::stream::unlock(stream);
++}
++pub fn insert_for_channel(channel: u64, text: &str) -> bool {
++   if !crate::composer::input::located() { return false; }
++   crate::composer::input::queue(channel, text);
++   true
++}
++pub fn redraw_messages() { crate::accessories::redraw(); }
++pub fn clear_message_cache() { crate::rows::clear(); }
++pub fn embedded_server_tooltip(out: *mut RawAnyElement, guild: u64, app: *mut c_void) {
++   let Some(text) = PLUGINS.get().and_then(|plugins| (plugins.server_tooltip)(guild)) else { return; };
++   if out.is_null() { return; }
++   // SAFETY: the tooltip render initialized this Option<AnyElement>.
++   let drawn = unsafe { out.cast::<usize>().read_unaligned() } != 0;
++   with_app(app, || {
++      crate::gpui::wrap_with_rows(out, drawn, &[vec![crate::gpui::Piece { text, color: Some(0xfff0b232), icons: vec![] }]], 14.0, Some(600.0));
++   });
++}
+diff --git a/crates/runtime/src/discord.rs b/crates/runtime/src/discord.rs
+index 2fe2599..c39c5f6 100644
+--- a/crates/runtime/src/discord.rs
++++ b/crates/runtime/src/discord.rs
+@@ -164,6 +164,8 @@ static REQUEST_HOOKS: LazyLock<Mutex<Vec<RequestHook>>> = LazyLock::new(Mutex::d
+ static REQUEST_HOOK_COUNT: AtomicUsize = AtomicUsize::new(0);
+ static RESPONSE_HOOKS: LazyLock<Mutex<Vec<RequestHook>>> = LazyLock::new(Mutex::default);
+ static RESPONSE_HOOK_COUNT: AtomicUsize = AtomicUsize::new(0);
++static EMBEDDED_RESPONSE: OnceLock<fn(&str, &str, i32, &[u8]) -> Option<Vec<u8>>> = OnceLock::new();
++pub fn set_embedded_response(handler: fn(&str, &str, i32, &[u8]) -> Option<Vec<u8>>) { let _ = EMBEDDED_RESPONSE.set(handler); }
+ 
+ /// Outcome of running matching `phoenix.discord.onRequest` hooks.
+ pub enum RequestAction {
+@@ -557,7 +559,7 @@ pub fn observe_request(
+ pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
+    let path = api_path(url)?;
+    let hooks = matching_response_hooks(method, path);
+-   (!hooks.is_empty()).then(|| {
++   (!hooks.is_empty() || EMBEDDED_RESPONSE.get().is_some()).then(|| {
+       InFlight {
+          method: method.to_owned(),
+          path: path.to_owned(),
+@@ -637,6 +639,9 @@ pub fn take_response(id: u64) -> Option<InFlight> {
+ /// body to deliver, the originals when they take longer than 4 seconds. Blocks.
+ #[must_use]
+ pub fn run_response_hooks(in_flight: InFlight, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
++   let body = EMBEDDED_RESPONSE.get().and_then(|handler| {
++      std::panic::catch_unwind(|| handler(&in_flight.method, &in_flight.path, status, &body)).ok().flatten()
++   }).unwrap_or(body);
+    if let Some(id) = in_flight.logged {
+       crate::traffic::finish(id, status, &body, in_flight.at.elapsed());
+    }
+diff --git a/crates/runtime/src/gateway.rs b/crates/runtime/src/gateway.rs
+index 83f27fb..3496646 100644
+--- a/crates/runtime/src/gateway.rs
++++ b/crates/runtime/src/gateway.rs
+@@ -75,6 +75,14 @@ struct Gateway {
+ 
+ static GATEWAY: OnceLock<Gateway> = OnceLock::new();
+ 
++/// A native embedding's synchronous gateway reducer, independent of the JS runtime.
++pub enum EmbeddedAction { Keep, Drop, Replace(String) }
++static EMBEDDED: OnceLock<fn(&str, &str) -> EmbeddedAction> = OnceLock::new();
++pub fn set_embedded(handler: fn(&str, &str) -> EmbeddedAction) { let _ = EMBEDDED.set(handler); }
++pub fn embedded(name: &str, data: &str) -> EmbeddedAction {
++   EMBEDDED.get().and_then(|handler| panic::catch_unwind(|| handler(name, data)).ok()).unwrap_or(EmbeddedAction::Keep)
++}
++
+ impl Gateway {
+    fn original(&self, id: EventId) -> GatewayHandler {
+       let addr = self.originals[id.index()].load(Ordering::Acquire);
+@@ -469,6 +477,8 @@ pub fn original_handler(name: &str) -> Option<usize> {
+ /// same-client optimistic delete. Returns `true` when a plugin requested
+ /// dropping the deletion.
+ pub fn check_optimistic_delete(channel_id: u64, message_id: u64) -> bool {
++   let native_json = format!("{{\"id\":\"{message_id}\",\"channel_id\":\"{channel_id}\"}}");
++   if matches!(embedded("MESSAGE_DELETE", &native_json), EmbeddedAction::Drop) { return true; }
+    let Some(gateway) = GATEWAY.get() else {
+       return false;
+    };
+@@ -495,6 +505,11 @@ pub fn check_optimistic_delete(channel_id: u64, message_id: u64) -> bool {
+ /// Its `after` hooks run before Phoenix applies it, and it cannot be dropped.
+ pub fn intercept(event: EventId, data: &str) -> Option<String> {
+    let gateway = GATEWAY.get()?;
++   match embedded(&gateway.registry.entry(event).name, data) {
++      EmbeddedAction::Replace(json) => return Some(json),
++      EmbeddedAction::Drop => log::warn!("embedded gateway: this session event cannot be dropped"),
++      EmbeddedAction::Keep => {},
++   }
+    let owners = gateway.owners(event);
+    if owners == 0 || IN_JS.get() {
+       return None;
+@@ -517,7 +532,7 @@ pub fn intercept(event: EventId, data: &str) -> Option<String> {
+ 
+ /// Whether a plugin hooks `event`.
+ pub fn listened(event: EventId) -> bool {
+-   GATEWAY
++   EMBEDDED.get().is_some() || GATEWAY
+       .get()
+       .is_some_and(|gateway| gateway.hooked[event.index()].load(Ordering::Acquire) != 0)
+ }
+@@ -755,6 +770,22 @@ unsafe fn run_detour(
+    // SAFETY: forwarded to the hooked handler unchanged or with replaced data.
+    let call = |event: &GatewayEvent| unsafe { original(store, event, ctx) };
+ 
++   if let Some(json) = data() {
++      match embedded(name, json) {
++         EmbeddedAction::Keep => {},
++         EmbeddedAction::Drop => {
++            #[cfg(not(any(target_os = "android", target_os = "ios")))]
++            record_rewrite(name, event, ObserverAction::Drop);
++            return HandlerResult::ok(gateway.ok);
++         },
++         EmbeddedAction::Replace(json) => {
++            #[cfg(not(any(target_os = "android", target_os = "ios")))]
++            record_rewrite(name, event, ObserverAction::Replace(json.as_str().into()));
++            return call(&GatewayEvent { data: RawStr { ptr: json.as_ptr(), len: json.len() }, ..*event });
++         },
++      }
++   }
++
+    let owners = gateway.owners(id);
+    let (true, Some(state), false) = (owners != 0, STATE.get(), IN_JS.get()) else {
+       return call(event);
 diff --git a/crates/sigs/src/locate.rs b/crates/sigs/src/locate.rs
 index 347a130..7681764 100644
 --- a/crates/sigs/src/locate.rs

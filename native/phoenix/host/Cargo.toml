@@ -8,6 +8,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 serde_json = "1.0"
+serde = { version = "1", features = ["derive"] }
+vencord_phoenix_fake_nitro = { path = "../../../src/plugins/fakeNitro/phoenix" }
+vencord_phoenix_message_logger = { path = "../../../src/plugins/messageLogger/phoenix" }
+vencord_phoenix_show_hidden_things = { path = "../../../src/plugins/showHiddenThings/phoenix" }
 log = "0.4"
 phoenix-runtime-desktop = { path = "../vendor/sunbird/crates/runtime-desktop" }
 ureq = "3"

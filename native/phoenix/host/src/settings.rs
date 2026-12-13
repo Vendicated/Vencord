@@ -91,10 +91,28 @@ pub fn change(section: &str, key: &str, value: serde_json::Value) -> Result<(), 
     commit(data)
 }
 
+#[cfg(test)]
 pub fn set_favorite(favorite: bool) -> Result<(), String> {
     let _guard = CHANGE.lock().map_err(|_| "Settings lock poisoned")?;
     let mut data = config();
     data["plugins"]["PhoenixSwitcher"]["isFavorite"] = serde_json::json!(favorite);
+    commit(data)
+}
+
+pub fn plugin_option(name: &str, key: &str, value: serde_json::Value) -> Result<(), String> {
+    if name == "PhoenixSwitcher" && key == "enabled" {
+        return set_enabled(value.as_bool().ok_or("Expected a boolean")?);
+    }
+    if !super::plugins::CATALOG
+        .iter()
+        .any(|plugin| plugin.name == name)
+        || super::plugins::defaults(name).get(key).is_none()
+    {
+        return Err("Unknown native plugin setting".into());
+    }
+    let _guard = CHANGE.lock().map_err(|_| "Settings lock poisoned")?;
+    let mut data = config();
+    data["plugins"][name][key] = value;
     commit(data)
 }
 

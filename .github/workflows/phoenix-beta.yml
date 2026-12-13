@@ -53,6 +53,9 @@ jobs:
                   pnpm testPhoenixAccessPlugin
                   pnpm testPhoenixStartup
                   cargo +1.100.1 test --profile dev-fast --manifest-path native/phoenix/Cargo.toml
+                  foreach ($plugin in 'fakeNitro', 'messageLogger', 'showHiddenThings') {
+                    cargo +1.100.1 test --locked --manifest-path "src/plugins/$plugin/phoenix/Cargo.toml" --target-dir native/phoenix/target/plugin-tests
+                  }
             - name: Package with the paired installer
               shell: pwsh
               run: |
@@ -77,7 +80,7 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   $revision = (git rev-parse --short HEAD).Trim()
-                  $notes = "Unofficial early Windows beta; PhoenixSwitcher only. Setup: https://github.com/$env:GITHUB_REPOSITORY/blob/beta/phoenix/BETA.md . Source: https://github.com/$env:GITHUB_REPOSITORY/commit/$env:GITHUB_SHA"
+                  $notes = "Unofficial early Windows beta with PhoenixSwitcher and initial FakeNitro, MessageLogger and ShowHiddenThings native ports. Enable the new plugins in Settings. Feature coverage and limits: https://github.com/$env:GITHUB_REPOSITORY/blob/beta/phoenix/native/phoenix/README.md#native-plugin-coverage . Setup: https://github.com/$env:GITHUB_REPOSITORY/blob/beta/phoenix/BETA.md . Source: https://github.com/$env:GITHUB_REPOSITORY/commit/$env:GITHUB_SHA"
                   gh release view phoenix-beta --repo $env:GITHUB_REPOSITORY
                   if ($LASTEXITCODE -ne 0) {
                     gh release create phoenix-beta --repo $env:GITHUB_REPOSITORY --prerelease --target $env:GITHUB_SHA --title "Phoenix beta $revision" --notes $notes

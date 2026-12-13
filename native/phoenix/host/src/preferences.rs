@@ -11,13 +11,16 @@ pub fn normalize(mut value: Value) -> Result<Value, String> {
     if value.get("schemaVersion").is_some_and(|v| v != 1) {
         return Err("Unsupported native settings version.".into());
     }
-    let defaults = json!({
+    let mut defaults = json!({
         "schemaVersion": 1,
         "plugins": {"PhoenixSwitcher": {"enabled": true, "isFavorite": false}},
         "updates": {"checkOnStartup": true, "notify": true},
         "cloud": {"url":"https://api.vencord.dev/", "enabled":false, "settingsSync":false},
         "notifications": {"position": "bottom-right", "timeoutMs": 5000, "logLimit": 50}
     });
+    for plugin in super::plugins::CATALOG {
+        defaults["plugins"][plugin.name] = super::plugins::defaults(plugin.name);
+    }
     fn fill(value: &mut Value, defaults: &Value) -> Result<(), String> {
         if let Some(fields) = defaults.as_object() {
             let object = value.as_object_mut().ok_or("Invalid settings section.")?;

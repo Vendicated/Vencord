@@ -1,6 +1,6 @@
 # Vencord for Phoenix: early beta
 
-This branch contains an early Windows x64 port of Vencord's native startup and settings integration to Discord Phoenix. **PhoenixSwitcher is the only supported plugin.** It does not provide feature parity with Vencord on Discord's Electron or web clients.
+This branch contains an early Windows x64 port of Vencord's native startup and settings integration to Discord Phoenix. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native implementations.** These are beta ports with the feature coverage below; the full classic plugin catalogue is not compatible.
 
 The native client has a different UI and runtime. Existing JavaScript and React plugins do not run in Phoenix automatically. Support for additional plugins requires a Phoenix implementation and testing for that plugin. Expanding compatibility is intended to happen over time, including through community contributions; this is a roadmap, not a release schedule or a promise that every plugin can be ported.
 
@@ -43,7 +43,7 @@ src/plugins/phoenixSwitcher.discordDesktop/
 }
 ```
 
-Missing metadata or `phoenix: false` excludes a plugin from the Phoenix build. `phoenix: true` requires `phoenix/Cargo.toml`. This beta's native host and build currently support one plugin, PhoenixSwitcher; the metadata is not yet a general-purpose Phoenix plugin API.
+Missing metadata or `phoenix: false` excludes a plugin from the Phoenix build. `phoenix: true` requires `phoenix/Cargo.toml`. PhoenixSwitcher uses the existing DLL lifecycle; the three new ports are compiled native libraries registered with the host. This remains an explicit beta integration rather than a general-purpose Phoenix plugin API.
 
 Git preserves these tracked files. This branch also preserves the optional `phoenix` flag in the generated plugin list; existing website consumers may need their own change to display it. The regular Vencord bundler builds the TypeScript entry point and does not compile or distribute the Rust implementation. The native bundle is built separately with `buildPhoenix`. A plugin-only submission therefore cannot provide native Phoenix functionality on unmodified upstream Vencord: the framework, packaging and installer changes must also be accepted and released.
 
@@ -100,7 +100,21 @@ Phoenix does not expose the React OAuth modal used by classic Vencord. The nativ
 
 Notification settings and history are available from General. In-app position and timeout preferences are functional; update cards remain persistent. History is capped at 200 entries; 0 disables logging. Classic desktop-notification style integration is not ported.
 
-The UI-elements dialog has no switches while PhoenixSwitcher is the only port: it registers no chatbar or message-popover buttons. QuickCSS and React DevTools require the web/Electron runtime. Native equivalents for analytics and window controls need separate implementations. Themes are deliberately deferred; this pass adds no theme loader or theme controls.
+The new plugins start disabled. Enable them in **Vencord Settings → Plugins**, and open the info icon for their settings. Classic plugin enable switches remain separate from Phoenix preferences. QuickCSS and React DevTools require the web/Electron runtime. Native equivalents for analytics and window controls need separate implementations. Themes are deliberately deferred; this pass adds no theme loader or theme controls.
+
+## Native plugin coverage
+
+The original TypeScript entrypoints are preserved. Each port opts in through `plugin.json` and keeps its native Rust implementation under `phoenix/`. The three new libraries are compiled into the native host; simply copying a classic plugin folder into an installed client does not load it. New native plugins require a compatible build and integration with the native hooks.
+
+| Plugin | Native beta behavior | Differences from classic |
+| --- | --- | --- |
+| FakeNitro | Converts unusable custom emoji to CDN links before message POST/edit, preserving attachments, mentions and nonce; sticker picks insert CDN links into the composer; incoming emoji/sticker-only links use native message markup; stream quality choices use the native HD/perks hooks. Size and hyperlink settings are supported. | Sticker conversion inserts a draft for the user to send. APNG stickers use their PNG/APNG CDN asset; there is no APNG-to-GIF upload conversion. Compound sticker-link transformation and the classic embed-permission confirmation are not ported. Nitro themes are deferred with themes. |
+| MessageLogger | Keeps already-received deleted messages, edits and removed attachment data; handles bulk deletes and the client's optimistic/pending delete paths; supports red text/overlay, collapse, inline edits, history view, bot/self and ID filters. | Native history is opened from a message's history link rather than the classic message popover/context menu. The bounded session index holds 512 messages and 100 edits per message and clears on account change or disabling. History is not exported to Cloud or backups. Retained rows can remain in Phoenix's own native cache. Expired attachments cannot be recovered. |
+| ShowHiddenThings | Displays received timeout information and paused-invite tooltip text. The native Member details link shows cached role/join/timeout information, including highest role without opening the Members page. | Member details uses a native modal from the message row rather than classic Discord's moderator context-menu view. It shows only data the account already received and adds no moderation permissions or server actions. |
+
+All original plugin authors remain credited in their classic sources and native details pages. Native feature behavior still needs user testing on real messages and streams; automated checks cover transformations, history/filtering, account separation and metadata handling. Hooks are restricted by the existing executable-version/hash guard. An upstream submission remains deferred for human review and broader compatibility work.
+
+Update notifications now follow classic Vencord's uppercase title, text spacing, 20-pixel padding, 6-pixel corners, semantic background and `min(25vw, 400px)` width. The native **Update and Restart** action remains available.
 
 Source defaults remain the official Vencord repositories and latest release channel. Release builders can override repositories/channel with the installer's linker build options and the classic build's `VENCORD_REMOTE` / `VENCORD_RELEASE_TAG` settings. A configured fork never silently falls back to official binaries. Fork-specific workflows supply beta settings separately from reusable upstream code.
 

@@ -1,6 +1,6 @@
 # Try the unofficial Phoenix beta
 
-This is a community testing fork, not an approved upstream Vencord release. **Only PhoenixSwitcher is supported inside Phoenix.** Other plugins and features need individual native ports.
+This is a community testing fork, not an approved upstream Vencord release. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native beta implementations.** Enable the three new plugins in Vencord Settings → Plugins. Review [feature coverage and differences](native/phoenix/README.md#native-plugin-coverage) before testing; the remaining plugin catalogue and themes still need native ports.
 
 ## Download the installer
 

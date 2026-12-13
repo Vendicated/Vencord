@@ -16,6 +16,7 @@ mod cloud;
 mod cloud_ui;
 mod dialogs;
 mod notifications;
+mod plugins;
 mod preferences;
 mod settings;
 mod settings_ui;
@@ -216,6 +217,8 @@ pub extern "system" fn phoenix_prepare_settings(_: *mut c_void) -> u32 {
     match result {
         Ok(Ok(())) => {
             log("native Vencord settings category prepared");
+            phoenix_runtime_desktop::vencord_bridge::set_notification_metrics(dialogs::window_size);
+            plugins::prepare();
             0
         }
         Ok(Err(error)) => {
