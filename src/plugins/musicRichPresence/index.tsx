@@ -19,6 +19,8 @@
 import { definePluginSettings, migratePluginSetting, migratePluginSettings } from "@api/Settings";
 import { Button, LinkButton } from "@components/Button";
 import { Card } from "@components/Card";
+import { InlineCode } from "@components/CodeBlock";
+import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
@@ -111,7 +113,7 @@ export const settings = definePluginSettings({
     },
     apiKey: {
         displayName: "API Key",
-        description: "Last.fm API key. Not required but highly recommended to avoid rate limiting with our shared key",
+        description: "Last.fm API key. A Last.fm Pro account is required",
         type: OptionType.STRING,
     },
     username: {
@@ -295,10 +297,28 @@ export default definePlugin({
         if (settings.store.scrobblerBackend === "lastfm")
             return (
                 <Card>
-                    <Heading tag="h4" className={Margins.bottom20}>Last.FM</Heading>
-                    <Heading className={Margins.bottom8}>How to create an API key</Heading>
-                    <Paragraph>Set <strong>Application name</strong> and <strong>Application description</strong> to anything and leave the rest blank.</Paragraph>
-                    <LinkButton size="small" href="https://www.last.fm/api/account/create" className={Margins.top8}>Create API Key</LinkButton>
+                    <Flex flexDirection="column" gap="0.5em">
+                        <Heading tag="h4">About Last.fm API keys</Heading>
+                        <Paragraph>To get an API key, you need a Last.fm Pro subscription ($5/month). If you have Pro, make an API key and enter it into the settings.</Paragraph>
+                        <Paragraph>For people without Pro, Vencord tries to scrape the data from Last.fm. This may be less reliable than using your own API key.</Paragraph>
+                    </Flex>
+
+                    <Flex flexDirection="column" gap="0.5em" className={Margins.top20}>
+                        <Heading>How to get an API key for free</Heading>
+                        <Paragraph>
+                            You can use the API key of other Last.fm apps, like Web Scrobbler, OpenScrobbler, fmbot, etc.
+                            <br />
+                            Start logging into them, then look at the URL they open. And copy the value after <InlineCode>api_key=</InlineCode>
+                        </Paragraph>
+                        <Paragraph>The API key looks something like this: <InlineCode>03552f830bf9482684402edae8553301</InlineCode> (this one isn't real)</Paragraph>
+                        <Paragraph>These apps get special treatment by Last.fm, so you don't have to worry.</Paragraph>
+                    </Flex>
+
+                    <Flex flexDirection="column" gap="0.5em" className={Margins.top20}>
+                        <Heading>How to create an API key</Heading>
+                        <Paragraph>Set <strong>Application name</strong> and <strong>Application description</strong> to anything and leave the rest blank.</Paragraph>
+                        <LinkButton size="small" href="https://www.last.fm/api/account/create">Create API Key</LinkButton>
+                    </Flex>
                 </Card>
             );
 
@@ -335,7 +355,6 @@ export default definePlugin({
     },
 
     async getActivity(): Promise<Activity | null> {
-
         if (settings.store.hideWithActivity) {
             if (PresenceStore.getActivities(AuthenticationStore.getId()).some(a => a.application_id !== DISCORD_APP_ID && a.type !== ActivityType.CUSTOM_STATUS)) {
                 return null;
