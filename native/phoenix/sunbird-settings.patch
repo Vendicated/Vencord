@@ -1,5 +1,5 @@
 diff --git a/crates/runtime-desktop/src/accessories.rs b/crates/runtime-desktop/src/accessories.rs
-index 12cb0c9..92f3074 100644
+index 12cb0c9..31f5ad1 100644
 --- a/crates/runtime-desktop/src/accessories.rs
 +++ b/crates/runtime-desktop/src/accessories.rs
 @@ -262,7 +262,7 @@ static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -11,7 +11,54 @@ index 12cb0c9..92f3074 100644
  }
  
  /// The places wasm decorators draw on a message.
-@@ -907,7 +907,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
+@@ -807,6 +807,12 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
+    // SAFETY: `msg` is Discord's live `&MessageViewData` and `msg_off` was
+    // decoded from `build_message_body`'s own `message_id` read.
+    let message_id = unsafe { ptr::read_unaligned(msg.cast::<u8>().add(msg_off).cast::<u64>()) };
++   let base_off = ROW_COLORS_OFFSET.load(Ordering::Relaxed);
++   if let Some(argb) = crate::vencord_bridge::embedded_message_color(message_id) {
++      // 101321's content style builder (0x148333bdd) selects RowColors+0x34
++      // for ordinary text and +0x08 for pending text. +0x00 is not text.
++      return unsafe { with_message_text_color(config.cast::<u8>().add(base_off), argb.rotate_left(8), build) };
++   }
+    let Some(color) = (message_id != 0)
+       .then(|| cached_body_color(message_id))
+       .flatten()
+@@ -814,7 +820,6 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
+       return build();
+    };
+ 
+-   let base_off = ROW_COLORS_OFFSET.load(Ordering::Relaxed);
+    // SAFETY: `config` lives on `MessageRow::render`'s thread-local stack frame;
+    // we temporarily override the two POD `u32` `0xRRGGBBAA` body text color
+    // slots (`row_colors + 0x00` default and `+ 0x34` pending/muted) and restore
+@@ -837,6 +842,25 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
+    }
+ }
+ 
++/// Temporarily recolor only the two decoded text fields of the guarded native RowColors.
++///
++/// # Safety
++/// `colors` points to the current render's writable RowColors (at least 0x38 bytes).
++pub unsafe fn with_message_text_color<R>(colors: *mut u8, rgba: u32, render: impl FnOnce() -> R) -> R {
++   struct Restore { colors: *mut u8, saved: [u32; 2] }
++   impl Drop for Restore {
++      fn drop(&mut self) {
++         for (offset, value) in [0x08, 0x34].into_iter().zip(self.saved) {
++            unsafe { self.colors.add(offset).cast::<u32>().write_unaligned(value) };
++         }
++      }
++   }
++   let saved = [0x08, 0x34].map(|offset| unsafe { colors.add(offset).cast::<u32>().read_unaligned() });
++   let _restore = Restore { colors, saved };
++   for offset in [0x08, 0x34] { unsafe { colors.add(offset).cast::<u32>().write_unaligned(rgba) }; }
++   render()
++}
++
+ #[allow(clippy::too_many_arguments)]
+ unsafe extern "C" fn render_row_detour(
+    sret: *mut RawAnyElement,
+@@ -907,7 +931,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
        return;
     }
     double_click::wrap_row(sret, message_id);
@@ -21,6 +68,19 @@ index 12cb0c9..92f3074 100644
        return;
     }
  
+diff --git a/crates/runtime-desktop/src/backdrop.rs b/crates/runtime-desktop/src/backdrop.rs
+index 5ea3fe8..9e50d23 100644
+--- a/crates/runtime-desktop/src/backdrop.rs
++++ b/crates/runtime-desktop/src/backdrop.rs
+@@ -138,6 +138,8 @@ pub fn check() {
+       accent: None,
+       duration: None,
+       pressable: false,
++      on_click: None,
++      no_persist: false,
+       picture: None,
+       actions,
+    });
 diff --git a/crates/runtime-desktop/src/composer/input.rs b/crates/runtime-desktop/src/composer/input.rs
 index 78b60c6..72220c1 100644
 --- a/crates/runtime-desktop/src/composer/input.rs
@@ -106,6 +166,34 @@ index 2da2b1d..36b8c54 100644
     // The account switched to starts sending requests at once, whatever page
     // it opens on.
     phoenix_runtime::account::nudge();
+diff --git a/crates/runtime-desktop/src/discord_version.rs b/crates/runtime-desktop/src/discord_version.rs
+index eecd83b..6c6426b 100644
+--- a/crates/runtime-desktop/src/discord_version.rs
++++ b/crates/runtime-desktop/src/discord_version.rs
+@@ -78,6 +78,8 @@ pub fn check() {
+       accent: Some(WARNING),
+       duration: None,
+       pressable: false,
++      on_click: None,
++      no_persist: false,
+       picture: None,
+       actions,
+    };
+diff --git a/crates/runtime-desktop/src/double_click.rs b/crates/runtime-desktop/src/double_click.rs
+index fd15d50..7af06bf 100644
+--- a/crates/runtime-desktop/src/double_click.rs
++++ b/crates/runtime-desktop/src/double_click.rs
+@@ -43,6 +43,10 @@ const LEFT: u8 = 2;
+ const RIGHT: u8 = 3;
+ const PRESS_WINDOW: Duration = Duration::from_secs(2);
+ 
++/// # Safety
++/// `event` is the live GPUI MouseDownEvent passed to a native listener.
++pub(crate) unsafe fn mouse_button(event: *const u8) -> u8 { unsafe { event.add(BUTTON).read() } }
++
+ static ACTIVE: AtomicBool = AtomicBool::new(false);
+ static WASM_ACTIVE: AtomicBool = AtomicBool::new(false);
+ /// The message whose menu a double click pressed, and when: Discord builds a
 diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
 index 7810c07..fd45cba 100644
 --- a/crates/runtime-desktop/src/gpui.rs
@@ -222,36 +310,6 @@ index 6c09430..ee4fafb 100644
     };
  
     page = b.push_div(page, column);
-diff --git a/crates/runtime-desktop/src/headers.rs b/crates/runtime-desktop/src/headers.rs
-index c193279..991b1ba 100644
---- a/crates/runtime-desktop/src/headers.rs
-+++ b/crates/runtime-desktop/src/headers.rs
-@@ -56,6 +56,25 @@ type PushSvgFn = unsafe extern "C" fn(*mut c_void, *mut u8) -> *mut c_void;
- type NodeNewFn = unsafe extern "C" fn() -> *mut c_void;
- /// `text_color(node, rgba) -> node`.
- type TextColorFn = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void;
-+static EMBEDDED_TEXT_COLOR: OnceLock<TextColorFn> = OnceLock::new();
-+pub fn install_embedded_text_color(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
-+   let found = match crate::located::HEADER_TEXT.get(ix) { Ok(found) => found, Err(error) => { log::warn!("message text color: {error}"); return; } };
-+   // SAFETY: this is the decoded Node::text_color(node, rgba) setter, not a row-style field.
-+   if let Some(original) = unsafe { crate::hook::<TextColorFn>(image, found.color, embedded_text_color as *const () as usize, "message text color") } {
-+      let _ = EMBEDDED_TEXT_COLOR.set(original);
-+   }
-+}
-+unsafe extern "C" fn embedded_text_color(node: *mut c_void, rgba: u32) -> *mut c_void {
-+   let original = *EMBEDDED_TEXT_COLOR.wait();
-+   let id = crate::accessories::current_rendering_message_id();
-+   let pal = crate::mana_theme::sunbird_palette();
-+   let matches = [pal.text, pal.text_muted, pal.icon].into_iter().any(|color| color.to_rgba_u32() == rgba);
-+   let rgba = if id != 0 && matches {
-+      crate::vencord_bridge::embedded_message_color(id).map_or(rgba, |argb| argb.rotate_left(8))
-+   } else { rgba };
-+   // SAFETY: forward the native node and a packed color to the original setter.
-+   unsafe { original(node, rgba) }
-+}
- /// `push_text(node, &text) -> node`, moving the text into a child.
- type PushTextFn = unsafe extern "C" fn(*mut c_void, *const SmolStr) -> *mut c_void;
- /// `typography(node, style) -> node`.
 diff --git a/crates/runtime-desktop/src/icons.rs b/crates/runtime-desktop/src/icons.rs
 index 3c5203b..10381cf 100644
 --- a/crates/runtime-desktop/src/icons.rs
@@ -275,8 +333,21 @@ index 3c5203b..10381cf 100644
  /// The asset path GPUI's `svg()` draws `icon` from: a plugin's SVG source
  /// filed by [`register`], or one of Discord's own `icons/<Name>.svg` Mana
  /// icons. URL icons have none.
+diff --git a/crates/runtime-desktop/src/js/ui.rs b/crates/runtime-desktop/src/js/ui.rs
+index e3a4d84..71ff15f 100644
+--- a/crates/runtime-desktop/src/js/ui.rs
++++ b/crates/runtime-desktop/src/js/ui.rs
+@@ -2451,6 +2451,8 @@ fn notify<'js>(
+       accent,
+       duration,
+       pressable: on_press.is_some(),
++      on_click: None,
++      no_persist: false,
+       picture,
+       actions: Vec::new(),
+    }) else {
 diff --git a/crates/runtime-desktop/src/lib.rs b/crates/runtime-desktop/src/lib.rs
-index c41e24a..2025a29 100644
+index c41e24a..ec97f02 100644
 --- a/crates/runtime-desktop/src/lib.rs
 +++ b/crates/runtime-desktop/src/lib.rs
 @@ -43,6 +43,7 @@ mod gif_menu;
@@ -287,8 +358,17 @@ index c41e24a..2025a29 100644
  #[cfg(any(x86_desktop, target_os = "macos"))]
  mod gpui_shortcuts;
  mod gpui_font;
+@@ -1416,6 +1417,8 @@ impl Platform for Desktop {
+          accent:    None,
+          duration:  (!sticky).then_some(notices::DURATION),
+          pressable: false,
++         on_click: None,
++         no_persist: false,
+          picture:   picture.map(|picture| {
+             notices::Picture {
+                url:   picture.url.to_owned(),
 diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
-index abd0506..43a3585 100644
+index abd0506..edb391f 100644
 --- a/crates/runtime-desktop/src/mana_theme.rs
 +++ b/crates/runtime-desktop/src/mana_theme.rs
 @@ -367,6 +367,23 @@ const fn layout_within_bounds(size: usize, colors_size: usize, layout: ManaTheme
@@ -315,12 +395,13 @@ index abd0506..43a3585 100644
  /// Locates, self-tests, and hooks `App::set_global::<ManaTheme>` during
  /// `prepare()`.
  pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
-@@ -1162,6 +1179,15 @@ fn store_palette_cache(pal: SunbirdPalette) {
+@@ -1162,6 +1179,16 @@ fn store_palette_cache(pal: SunbirdPalette) {
     }
  }
  
-+static CONTROL_COLORS: [AtomicU32; 4] = [
++static CONTROL_COLORS: [AtomicU32; 7] = [
 +   AtomicU32::new(0xff232428), AtomicU32::new(0xff34353c), AtomicU32::new(0xff3d3e45), AtomicU32::new(0xff232428),
++   AtomicU32::new(0x1af0b232), AtomicU32::new(0xff806100), AtomicU32::new(0xffffd077),
 +];
 +
 +/// Exact native semantic tokens for the embedded Vencord cards and actions.
@@ -331,7 +412,7 @@ index abd0506..43a3585 100644
  fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
     let fallback = SunbirdPalette::default();
     let mut table = colors.clone();
-@@ -1174,6 +1200,15 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
+@@ -1174,6 +1201,18 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
        }
        default
     };
@@ -340,6 +421,9 @@ index abd0506..43a3585 100644
 +      ["control-secondary-background-default", "background-mod-subtle"],
 +      ["control-secondary-background-hover", "background-mod-normal"],
 +      ["background-base-low", "background-surface-high"],
++      ["background-feedback-mod-warning", "background-feedback-mod-warning"],
++      ["inlinenotice-border-warning", "inlinenotice-border-warning"],
++      ["icon-status-idle", "status-idle"],
 +   ].iter().enumerate() {
 +      let fallback = Color::from_rgba_u32(control_color(index).rotate_left(8));
 +      CONTROL_COLORS[index].store(color_to_argb(pick(names, fallback)), Ordering::Relaxed);
@@ -347,7 +431,7 @@ index abd0506..43a3585 100644
     store_palette_cache(SunbirdPalette {
        bg_surface: pick(
           &["background-surface-high", "background-base-lower"],
-@@ -1422,6 +1457,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
+@@ -1422,6 +1461,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
        unsafe { orig_fn(app, incoming) };
        return;
     };
@@ -360,7 +444,7 @@ index abd0506..43a3585 100644
     if incoming.is_null() || IN_DETOUR.with(Cell::get) {
        // SAFETY: forwarding untouched arguments to original `set_global`.
        unsafe { (hooks.orig_set_global)(app, incoming) };
-@@ -1455,7 +1496,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
+@@ -1455,7 +1500,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
        && !theme.is_null()
        && !IN_DETOUR.with(Cell::get)
        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -436,10 +520,28 @@ index efdad45..46b74b1 100644
 +/// Dismiss the current embedded page through the existing modal lifecycle.
 +pub fn dismiss() { close_active(); }
 diff --git a/crates/runtime-desktop/src/notices.rs b/crates/runtime-desktop/src/notices.rs
-index a658dac..eea2eb3 100644
+index a658dac..f9cc75a 100644
 --- a/crates/runtime-desktop/src/notices.rs
 +++ b/crates/runtime-desktop/src/notices.rs
-@@ -128,6 +128,14 @@ struct Shown {
+@@ -76,6 +76,8 @@ pub struct Notice {
+    pub duration:  Option<Duration>,
+    /// Whether it has an Open button, which runs the plugin's `onPress`.
+    pub pressable: bool,
++   pub on_click: Option<Arc<dyn Fn() + Send + Sync>>,
++   pub no_persist: bool,
+    pub picture:   Option<Picture>,
+    /// Sunbird's own buttons, each closing the banner as it runs.
+    pub actions:   Vec<NoticeAction>,
+@@ -114,6 +116,8 @@ impl Notice {
+          accent:    None,
+          duration:  Some(DURATION),
+          pressable: false,
++         on_click: None,
++         no_persist: false,
+          picture:   None,
+          actions:   Vec::new(),
+       }
+@@ -128,6 +132,14 @@ struct Shown {
     until:  Option<Instant>,
  }
  
@@ -454,7 +556,40 @@ index a658dac..eea2eb3 100644
  static READY: AtomicBool = AtomicBool::new(false);
  static SHOWN: Mutex<Vec<Shown>> = Mutex::new(Vec::new());
  /// Wakes [`expire`] when a banner starts counting down.
-@@ -343,7 +351,14 @@ unsafe fn close_press(
+@@ -330,24 +342,52 @@ unsafe fn close_press(
+    phase: u8,
+    hitbox: *const c_void,
+    window: *const c_void,
+-   _app: *mut u8,
++   app: *mut u8,
+ ) {
+    let _ = std::panic::catch_unwind(|| {
+       if phase == crate::modal::PHASE_BUBBLE && crate::modal::hovered(hitbox, window) {
++         unsafe { crate::modal::stop_propagation(app) };
+          dismiss(data as u64);
+       }
+    });
+ }
+ 
++static CARD_VTBL: RcFnVtbl = RcFnVtbl {
++   drop_in_place: noop_drop as *const c_void, size: 0, align: 1,
++   call_once: card_press as *const c_void, call_mut: card_press as *const c_void,
++   call: card_press as *const c_void, extra: std::ptr::null(),
++};
++unsafe fn card_press(data: *const u8, event: *const u8, phase: u8, hitbox: *const c_void, window: *const c_void, app: *mut u8) {
++   let _ = std::panic::catch_unwind(|| {
++      if phase != crate::modal::PHASE_BUBBLE || !crate::modal::hovered(hitbox, window) || event.is_null() { return; }
++      let button = unsafe { crate::double_click::mouse_button(event) };
++      if button != 2 && button != 3 { return; }
++      unsafe { crate::modal::stop_propagation(app) };
++      let id = data as u64;
++      let run = shown().iter().find(|shown| shown.id == id).and_then(|shown| shown.notice.on_click.clone());
++      dismiss(id);
++      if button == 2 { if let Some(run) = run { std::thread::spawn(move || run()); } }
++   });
++}
++
+ /// Ends `header` with a plain `×` that closes banner `id`, light enough to keep
  /// the header as tall as its text.
  fn push_close(header: RawDiv, id: u64) -> Option<RawDiv> {
     let muted = crate::mana_theme::color_to_argb(crate::mana_theme::sunbird_palette().text_muted);
@@ -468,9 +603,25 @@ index a658dac..eea2eb3 100644
 +      div
 +   } else { text("\u{d7}", muted, 20.0)? };
     gpui::style_div(&mut cross, |s| {
-       s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(4.0));
+-      s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(4.0));
++      s.lengths(&[s.at.padding[1], s.at.padding[3]], gpui_px(if crate::vencord_bridge::active() { 0.0 } else { 4.0 }));
        s.set(s.at.mouse_cursor, CURSOR_POINTING_HAND);
-@@ -395,6 +410,7 @@ fn text(text: &str, argb: u32, font_px: f32) -> Option<RawDiv> {
+    });
++   #[cfg(all(windows, x86_desktop))]
++   gpui::hover_style(&mut cross, &format!("vencord-notice-close-{id}"), |s| s.float(s.at.opacity, 1.0));
+    crate::modal::listen_mouse_down(&mut cross, id as *mut u8, &CLOSE_VTBL)
+       .then(|| gpui::push_div(header, cross))
+ }
+@@ -384,7 +424,7 @@ fn text(text: &str, argb: u32, font_px: f32) -> Option<RawDiv> {
+    let mut div = gpui::raw_div()?;
+    gpui::style_div(&mut div, |s| {
+       s.length(s.at.font_size, gpui_px(font_px));
+-      s.length(s.at.line_height, gpui_px(font_px + 5.0));
++      s.length(s.at.line_height, gpui_px(if crate::vencord_bridge::active() { font_px * 1.4 } else { font_px + 5.0 }));
+       s.hsla(s.at.text_color, argb_to_hsla(argb));
+    });
+    let mut any = gpui::str_to_any(text)?;
+@@ -395,6 +435,7 @@ fn text(text: &str, argb: u32, font_px: f32) -> Option<RawDiv> {
  /// banners come and go.
  fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<RawDiv> {
     const ALIGN_START: u8 = 2;
@@ -478,23 +629,25 @@ index a658dac..eea2eb3 100644
     let pal = crate::mana_theme::sunbird_palette();
     let accent_hsla = notice.accent.map_or_else(
        || crate::mana_theme::color_to_hsla(pal.accent, None),
-@@ -408,7 +424,12 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
+@@ -408,7 +449,11 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
        s.float(s.at.flex_shrink, 1.0);
     });
     let body = notice.body.as_deref().unwrap_or_default();
 -   words = gpui::push_div(words, gpui::text_block(&notice.title, body)?);
 +   if classic {
-+      let mut content = gpui::v_stack(8.0)?;
-+      content = gpui::push_div(content,gpui::settings_text(&notice.title.to_uppercase(),16.0,None,true)?);
-+      if !body.is_empty() {content=gpui::push_div(content,text(body,crate::mana_theme::color_to_argb(pal.text),14.0)?);}
-+      words = gpui::push_div(words,content);
++      let mut title = gpui::settings_text(&notice.title.to_uppercase(), 16.0, None, true)?;
++      gpui::style_div(&mut title, |s| { if let Some(weight) = s.at.font_weight { s.float(weight, 600.0); } s.length(s.at.line_height, gpui_px(20.0)); });
++      words = gpui::push_div(words, title);
 +   } else { words = gpui::push_div(words, gpui::text_block(&notice.title, body)?); }
     let mut heading = gpui::h_row(8.0, true)?;
     gpui::style_div(&mut heading, |s| s.set(s.at.align_items, ALIGN_START));
     // The heading spreads its children apart, so a picture goes in a row of its
-@@ -437,14 +458,15 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
+@@ -435,18 +480,27 @@ fn banner(slot: usize, id: u64, notice: &Notice, left: Option<f32>) -> Option<Ra
+    }
+    heading = push_close(heading, id)?;
  
-    let mut card = gpui::v_stack(12.0)?;
+-   let mut card = gpui::v_stack(12.0)?;
++   let mut card = gpui::v_stack(if classic { 8.0 } else { 12.0 })?;
     gpui::style_div(&mut card, |s| {
 -      s.lengths(&s.at.padding, gpui_px(16.0));
 -      s.lengths(&s.at.corner_radii, gpui_px(8.0));
@@ -511,8 +664,18 @@ index a658dac..eea2eb3 100644
 +      s.solid_background(if classic {argb_to_hsla(crate::mana_theme::control_color(3))}else{surface()});
     });
     card = gpui::push_div(card, heading);
++   if classic && !body.is_empty() {
++      card = gpui::push_div(card, text(body, crate::mana_theme::color_to_argb(pal.text), 16.0)?);
++   }
++   if notice.on_click.is_some() {
++      gpui::pointing(&mut card);
++      crate::modal::set_div_id(&mut card, &format!("vencord-notice-{id}"));
++      crate::modal::listen_mouse_down(&mut card, id as *mut u8, &CARD_VTBL);
++   }
     if notice.pressable
-@@ -542,7 +564,9 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+       && let Some(open) = gpui::build_raw_button(
+          &format!("sunbird-notice-{slot}-open"),
+@@ -542,7 +596,9 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
     if up.is_empty() {
        return None;
     }
@@ -523,7 +686,7 @@ index a658dac..eea2eb3 100644
        WIDE
     } else {
        WIDTH
-@@ -551,7 +575,7 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+@@ -551,7 +607,7 @@ pub unsafe fn build(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
     gpui::style_div(&mut stack, |s| {
        s.set(s.at.position, POSITION_ABSOLUTE);
        s.length(s.at.inset[1], gpui_px(MARGIN));
@@ -656,10 +819,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..8581710
+index 0000000..c028b3f
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,315 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -827,6 +990,9 @@ index 0000000..8581710
 +/// Semantic colors observed from the native client's current palette.
 +pub fn color(role: &str) -> u32 {
 +   let pal = crate::mana_theme::sunbird_palette();
++   if role == "warning-background" { return crate::mana_theme::control_color(4); }
++   if role == "warning-border" { return crate::mana_theme::control_color(5); }
++   if role == "idle" { return crate::mana_theme::control_color(6); }
 +   if role == "card" { return crate::mana_theme::control_color(0); }
 +   if role == "secondary" { return crate::mana_theme::control_color(1); }
 +   if role == "secondary-hover" { return crate::mana_theme::control_color(2); }
@@ -890,7 +1056,7 @@ index 0000000..8581710
 +   crate::observers::install(&image, &ix);
 +   crate::message::install(&ix);
 +   crate::accessories::install(&image, &ix);
-+   crate::headers::install_embedded_text_color(&image, &ix);
++
 +   crate::accessories::install_optimistic_delete(&image, &ix);
 +   crate::pending_delete::install(&image, &ix);
 +   crate::server_tooltip::install(&image, &ix);
@@ -970,6 +1136,8 @@ index 0000000..8581710
 +      crate::gpui::wrap_with_rows(out, drawn, &[vec![crate::gpui::Piece { text, color: Some(0xfff0b232), icons: vec![] }]], 14.0, Some(600.0));
 +   });
 +}
++
++pub use crate::accessories::with_message_text_color;
 diff --git a/crates/runtime/src/discord.rs b/crates/runtime/src/discord.rs
 index 2fe2599..c39c5f6 100644
 --- a/crates/runtime/src/discord.rs

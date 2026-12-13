@@ -60,6 +60,9 @@ pub fn show(mut notice: ui::Notice) -> Option<u64> {
         notice.duration = (ms != 0).then(|| Duration::from_millis(ms));
     }
     let id = ui::show_notice(notice.clone())?;
+    if notice.no_persist {
+        return Some(id);
+    }
     let result = (|| {
         let _guard = LOCK.lock().map_err(|_| "Notification log lock poisoned")?;
         let now = SystemTime::now()

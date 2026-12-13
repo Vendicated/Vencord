@@ -67,6 +67,35 @@ struct State {
 }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
 
+#[cfg(test)]
+mod color_tests {
+    #[test]
+    fn deleted_text_does_not_change_background_or_hover_and_restores_native_fields() {
+        let mut colors = [0x11223344u32; 18];
+        colors[0] = 0x101010ff;
+        colors[1] = 0x202020ff;
+        let original = colors;
+        let pointer = colors.as_mut_ptr().cast::<u8>();
+        let result = std::panic::catch_unwind(|| unsafe {
+            super::ui::with_message_text_color(pointer, 0xf04747ff, || {
+                for index in 0..18 {
+                    assert_eq!(
+                        pointer.add(index * 4).cast::<u32>().read_unaligned(),
+                        if matches!(index, 2 | 13) {
+                            0xf04747ff
+                        } else {
+                            original[index]
+                        }
+                    );
+                }
+                panic!("owned render failure");
+            });
+        });
+        assert!(result.is_err());
+        assert_eq!(colors, original);
+    }
+}
+
 pub fn enabled(name: &str) -> bool {
     settings::config()["plugins"][name]["enabled"]
         .as_bool()

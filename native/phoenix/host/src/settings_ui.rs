@@ -70,7 +70,9 @@ pub(super) fn action_control(
     disabled: bool,
 ) -> Option<ui::RawDiv> {
     let mut control = ui::h_row(8.0, false)?;
-    let foreground = if kind == 5 {
+    let foreground = if kind == 4 {
+        ui::color("muted")
+    } else if kind == 5 {
         0xff00a8fc
     } else if kind == 2 {
         0xff17131c
@@ -85,14 +87,14 @@ pub(super) fn action_control(
             ui::gpui_px(if kind >= 3 { 16.0 } else { 8.0 }),
         );
         s.pad_xy(
-            if kind == 5 {
+            if kind == 5 || kind == 4 {
                 0.0
             } else if kind >= 3 {
                 4.0
             } else {
                 12.0
             },
-            if kind == 5 {
+            if kind == 5 || kind == 4 {
                 0.0
             } else if kind >= 3 {
                 4.0
@@ -122,7 +124,7 @@ pub(super) fn action_control(
     if let Some(source) = icon {
         if let Some(mut svg) = ui::svg(
             source,
-            if kind >= 3 { 20.0 } else { 24.0 },
+            if kind >= 3 && kind != 4 { 20.0 } else { 24.0 },
             if kind == 2 { 0xffec68a4 } else { foreground },
         ) {
             ui::push_any(&mut control, &mut svg);
@@ -882,7 +884,10 @@ fn backup_page(mut page: ui::RawDiv) -> ui::RawDiv {
     page
 }
 fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::RawDiv {
-    if let Some(mut card) = ui::settings_card(None) {
+    if let Some(mut card) = (!settings::needs_restart())
+        .then(|| ui::settings_card(None))
+        .flatten()
+    {
         ui::style_div(&mut card, |s| {
             s.length(s.at.min_size[1], ui::gpui_px(128.0))
         });
@@ -998,7 +1003,11 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
                             if let Some(info) = action_control(
                                 1000 + index as u64,
                                 "",
-                                Some(artwork::INFO_ICON),
+                                Some(if super::plugins::definitions(plugin.name).is_empty() {
+                                    artwork::INFO_ICON
+                                } else {
+                                    artwork::GEAR
+                                }),
                                 4,
                                 None,
                                 false,
@@ -1063,6 +1072,35 @@ pub fn updater_preferences(mut page: ui::RawDiv) -> ui::RawDiv {
     }
     page
 }
+pub fn open_updater() {
+    ui::set_actions(action);
+    ui::open_page(ui::PageModalSpec {
+        title: "Vencord Updater".into(),
+        sections: vec![ui::ModalSection::Embedded(updater_modal)],
+    });
+}
+fn updater_modal(_: *mut c_void, _: *mut c_void) -> Option<ui::RawDiv> {
+    let mut card = ui::settings_card(None)?;
+    let height = super::dialogs::window_size()
+        .map(|(_, height)| (height - 120.0).clamp(160.0, 700.0))
+        .unwrap_or(600.0);
+    ui::scrollable(&mut card, "vencord-updater-modal", height);
+    ui::style_div(&mut card, |s| {
+        s.length(s.at.size[0], ui::gpui_px(680.0));
+        s.lengths(&s.at.padding, ui::gpui_px(24.0));
+    });
+    let mut header = ui::h_row(12.0, true)?;
+    header = ui::push_div(
+        header,
+        ui::settings_text("Vencord Updater", 20.0, None, true)?,
+    );
+    header = ui::push_div(
+        header,
+        action_control(19, "", Some(artwork::CLOSE), 4, None, false)?,
+    );
+    card = ui::push_div(card, header);
+    Some(super::updater::render(updater_preferences(card)))
+}
 pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void) -> bool {
     let Some(mut page) = ui::settings_page() else {
         return false;
@@ -1070,13 +1108,28 @@ pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void
     ui::set_actions(action);
     let tab = ui::selected_tab();
     if settings::needs_restart() {
-        if let Some(card) = ui::settings_card(Some(0x332e2610)) {
-            let card = text(
+        if let Some(mut card) = ui::settings_card(Some(ui::color("warning-background"))) {
+            ui::style_div(&mut card, |s| {
+                s.hsla(
+                    s.at.border_color,
+                    ui::argb_to_hsla(ui::color("warning-border")),
+                );
+                s.length(s.at.min_size[1], ui::gpui_px(128.0));
+            });
+            card = text(
                 card,
                 "Restart required!",
-                "Restart Phoenix to apply plugin startup changes.",
+                "Restart now to apply new plugins and their settings",
             );
-            page = ui::push_div(page, button(card, 10, "Restart Phoenix", true));
+            if let Some(mut control) = action_control(10, "Restart", None, 1, None, false) {
+                ui::style_div(&mut control, |s| {
+                    s.length(s.at.size[0], ui::fraction(1.0));
+                    s.set(s.at.justify_content, 4);
+                    s.solid_background(ui::argb_to_hsla(ui::color("idle")));
+                });
+                card = ui::push_div(card, control);
+            }
+            page = ui::push_div(page, card);
         }
     }
     page = match tab {

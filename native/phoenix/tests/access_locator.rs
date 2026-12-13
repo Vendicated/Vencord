@@ -58,6 +58,12 @@ fn main() {
     };
     println!("Building the production locator index over the offline PE...");
     let index = Index::new(&image, Isa::X86_64 { win64: true });
+    if std::env::args().any(|arg| arg == "--body-probe") {
+        let row = locate::message::message_row(&index).unwrap();
+        let body = locate::message::message_body(&index, row.func).unwrap();
+        println!("body: {body:x?}");
+        return;
+    }
     if std::env::args().any(|arg| arg == "--plugins") {
         println!("emoji: {:?}", locate::emoji_check(&index));
         println!("sticker gates: {:?}", locate::sticker::locked_gates(&index));

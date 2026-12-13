@@ -129,15 +129,14 @@ fn notice_for(data: &Value) -> Option<ui::Notice> {
     if data["supported"] != true || data["updateAvailable"] != true {
         return None;
     }
-    let latest = data["latestVersion"].as_str().unwrap_or("the latest build");
-    let body = format!(
-        "Phoenix build {latest} is ready. View it in Vencord Settings → Updater, or update and restart now."
+    let mut notice = ui::Notice::plain(
+        "Vencord",
+        "A Vencord update is available!",
+        Some("Click here to view the update"),
     );
-    let mut notice = ui::Notice::plain("Vencord", "A Vencord update is available!", Some(&body));
     notice.duration = None;
-    notice
-        .actions
-        .push(ui::NoticeAction::new("Update and Restart", true, update));
+    notice.no_persist = true;
+    notice.on_click = Some(std::sync::Arc::new(super::settings_ui::open_updater));
     Some(notice)
 }
 
@@ -275,10 +274,15 @@ mod tests {
         let mut report = serde_json::json!({"supported":true,"updateAvailable":true,"latestVersion":"new-build"});
         let notice = notice_for(&report).unwrap();
         assert_eq!(notice.source, "Vencord");
-        assert!(notice.body.unwrap().contains("new-build"));
+        assert_eq!(
+            notice.body.as_deref(),
+            Some("Click here to view the update")
+        );
         assert!(notice.duration.is_none());
-        assert_eq!(notice.actions.len(), 1);
-        assert_eq!(notice.actions[0].label, "Update and Restart");
+        assert!(notice.actions.is_empty());
+        assert!(!notice.pressable);
+        assert!(notice.on_click.is_some());
+        assert!(notice.no_persist);
         report["supported"] = serde_json::json!(false);
         assert!(notice_for(&report).is_none());
         report["supported"] = serde_json::json!(true);
