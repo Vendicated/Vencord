@@ -20,6 +20,7 @@ struct Control {
 static CONTROL: OnceLock<Control> = OnceLock::new();
 static DATA: OnceLock<Mutex<serde_json::Value>> = OnceLock::new();
 static STARTED_ENABLED: AtomicBool = AtomicBool::new(false);
+static STARTUP_PLUGINS: OnceLock<serde_json::Value> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static CHANGE: Mutex<()> = Mutex::new(());
 
@@ -45,6 +46,7 @@ pub fn register(start: Lifecycle, stop: Lifecycle) -> Result<(), String> {
     let enabled = data["plugins"]["PhoenixSwitcher"]["enabled"]
         .as_bool()
         .unwrap_or(true);
+    let _ = STARTUP_PLUGINS.set(data["plugins"].clone());
     DATA.set(Mutex::new(data))
         .map_err(|_| "Settings already registered")?;
     if CONTROL.get().is_some() {
@@ -199,11 +201,40 @@ pub fn render(out: *mut ui::RawAnyElement, window: *mut c_void, app: *mut c_void
 
 pub fn needs_restart() -> bool {
     enabled() != STARTED_ENABLED.load(Ordering::Acquire)
+        || STARTUP_PLUGINS
+            .get()
+            .is_some_and(|before| plugin_restart_changes(before, &config()["plugins"]))
+}
+fn plugin_restart_changes(before: &serde_json::Value, after: &serde_json::Value) -> bool {
+    super::plugins::CATALOG.iter().any(|plugin| {
+        before[plugin.name]["enabled"] != after[plugin.name]["enabled"]
+            || super::plugins::definitions(plugin.name)
+                .iter()
+                .any(|definition| {
+                    definition["restartNeeded"] == true
+                        && definition["key"]
+                            .as_str()
+                            .is_some_and(|key| before[plugin.name][key] != after[plugin.name][key])
+                })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_plugin_restart_requirements_clear_after_reverting_and_ignore_favorites() {
+        let before =
+            super::super::preferences::normalize(serde_json::json!({})).unwrap()["plugins"].clone();
+        let mut after = before.clone();
+        after["FakeNitro"]["enabled"] = serde_json::json!(true);
+        assert!(plugin_restart_changes(&before, &after));
+        after["FakeNitro"]["enabled"] = serde_json::json!(false);
+        after["FakeNitro"]["isFavorite"] = serde_json::json!(true);
+        assert!(!plugin_restart_changes(&before, &after));
+        after["MessageLogger"]["collapseDeleted"] = serde_json::json!(true);
+        assert!(plugin_restart_changes(&before, &after));
+    }
     unsafe extern "system" fn lifecycle(_: extern "system" fn(*const c_char)) -> u32 {
         0
     }

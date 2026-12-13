@@ -1,5 +1,5 @@
 diff --git a/crates/runtime-desktop/src/accessories.rs b/crates/runtime-desktop/src/accessories.rs
-index 12cb0c9..3f466a5 100644
+index 12cb0c9..92f3074 100644
 --- a/crates/runtime-desktop/src/accessories.rs
 +++ b/crates/runtime-desktop/src/accessories.rs
 @@ -262,7 +262,7 @@ static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -11,15 +11,7 @@ index 12cb0c9..3f466a5 100644
  }
  
  /// The places wasm decorators draw on a message.
-@@ -578,6 +578,7 @@ impl BodyColor {
- /// How plugins recolor `message_id`'s body text, for the body detour (called
- /// inside `MessageRow::render`). The last tint wins over every text color.
- fn cached_body_color(message_id: u64) -> Option<BodyColor> {
-+   if let Some(color) = crate::vencord_bridge::embedded_message_color(message_id) { return Some(BodyColor::Tint(color)); }
-    let cache = CACHE.read().ok()?;
-    let items = cache.get(message_id)?.shown();
-    let last = |color: fn(&RenderedAccessory) -> Option<u32>| items.iter().rev().find_map(color);
-@@ -907,7 +908,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
+@@ -907,7 +907,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
        return;
     }
     double_click::wrap_row(sret, message_id);
@@ -42,6 +34,64 @@ index 78b60c6..72220c1 100644
     let input = match located::COMPOSER_INPUT.get(ix) {
        Ok(input) => input,
        Err(err) => {
+diff --git a/crates/runtime-desktop/src/context_menu.rs b/crates/runtime-desktop/src/context_menu.rs
+index d2bb4ce..f4a5473 100644
+--- a/crates/runtime-desktop/src/context_menu.rs
++++ b/crates/runtime-desktop/src/context_menu.rs
+@@ -260,6 +260,7 @@ pub struct ActionMeta {
+ /// Which engine runs an action.
+ #[derive(Clone, Copy, Debug)]
+ pub enum Owner {
++   Embedded { action: u64 },
+    Js,
+    /// Wasm action `action`, or its submenu row `child`.
+    Wasm { action: u64, child: Option<u32> },
+@@ -281,6 +282,11 @@ fn active(kind: MenuTarget) -> usize {
+ static ACTIONS: LazyLock<RwLock<Vec<ActionMeta>>> = LazyLock::new(|| RwLock::new(Vec::new()));
+ static JS_ACTIONS: RwLock<Vec<ActionMeta>> = RwLock::new(Vec::new());
+ static WASM_ACTIONS: RwLock<Vec<ActionMeta>> = RwLock::new(Vec::new());
++static EMBEDDED_ACTIONS: RwLock<Vec<ActionMeta>> = RwLock::new(Vec::new());
++pub fn sync_embedded_actions(items: Vec<ActionMeta>) {
++   *EMBEDDED_ACTIONS.write().unwrap_or_else(PoisonError::into_inner) = items;
++   merge();
++}
+ 
+ /// Maps an opaque click token stored inside `RcInner::action_id` to the
+ /// `(action_id, message_id, channel_id)` to invoke when the user clicks it.
+@@ -447,7 +453,7 @@ pub fn wasm_removed(action: u64) {
+ 
+ /// Rebuilds the menu's snapshot from both engines' actions.
+ fn merge() {
+-   let mut items = [&JS_ACTIONS, &WASM_ACTIONS]
++   let mut items = [&JS_ACTIONS, &WASM_ACTIONS, &EMBEDDED_ACTIONS]
+       .iter()
+       .filter_map(|list| list.read().ok().map(|list| list.clone()))
+       .flatten()
+@@ -494,6 +500,7 @@ fn ensure_worker() -> &'static mpsc::Sender<PendingClick> {
+                   Target::User(_) | Target::Channel(_) | Target::Guild(_) => None,
+                };
+                match (owner, message) {
++                  (Some(Owner::Embedded { action }), _) => crate::vencord_bridge::embedded_menu_press(action, click.target),
+                   (Some(Owner::Wasm { action, child }), Some((id, channel))) => {
+                      phoenix_runtime::wasm_action_press(
+                         action,
+@@ -1159,6 +1166,7 @@ fn menu_actions(target: Target) -> (Vec<ActionMeta>, Vec<ActionMeta>) {
+             return true;
+          }
+          match (action.owner, target) {
++            (Owner::Embedded { action }, target) => crate::vencord_bridge::embedded_menu_visible(action, target),
+             (Owner::Wasm { action: id, .. }, Target::Message { id: message, channel }) => {
+                shown(action.id, target, || {
+                   phoenix_runtime::wasm_action_asked(id, &message_json(message, channel))
+@@ -1528,7 +1536,7 @@ fn ask_children(owner: Owner, parent: u64, target: Target) -> Option<Vec<ChoiceS
+          let engine = phoenix_runtime::try_engine()?;
+          crate::js::ui::menu_children(&engine, parent, target.kind(), target.id())
+       },
+-      Owner::Tab(_) => None,
++      Owner::Tab(_) | Owner::Embedded { .. } => None,
+    }
+ }
+ 
 diff --git a/crates/runtime-desktop/src/discord.rs b/crates/runtime-desktop/src/discord.rs
 index 2da2b1d..36b8c54 100644
 --- a/crates/runtime-desktop/src/discord.rs
@@ -172,6 +222,36 @@ index 6c09430..ee4fafb 100644
     };
  
     page = b.push_div(page, column);
+diff --git a/crates/runtime-desktop/src/headers.rs b/crates/runtime-desktop/src/headers.rs
+index c193279..991b1ba 100644
+--- a/crates/runtime-desktop/src/headers.rs
++++ b/crates/runtime-desktop/src/headers.rs
+@@ -56,6 +56,25 @@ type PushSvgFn = unsafe extern "C" fn(*mut c_void, *mut u8) -> *mut c_void;
+ type NodeNewFn = unsafe extern "C" fn() -> *mut c_void;
+ /// `text_color(node, rgba) -> node`.
+ type TextColorFn = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void;
++static EMBEDDED_TEXT_COLOR: OnceLock<TextColorFn> = OnceLock::new();
++pub fn install_embedded_text_color(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
++   let found = match crate::located::HEADER_TEXT.get(ix) { Ok(found) => found, Err(error) => { log::warn!("message text color: {error}"); return; } };
++   // SAFETY: this is the decoded Node::text_color(node, rgba) setter, not a row-style field.
++   if let Some(original) = unsafe { crate::hook::<TextColorFn>(image, found.color, embedded_text_color as *const () as usize, "message text color") } {
++      let _ = EMBEDDED_TEXT_COLOR.set(original);
++   }
++}
++unsafe extern "C" fn embedded_text_color(node: *mut c_void, rgba: u32) -> *mut c_void {
++   let original = *EMBEDDED_TEXT_COLOR.wait();
++   let id = crate::accessories::current_rendering_message_id();
++   let pal = crate::mana_theme::sunbird_palette();
++   let matches = [pal.text, pal.text_muted, pal.icon].into_iter().any(|color| color.to_rgba_u32() == rgba);
++   let rgba = if id != 0 && matches {
++      crate::vencord_bridge::embedded_message_color(id).map_or(rgba, |argb| argb.rotate_left(8))
++   } else { rgba };
++   // SAFETY: forward the native node and a packed color to the original setter.
++   unsafe { original(node, rgba) }
++}
+ /// `push_text(node, &text) -> node`, moving the text into a child.
+ type PushTextFn = unsafe extern "C" fn(*mut c_void, *const SmolStr) -> *mut c_void;
+ /// `typography(node, style) -> node`.
 diff --git a/crates/runtime-desktop/src/icons.rs b/crates/runtime-desktop/src/icons.rs
 index 3c5203b..10381cf 100644
 --- a/crates/runtime-desktop/src/icons.rs
@@ -576,10 +656,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..ca1c5ba
+index 0000000..8581710
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,310 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -770,8 +850,13 @@ index 0000000..ca1c5ba
 +pub fn input(window: *mut c_void, app: *mut c_void, id: &str, initial: &str, changed: std::sync::Arc<dyn Fn(String) + Send + Sync>) -> Option<RawAnyElement> {
 +   crate::modal::inline_field(window, app, id, initial, &changed)
 +}
++pub fn scrollable(div: &mut RawDiv, id: &str, height: f32) {
++   crate::modal::set_div_id(div, id);
++   style_div(div, |s| { s.length(s.at.max_size[1], gpui_px(height)); s.set(s.at.overflow_y, 3); });
++}
 +
 +pub use phoenix_runtime::gateway::EmbeddedAction;
++pub use crate::context_menu::Target as NativeMenuTarget;
 +pub struct EmbeddedPlugins {
 +   pub gateway: fn(&str, &str) -> EmbeddedAction,
 +   pub request: fn(&str, &str, &[u8]) -> Option<Vec<u8>>,
@@ -782,6 +867,8 @@ index 0000000..ca1c5ba
 +   pub message_color: fn(u64) -> Option<u32>,
 +   pub message_style: fn(u64) -> u8,
 +   pub server_tooltip: fn(u64) -> Option<String>,
++   pub menu_visible: fn(u64, NativeMenuTarget) -> bool,
++   pub menu_press: fn(u64, NativeMenuTarget),
 +}
 +static PLUGINS: OnceLock<EmbeddedPlugins> = OnceLock::new();
 +
@@ -803,13 +890,31 @@ index 0000000..ca1c5ba
 +   crate::observers::install(&image, &ix);
 +   crate::message::install(&ix);
 +   crate::accessories::install(&image, &ix);
++   crate::headers::install_embedded_text_color(&image, &ix);
 +   crate::accessories::install_optimistic_delete(&image, &ix);
 +   crate::pending_delete::install(&image, &ix);
 +   crate::server_tooltip::install(&image, &ix);
++   crate::context_menu::install(&image, &ix);
 +   crate::located::save();
 +   Ok(())
 +}
 +pub fn embedded_messages() -> bool { PLUGINS.get().is_some() }
++pub fn embedded_menu_visible(action: u64, target: NativeMenuTarget) -> bool { PLUGINS.get().is_some_and(|plugins| (plugins.menu_visible)(action, target)) }
++pub fn embedded_menu_press(action: u64, target: NativeMenuTarget) { if let Some(plugins) = PLUGINS.get() { (plugins.menu_press)(action, target); } }
++pub fn message_history_menu(enabled: bool) {
++   let actions = if enabled {
++      [(1, "Toggle Deleted Highlight", "Eye", false, phoenix_runtime::MenuTarget::Message),
++       (2, "Clear Message History", "History", true, phoenix_runtime::MenuTarget::Message),
++       (3, "Clear Message Log", "History", true, phoenix_runtime::MenuTarget::Channel)]
++      .into_iter().map(|(action, label, icon, danger, kind)| crate::context_menu::ActionMeta {
++         id: (1 << 60) | action, label: label.into(), icon: Some(icon.into()), danger, priority: 0,
++         has_visible: true, parent: None, owner: crate::context_menu::Owner::Embedded { action }, kind,
++      }).collect()
++   } else { vec![] };
++   crate::context_menu::sync_embedded_actions(actions);
++}
++pub fn clear_logged_message(channel: &str, id: &str) -> bool { phoenix_runtime::local::delete(channel, id) }
++pub fn restore_message_attachments(message: String) -> bool { phoenix_runtime::local::update(message) }
 +pub fn embedded_message_seen(id: u64, json: &str) {
 +   if let Some(plugins) = PLUGINS.get() { (plugins.message_seen)(id, json); }
 +}
@@ -826,11 +931,12 @@ index 0000000..ca1c5ba
 +   if out.is_null() { return; }
 +   let Some(plugins) = PLUGINS.get() else { return; };
 +   let _ = std::panic::catch_unwind(|| with_app(app, || {
-+      let Some(details) = (plugins.message_row)(id, window, app) else { return; };
++      let details = (plugins.message_row)(id, window, app);
++      let style = (plugins.message_style)(id);
++      if details.is_none() && style == 0 { return; }
 +      let Some(mut wrapper) = v_stack(4.0) else { return; };
 +      // SAFETY: the caller owns the initialized row AnyElement during its render.
 +      let mut original = unsafe { std::ptr::read(out) };
-+      let style = (plugins.message_style)(id);
 +      if style & 1 != 0 {
 +         if let Some(mut collapsed) = v_stack(0.0) {
 +            style_div(&mut collapsed, |s| { s.length(s.at.size[1], gpui_px(0.0)); s.set(s.at.overflow_y, 2); });
@@ -839,7 +945,7 @@ index 0000000..ca1c5ba
 +         } else { push_any(&mut wrapper, &mut original); }
 +      } else { push_any(&mut wrapper, &mut original); }
 +      if style & 2 != 0 { style_div(&mut wrapper, |s| s.solid_background(argb_to_hsla(0x28f04747))); }
-+      wrapper = push_div(wrapper, details);
++      if let Some(details) = details { wrapper = push_div(wrapper, details); }
 +      write_any(wrapper, out);
 +   }));
 +}

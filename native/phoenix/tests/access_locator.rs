@@ -69,6 +69,12 @@ fn main() {
         println!("message row: {:?}", locate::message::message_row(&index));
         println!("pending delete: {:?}", locate::pending::pending_delete(&index));
         println!("server tooltip: {:?}", locate::server_tooltip::tooltip(&index));
+        let header = locate::header::message_header(&index);
+        println!("message header: {header:?}");
+        if let Ok(header) = header {
+            println!("node text: {:?}", locate::header::node_text(&index, &header));
+        }
+        println!("message serializer: {:?}", locate::message::message_json(&index));
         return;
     }
     let access = locate::access_gate(&index).expect("access screen locator must match uniquely");

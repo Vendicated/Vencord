@@ -107,3 +107,37 @@ while not (custom_native / "result.txt").exists() and time.monotonic() < deadlin
     time.sleep(.02)
 assert (custom_native / "result.txt").read_text() == "plugin-ready-before-main"
 print("PASS: managed startup honors a custom installed Phoenix location")
+
+# The updater broker must wait for the old process, repair, then acknowledge a managed startup.
+helper_dir = root / "installers/owned-fixture"
+helper_dir.mkdir(parents=True, exist_ok=True)
+helper = helper_dir / "VencordInstallerCli.exe"
+(root / "helper.rs").write_text(r'''
+fn main() {
+    let dir = std::env::current_exe().unwrap().parent().unwrap().to_owned();
+    std::fs::write(dir.join("arguments.txt"), std::env::args().skip(1).collect::<Vec<_>>().join("\n")).unwrap();
+    if std::env::var_os("VENCORD_TEST_FAIL_REPAIR").is_some() { std::process::exit(7); }
+}
+''')
+subprocess.run(["rustc", "+1.100.1", "--edition", "2024", str(root / "helper.rs"), "-o", str(helper)], check=True)
+config["installerPath"] = str(helper.resolve())
+(bundle / "launch.json").write_text(json.dumps(config))
+previous = subprocess.Popen([str(custom_native / "Discord.exe")])
+previous.wait(timeout=5)
+for name in ["result.txt", "plugin-ready.txt"]:
+    (custom_native / name).unlink(missing_ok=True)
+updated = subprocess.run([str(bundle / "phoenix_mod_loader.exe"), "--update-installed", str(previous.pid)], env=env, text=True, capture_output=True, timeout=30)
+assert updated.returncode == 0, updated.stderr
+assert (helper_dir / "arguments.txt").read_text().splitlines() == ["--location", str(custom_native.resolve()), "--repair"]
+deadline = time.monotonic() + 5
+while not (custom_native / "result.txt").exists() and time.monotonic() < deadline:
+    time.sleep(.02)
+assert (custom_native / "result.txt").read_text() == "plugin-ready-before-main"
+assert "update handoff completed after managed startup acknowledgement" in (bundle / "bootstrap.log").read_text()
+print("PASS: update broker repairs before managed startup and waits for startup acknowledgement")
+for name in ["result.txt", "plugin-ready.txt"]:
+    (custom_native / name).unlink(missing_ok=True)
+failed_update = subprocess.run([str(bundle / "phoenix_mod_loader.exe"), "--update-installed", str(previous.pid)], env=dict(env, VENCORD_TEST_FAIL_REPAIR="1"), text=True, capture_output=True, timeout=30)
+assert failed_update.returncode != 0
+assert not (custom_native / "result.txt").exists(), "Client launched after repair failed"
+print("PASS: failed repair does not launch an unpatched client")

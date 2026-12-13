@@ -17,6 +17,7 @@ if (!process.argv.includes("--dev")) throw new Error("Phoenix V1 currently suppo
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const native = join(repo, "native/phoenix");
 const vendor = join(native, "vendor/sunbird");
+await import("./plugin-settings.mjs");
 const revision = "e7271b6ecce9b88205535796fb2ff4b9a8720e11";
 const env = { ...process.env, LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin", CARGO_BUILD_JOBS: "4" };
 const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path") ?? "PATH";

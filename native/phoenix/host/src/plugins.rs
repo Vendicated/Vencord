@@ -22,14 +22,14 @@ pub const CATALOG: [Plugin; 4] = [
     Plugin {
         name: "FakeNitro",
         folder: "fakeNitro",
-        description: "Send emoji and sticker links and enable higher stream-quality choices.",
+        description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
         authors: "Arjix, D3SOX, Ven, fawn, captain, Nuckyz, AutumnVN, sadan",
         tags: &["Chat", "Appearance"],
     },
     Plugin {
         name: "MessageLogger",
         folder: "messageLogger",
-        description: "Keep locally received deleted messages and edit history.",
+        description: "Temporarily logs deleted and edited messages.",
         authors: "rushii, Ven, AutumnVN, Nickyux, Kyuuhachi, sadan, f3tch",
         tags: &["Chat", "Utility"],
     },
@@ -43,11 +43,21 @@ pub const CATALOG: [Plugin; 4] = [
     Plugin {
         name: "ShowHiddenThings",
         folder: "showHiddenThings",
-        description: "Show received timeout, paused-invite and member role information.",
+        description: "Displays various hidden & moderator-only things regardless of permissions.",
         authors: "Dolfies",
         tags: &["Servers", "Utility"],
     },
 ];
+static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("plugin-settings.json"))
+        .expect("generated original plugin settings")
+});
+pub fn definitions(name: &str) -> &[Value] {
+    DEFINITIONS[name]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
 #[derive(Default)]
 struct State {
     log: logger::Log,
@@ -89,6 +99,8 @@ pub fn prepare() {
             message_color,
             message_style,
             server_tooltip,
+            menu_visible,
+            menu_press,
         },
     );
     match result {
@@ -100,6 +112,7 @@ pub fn prepare() {
     }
 }
 pub fn apply() {
+    ui::message_history_menu(enabled("MessageLogger"));
     ui::clear_message_cache();
     let options: fake::Settings = options("FakeNitro");
     let active = enabled("FakeNitro");
@@ -395,16 +408,12 @@ fn message_style(id: u64) -> u8 {
         return 0;
     }
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    if !state
-        .log
-        .get(&id.to_string())
-        .is_some_and(|entry| entry.deleted)
-    {
+    let Some(entry) = state.log.get(&id.to_string()).filter(|entry| entry.deleted) else {
         return 0;
-    }
+    };
     let options: logger::Settings = options("MessageLogger");
     u8::from(options.collapse_deleted)
-        | if options.delete_style == "overlay" {
+        | if entry.highlight && options.delete_style == "overlay" {
             2
         } else {
             0
@@ -422,7 +431,9 @@ fn message_color(id: u64) -> Option<u32> {
     }
     let state = STATE.lock().ok()?;
     let entry = state.log.get(&id.to_string())?;
-    (entry.deleted && options::<logger::Settings>("MessageLogger").delete_style == "text")
+    (entry.deleted
+        && entry.highlight
+        && options::<logger::Settings>("MessageLogger").delete_style == "text")
         .then_some(0xfff04747)
 }
 fn message_row(
@@ -433,51 +444,18 @@ fn message_row(
     let state = STATE.lock().ok()?;
     let entry = state.log.get(&id.to_string())?;
     let mut lines = Vec::new();
-    let history = enabled("MessageLogger")
-        && (entry.deleted || !entry.edits.is_empty() || !entry.removed_attachments.is_empty());
-    let member_view = enabled("ShowHiddenThings")
-        && options::<hidden::Settings>("ShowHiddenThings").show_mod_view;
     if enabled("MessageLogger") {
         let options: logger::Settings = options("MessageLogger");
-        if entry.deleted {
-            lines.push(("Deleted message".into(), Some(0xfff04747)));
-        }
         if options.inline_edits {
             for edit in entry.edits.iter().rev().take(10).rev() {
                 lines.push((
-                    format!(
-                        "Before edit: {}",
-                        edit["content"].as_str().unwrap_or_default()
-                    ),
+                    format!("{} (edited)", edit["content"].as_str().unwrap_or_default()),
                     Some(ui::color("muted")),
                 ));
             }
         }
-        for attachment in &entry.removed_attachments {
-            lines.push((
-                format!(
-                    "Deleted attachment: {}",
-                    attachment["filename"].as_str().unwrap_or("attachment")
-                ),
-                Some(0xfff04747),
-            ));
-        }
     }
-    if enabled("ShowHiddenThings") {
-        let options: hidden::Settings = options("ShowHiddenThings");
-        let guild = entry.message["guild_id"].as_str().unwrap_or_default();
-        let user = entry.message["author"]["id"].as_str().unwrap_or_default();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_millis() as i128;
-        if options.show_timeouts {
-            if let Some(until) = state.cache.timeout(guild, user, now) {
-                lines.push((format!("Member timed out until {until}"), Some(0xfff0b232)));
-            }
-        }
-    }
-    if lines.is_empty() && !history && !member_view {
+    if lines.is_empty() {
         return None;
     }
     drop(state);
@@ -488,66 +466,100 @@ fn message_row(
             row = ui::push_div(row, line);
         }
     }
-    if history {
-        if let Some(link) = super::settings_ui::action_control(
-            (1u64 << 63) | id,
-            "View message history",
-            Some(super::artwork::LOG_ICON),
-            5,
-            None,
-            false,
-        ) {
-            row = ui::push_div(row, link);
-        }
-    }
-    if member_view {
-        if let Some(link) = super::settings_ui::action_control(
-            (1u64 << 62) | id,
-            "Member details",
-            Some(super::artwork::INFO_ICON),
-            5,
-            None,
-            false,
-        ) {
-            row = ui::push_div(row, link);
-        }
-    }
     Some(row)
 }
 
-fn option_at(slot: u64) -> Option<(&'static str, String, Value)> {
+fn option_at(slot: u64) -> Option<(&'static str, &'static Value)> {
     let plugin = CATALOG.get((slot / 32) as usize)?;
-    let defaults = defaults(plugin.name);
-    let (key, value) = defaults.as_object()?.iter().nth((slot % 32) as usize)?;
-    Some((plugin.name, key.clone(), value.clone()))
+    Some((
+        plugin.name,
+        definitions(plugin.name).get((slot % 32) as usize)?,
+    ))
+}
+fn menu_visible(action: u64, target: ui::NativeMenuTarget) -> bool {
+    if !enabled("MessageLogger") {
+        return false;
+    }
+    let Ok(state) = STATE.lock() else {
+        return false;
+    };
+    match (action, target) {
+        (1, ui::NativeMenuTarget::Message { id, .. }) => state
+            .log
+            .get(&id.to_string())
+            .is_some_and(|entry| entry.deleted),
+        (2, ui::NativeMenuTarget::Message { id, .. }) => {
+            state.log.get(&id.to_string()).is_some_and(|entry| {
+                entry.deleted || !entry.edits.is_empty() || !entry.removed_attachments.is_empty()
+            })
+        }
+        (3, ui::NativeMenuTarget::Channel(id)) => {
+            !state.log.channel_history(&id.to_string()).is_empty()
+        }
+        _ => false,
+    }
+}
+fn clear_history(state: &mut State, id: &str) {
+    if let Some(entry) = state.log.clear_message(id) {
+        if entry.deleted {
+            if !ui::clear_logged_message(
+                entry.message["channel_id"].as_str().unwrap_or_default(),
+                id,
+            ) {
+                super::log("MessageLogger: native local delete is unavailable");
+            }
+        } else if !ui::restore_message_attachments(entry.message.to_string()) {
+            super::log("MessageLogger: native attachment update is unavailable");
+        }
+    }
+}
+fn menu_press(action: u64, target: ui::NativeMenuTarget) {
+    if !enabled("MessageLogger") {
+        return;
+    }
+    let Ok(mut state) = STATE.lock() else {
+        return;
+    };
+    match (action, target) {
+        (1, ui::NativeMenuTarget::Message { id, .. }) => {
+            state.log.toggle_highlight(&id.to_string())
+        }
+        (2, ui::NativeMenuTarget::Message { id, .. }) => clear_history(&mut state, &id.to_string()),
+        (3, ui::NativeMenuTarget::Channel(id)) => {
+            for id in state.log.channel_history(&id.to_string()) {
+                clear_history(&mut state, &id);
+            }
+        }
+        _ => return,
+    }
+    drop(state);
+    ui::redraw_messages();
 }
 pub fn toggle_option(slot: u64) -> Result<String, String> {
-    let (name, key, default) = option_at(slot).ok_or("Unknown plugin option")?;
-    if !default.is_boolean() {
+    let (name, definition) = option_at(slot).ok_or("Unknown plugin option")?;
+    let key = definition["key"]
+        .as_str()
+        .ok_or("Missing original setting key")?;
+    if definition["type"] != "boolean" {
         return Err("Expected a boolean option".into());
     }
-    let on = settings::config()["plugins"][name][&key]
+    let on = settings::config()["plugins"][name][key]
         .as_bool()
         .unwrap_or(false);
-    settings::plugin_option(name, &key, json!(!on))?;
+    settings::plugin_option(name, key, json!(!on))?;
     Ok(String::new())
 }
 pub fn select_option(slot: u64, index: usize) -> Result<String, String> {
-    let (name, key, default) = option_at(slot).ok_or("Unknown plugin option")?;
-    let value = if default.is_number() {
-        json!(
-            *[16, 32, 48, 56, 64, 96, 128, 160, 256, 512, 1024]
-                .get(index)
-                .ok_or("Invalid image size")?
-        )
-    } else {
-        json!(
-            *["text", "overlay"]
-                .get(index)
-                .ok_or("Invalid deletion style")?
-        )
-    };
-    settings::plugin_option(name, &key, value)?;
+    let (name, definition) = option_at(slot).ok_or("Unknown plugin option")?;
+    let key = definition["key"]
+        .as_str()
+        .ok_or("Missing original setting key")?;
+    let value = definition["options"]
+        .as_array()
+        .and_then(|options| options.get(index))
+        .and_then(|option| option.get("value"))
+        .ok_or("Invalid selection")?;
+    settings::plugin_option(name, key, value.clone())?;
     Ok(String::new())
 }
 pub fn settings_ui(
@@ -557,71 +569,66 @@ pub fn settings_ui(
     window: *mut std::ffi::c_void,
     app: *mut std::ffi::c_void,
 ) -> ui::RawDiv {
-    let defaults = defaults(name);
     let config = settings::config();
-    for (index, (key, default)) in defaults.as_object().unwrap().iter().enumerate() {
-        if matches!(key.as_str(), "enabled" | "isFavorite") {
-            continue;
-        }
-        if key == "disableEmbedPermissionCheck" {
-            continue;
-        }
+    for (index, definition) in definitions(name).iter().enumerate() {
+        let key = definition["key"].as_str().unwrap();
+        let title = definition["title"].as_str().unwrap();
+        let description = definition["description"].as_str().unwrap_or_default();
+        let value = config["plugins"][name]
+            .get(key)
+            .unwrap_or(&definition["default"]);
         let id = (plugin_index * 32 + index) as u64;
-        let title = label(key);
-        let value = &config["plugins"][name][key];
-        if let Some(on) = value.as_bool() {
-            page = super::settings_ui::switch(page, 4000 + id, &title, "", on);
-        } else if default.is_number() {
-            let choices = [
-                "16px", "32px", "48px", "56px", "64px", "96px", "128px", "160px", "256px", "512px",
-                "1024px",
-            ];
-            let selected = [16, 32, 48, 56, 64, 96, 128, 160, 256, 512, 1024]
-                .iter()
-                .position(|n| Some(*n) == value.as_u64())
-                .unwrap_or(2);
-            page = super::settings_ui::select(page, 6000 + id, &title, &choices, selected);
-        } else if key == "deleteStyle" {
-            page = super::settings_ui::select(
-                page,
-                6000 + id,
-                &title,
-                &["Red text", "Red overlay"],
-                usize::from(value == "overlay"),
-            );
-        } else {
-            page = super::settings_ui::text(page, &title, "");
-            let key = key.clone();
-            if let Some(mut field) = ui::input(
-                window,
-                app,
-                &format!("vencord-{name}-{key}"),
-                value.as_str().unwrap_or_default(),
-                std::sync::Arc::new(move |text| {
-                    super::settings_ui::report(
-                        settings::plugin_option(name, &key, json!(text)).map(|_| String::new()),
-                    );
-                }),
-            ) {
-                ui::push_any(&mut page, &mut field);
+        match definition["type"].as_str() {
+            Some("boolean") => {
+                page = super::settings_ui::switch(
+                    page,
+                    4000 + id,
+                    title,
+                    description,
+                    value.as_bool().unwrap_or(false),
+                );
             }
+            Some("select") => {
+                let choices = definition["options"].as_array().unwrap();
+                let labels = choices
+                    .iter()
+                    .map(|option| option["label"].as_str().unwrap())
+                    .collect::<Vec<_>>();
+                let current = choices
+                    .iter()
+                    .position(|option| &option["value"] == value)
+                    .unwrap_or(0);
+                page = super::settings_ui::text(page, title, description);
+                if let Some(mut element) = ui::native_select(
+                    &format!("vencord-plugin-select-{id}"),
+                    &labels,
+                    Some(current),
+                    &raw const super::settings_ui::SELECT,
+                    6000 + id,
+                ) {
+                    ui::push_any(&mut page, &mut element);
+                }
+            }
+            Some("string") => {
+                page = super::settings_ui::text(page, title, description);
+                if let Some(mut field) = ui::input(
+                    window,
+                    app,
+                    &format!("vencord-{name}-{key}"),
+                    value.as_str().unwrap_or_default(),
+                    std::sync::Arc::new(move |text| {
+                        super::settings_ui::report(
+                            settings::plugin_option(name, key, json!(text)).map(|_| String::new()),
+                        );
+                    }),
+                ) {
+                    ui::push_any(&mut page, &mut field);
+                }
+            }
+            _ => {}
         }
     }
     page
-}
-fn label(key: &str) -> String {
-    let mut text = String::new();
-    for (index, c) in key.chars().enumerate() {
-        if index == 0 {
-            text.extend(c.to_uppercase());
-        } else {
-            if c.is_uppercase() {
-                text.push(' ');
-            }
-            text.push(c);
-        }
-    }
-    text
 }
 pub fn message_action(action: u64) {
     let history = action & (1u64 << 63) != 0;
@@ -654,35 +661,11 @@ pub fn message_action(action: u64) {
                 attachment["filename"].as_str().unwrap_or("attachment"),
             ));
         }
-    } else {
-        let guild = entry.message["guild_id"].as_str().unwrap_or_default();
-        let user = entry.message["author"]["id"].as_str().unwrap_or_default();
-        sections.push(super::settings_ui::paragraph(
-            "Member",
-            entry.message["author"]["username"].as_str().unwrap_or(user),
-        ));
-        if let Some(role) = state.cache.highest_role(guild, user) {
-            sections.push(super::settings_ui::paragraph(
-                "Highest role",
-                role["name"].as_str().unwrap_or_default(),
-            ));
-        }
-        if let Some(member) = state.cache.members.get(&(guild.into(), user.into())) {
-            for (key, title) in [
-                ("joined_at", "Joined server"),
-                ("communication_disabled_until", "Timeout until"),
-            ] {
-                if let Some(text) = member[key].as_str() {
-                    sections.push(super::settings_ui::paragraph(title, text));
-                }
-            }
-        }
-        sections.push(super::settings_ui::paragraph("Member details","Only data already received by this account is shown. Moderation actions require Discord permissions."));
     }
     drop(state);
     super::settings_ui::modal(
         if history {
-            "Message history"
+            "Message Edit History"
         } else {
             "Member details"
         },

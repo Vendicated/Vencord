@@ -1,0 +1,299 @@
+{
+    "FakeNitro": [
+        {
+            "key": "enableEmojiBypass",
+            "title": "Enable Emoji Bypass",
+            "description": "Allows sending fake emojis (also bypasses missing permission to use custom emojis)",
+            "type": "boolean",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "emojiSize",
+            "title": "Emoji Size",
+            "description": "Size of the emojis when sending",
+            "type": "select",
+            "default": 48,
+            "options": [
+                {
+                    "label": "16px",
+                    "value": 16
+                },
+                {
+                    "label": "32px",
+                    "value": 32
+                },
+                {
+                    "label": "48px",
+                    "value": 48
+                },
+                {
+                    "label": "56px",
+                    "value": 56
+                },
+                {
+                    "label": "64px",
+                    "value": 64
+                },
+                {
+                    "label": "96px",
+                    "value": 96
+                },
+                {
+                    "label": "128px",
+                    "value": 128
+                },
+                {
+                    "label": "160px",
+                    "value": 160
+                },
+                {
+                    "label": "256px",
+                    "value": 256
+                },
+                {
+                    "label": "512px",
+                    "value": 512
+                },
+                {
+                    "label": "1024px",
+                    "value": 1024
+                }
+            ]
+        },
+        {
+            "key": "transformEmojis",
+            "title": "Transform Emojis",
+            "description": "Whether to transform fake emojis into real ones",
+            "type": "boolean",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "enableStickerBypass",
+            "title": "Enable Sticker Bypass",
+            "description": "Allows sending fake stickers (also bypasses missing permission to use stickers)",
+            "type": "boolean",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "stickerSize",
+            "title": "Sticker Size",
+            "description": "Size of the stickers when sending",
+            "type": "select",
+            "default": 160,
+            "options": [
+                {
+                    "label": "16px",
+                    "value": 16
+                },
+                {
+                    "label": "32px",
+                    "value": 32
+                },
+                {
+                    "label": "48px",
+                    "value": 48
+                },
+                {
+                    "label": "56px",
+                    "value": 56
+                },
+                {
+                    "label": "64px",
+                    "value": 64
+                },
+                {
+                    "label": "96px",
+                    "value": 96
+                },
+                {
+                    "label": "128px",
+                    "value": 128
+                },
+                {
+                    "label": "160px",
+                    "value": 160
+                },
+                {
+                    "label": "256px",
+                    "value": 256
+                },
+                {
+                    "label": "512px",
+                    "value": 512
+                },
+                {
+                    "label": "1024px",
+                    "value": 1024
+                }
+            ]
+        },
+        {
+            "key": "transformStickers",
+            "title": "Transform Stickers",
+            "description": "Whether to transform fake stickers into real ones",
+            "type": "boolean",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "transformCompoundSentence",
+            "title": "Transform Compound Sentence",
+            "description": "Whether to transform fake stickers and emojis in compound sentences (sentences with more content than just the fake emoji or sticker link)",
+            "type": "boolean",
+            "default": false
+        },
+        {
+            "key": "enableStreamQualityBypass",
+            "title": "Enable Stream Quality Bypass",
+            "description": "Allow streaming in nitro quality",
+            "type": "boolean",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "useHyperLinks",
+            "title": "Use Hyper Links",
+            "description": "Whether to use hyperlinks when sending fake emojis and stickers",
+            "type": "boolean",
+            "default": true
+        },
+        {
+            "key": "hyperLinkText",
+            "title": "Hyper Link Text",
+            "description": "What text the hyperlink should use. {{NAME}} will be replaced with the emoji/sticker name.",
+            "type": "string",
+            "default": "{{NAME}}"
+        },
+        {
+            "key": "disableEmbedPermissionCheck",
+            "title": "Disable Embed Permission Check",
+            "description": "Whether to disable the embed permission check when sending fake emojis and stickers",
+            "type": "boolean",
+            "default": false
+        }
+    ],
+    "MessageLogger": [
+        {
+            "key": "deleteStyle",
+            "title": "Delete Style",
+            "type": "select",
+            "description": "The style of deleted messages",
+            "default": "text",
+            "options": [
+                {
+                    "label": "Red text",
+                    "value": "text",
+                    "default": true
+                },
+                {
+                    "label": "Red overlay",
+                    "value": "overlay"
+                }
+            ]
+        },
+        {
+            "key": "logDeletes",
+            "title": "Log Deletes",
+            "type": "boolean",
+            "description": "Whether to log deleted messages",
+            "default": true
+        },
+        {
+            "key": "collapseDeleted",
+            "title": "Collapse Deleted",
+            "type": "boolean",
+            "description": "Whether to collapse deleted messages, similar to blocked messages",
+            "default": false,
+            "restartNeeded": true
+        },
+        {
+            "key": "logEdits",
+            "title": "Log Edits",
+            "type": "boolean",
+            "description": "Whether to log edited messages",
+            "default": true
+        },
+        {
+            "key": "logDeletedAttachments",
+            "title": "Log Deleted Attachments",
+            "type": "boolean",
+            "description": "Whether to log deleted attachments",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "inlineEdits",
+            "title": "Inline Edits",
+            "type": "boolean",
+            "description": "Whether to display edit history as part of message content",
+            "default": true
+        },
+        {
+            "key": "ignoreBots",
+            "title": "Ignore Bots",
+            "type": "boolean",
+            "description": "Whether to ignore messages by bots",
+            "default": true
+        },
+        {
+            "key": "ignoreSelf",
+            "title": "Ignore Self",
+            "type": "boolean",
+            "description": "Whether to ignore messages by yourself",
+            "default": false
+        },
+        {
+            "key": "ignoreUsers",
+            "title": "Ignore Users",
+            "type": "string",
+            "description": "Comma-separated list of user IDs to ignore",
+            "default": "",
+            "multiline": true
+        },
+        {
+            "key": "ignoreChannels",
+            "title": "Ignore Channels",
+            "type": "string",
+            "description": "Comma-separated list of channel IDs to ignore",
+            "default": "",
+            "multiline": true
+        },
+        {
+            "key": "ignoreGuilds",
+            "title": "Ignore Guilds",
+            "type": "string",
+            "description": "Comma-separated list of guild IDs to ignore",
+            "default": "",
+            "multiline": true
+        }
+    ],
+    "ShowHiddenThings": [
+        {
+            "key": "showTimeouts",
+            "title": "Show Timeouts",
+            "type": "boolean",
+            "description": "Show member timeout icons in chat.",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "showInvitesPaused",
+            "title": "Show Invites Paused",
+            "type": "boolean",
+            "description": "Show the invites paused tooltip in the server list.",
+            "default": true,
+            "restartNeeded": true
+        },
+        {
+            "key": "showModView",
+            "title": "Show Mod View",
+            "type": "boolean",
+            "description": "Show the member mod view context menu item in all servers.",
+            "default": true,
+            "restartNeeded": true
+        }
+    ]
+}

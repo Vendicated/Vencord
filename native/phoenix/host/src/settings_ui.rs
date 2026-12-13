@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-static SELECT: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(selected as *const c_void);
+pub(super) static SELECT: ui::RcFnVtbl = ui::RcFnVtbl::for_u64(selected as *const c_void);
 static DETAILS: AtomicUsize = AtomicUsize::new(2);
 static TAG: AtomicUsize = AtomicUsize::new(0);
 static FILTER: AtomicUsize = AtomicUsize::new(0);
@@ -343,9 +343,12 @@ fn plugin_details() {
 fn plugin_modal(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
     let plugin = selected_plugin();
     let mut card = ui::settings_card(None)?;
+    let height = super::dialogs::window_size()
+        .map(|(_, height)| (height - 120.0).clamp(160.0, 700.0))
+        .unwrap_or(600.0);
+    ui::scrollable(&mut card, "vencord-plugin-details-scroll", height);
     ui::style_div(&mut card, |s| {
         s.length(s.at.size[0], ui::gpui_px(680.0));
-        s.length(s.at.max_size[1], ui::gpui_px(700.0));
         s.lengths(&s.at.padding, ui::gpui_px(24.0));
         s.set(s.at.overflow_y, 3);
     });

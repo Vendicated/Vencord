@@ -148,6 +148,8 @@ unsafe extern "system" {
         id: *mut u32,
     ) -> *mut c_void;
     fn WaitForSingleObject(handle: *mut c_void, timeout: u32) -> u32;
+    fn CreateMutexW(attributes: *const c_void, owner: i32, name: *const u16) -> *mut c_void;
+    fn ReleaseMutex(handle: *mut c_void) -> i32;
     fn GetExitCodeThread(thread: *mut c_void, code: *mut u32) -> i32;
     fn CloseHandle(handle: *mut c_void) -> i32;
     fn K32EnumProcessModules(
@@ -411,8 +413,87 @@ fn wait_for_restart(pid: u32, expected: &std::path::Path, timeout: u32) -> Resul
     }
 }
 
+struct ManagedLaunchLock(Handle);
+impl ManagedLaunchLock {
+    fn acquire(name: &str, timeout: u32) -> Result<Self, String> {
+        let name = wide(std::ffi::OsStr::new(name));
+        let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let handle = Handle(handle);
+        match unsafe { WaitForSingleObject(handle.0, timeout) } {
+            0 | 0x80 => Ok(Self(handle)),
+            _ => Err("Another managed Phoenix startup is still in progress.".into()),
+        }
+    }
+}
+impl Drop for ManagedLaunchLock {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseMutex(self.0.0);
+        }
+    }
+}
+
 fn run() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "--update-installed") {
+        if args.len() != 3 {
+            return Err("Update requires the previous Phoenix PID.".into());
+        }
+        let pid = args[2].parse::<u32>().map_err(|_| "Invalid update PID")?;
+        let config = managed_config()?;
+        bootstrap_log(&format!("update handoff accepted for client_pid={pid}"));
+        wait_for_restart(pid, &target_executable(Some(&config))?, 30000)?;
+        let bootstrap = std::env::current_exe().map_err(|e| e.to_string())?;
+        let home = bootstrap
+            .parent()
+            .and_then(|path| path.parent())
+            .ok_or("Missing update home")?;
+        let helper = PathBuf::from(
+            config["installerPath"]
+                .as_str()
+                .ok_or("Missing installed update helper")?,
+        )
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+        if !helper.starts_with(
+            home.join("installers")
+                .canonicalize()
+                .map_err(|e| e.to_string())?,
+        ) || helper.file_name().and_then(|name| name.to_str()) != Some("VencordInstallerCli.exe")
+        {
+            return Err(
+                "Refusing an update helper outside the managed installer directory.".into(),
+            );
+        }
+        let status = std::process::Command::new(helper)
+            .env_remove("VENCORD_DEV_INSTALL")
+            .env_remove("VENCORD_USER_DATA_DIR")
+            .arg("--location")
+            .arg(
+                target_executable(Some(&config))?
+                    .parent()
+                    .ok_or("Missing native version directory")?,
+            )
+            .arg("--repair")
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("Phoenix update repair failed; see updater.log.".into());
+        }
+        bootstrap_log("update repair completed; starting managed Phoenix");
+        let status = std::process::Command::new(bootstrap)
+            .arg("--installed")
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("Updated Phoenix failed its managed startup; see bootstrap.log.".into());
+        }
+        bootstrap_log("update handoff completed after managed startup acknowledgement");
+        return Ok(());
+    }
     if args.get(1).is_some_and(|arg| arg == "--restart-installed") {
         if args.len() != 3 {
             return Err("Restart requires the previous Phoenix PID.".into());
@@ -432,6 +513,14 @@ fn run() -> Result<(), String> {
     }
     let inactive = args.iter().any(|arg| arg.contains("--start-inactive"));
     let installed = args.get(1).is_some_and(|arg| arg == "--installed");
+    let _launch_lock = if installed {
+        Some(ManagedLaunchLock::acquire(
+            "Local\\VencordPhoenixManagedLaunch",
+            30000,
+        )?)
+    } else {
+        None
+    };
     if installed {
         bootstrap_log("managed launch requested");
         unsafe {
@@ -469,7 +558,10 @@ fn run() -> Result<(), String> {
         match launch(&expected, inactive) {
             Ok(client) => Some(client),
             Err(error) if installed && error.contains("already running") => {
-                return official_launch(&managed_config()?);
+                bootstrap_log(
+                    "managed client already running; skipped duplicate launch without an unpatched fallback",
+                );
+                return Ok(());
             }
             Err(error) => return Err(error),
         }
@@ -603,6 +695,25 @@ fn main() {
 mod managed_tests {
     use super::*;
     use sha2::{Digest, Sha256};
+    #[test]
+    fn managed_launch_waits_for_the_first_startup_and_releases_the_lock() {
+        let name = format!("Local\\VencordPhoenixTest-{}", std::process::id());
+        let held = ManagedLaunchLock::acquire(&name, 100).unwrap();
+        let other = name.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let competing = std::thread::spawn(move || {
+            tx.send(ManagedLaunchLock::acquire(&other, 50).is_err())
+                .unwrap();
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap());
+        competing.join().unwrap();
+        drop(held);
+        std::thread::spawn(move || ManagedLaunchLock::acquire(&name, 100).is_ok())
+            .join()
+            .unwrap()
+            .then_some(())
+            .expect("launch lock must be released");
+    }
     fn fixture(label: &str) -> (PathBuf, serde_json::Value) {
         let root =
             std::env::temp_dir().join(format!("vencord-managed-{}-{label}", std::process::id()));

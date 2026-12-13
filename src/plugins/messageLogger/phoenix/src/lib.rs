@@ -42,6 +42,8 @@ impl Default for Settings {
 pub struct Entry {
     pub message: Value,
     pub deleted: bool,
+    pub highlight: bool,
+    pub first_edit_timestamp: Value,
     pub edits: Vec<Value>,
     pub removed_attachments: Vec<Value>,
 }
@@ -68,6 +70,36 @@ impl Log {
     pub fn get(&self, id: &str) -> Option<&Entry> {
         self.entries.get(id)
     }
+    pub fn toggle_highlight(&mut self, id: &str) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.highlight = !entry.highlight;
+        }
+    }
+    pub fn channel_history(&self, channel: &str) -> Vec<String> {
+        self.order
+            .iter()
+            .filter(|id| {
+                self.entries.get(*id).is_some_and(|entry| {
+                    entry.message["channel_id"].as_str() == Some(channel)
+                        && (entry.deleted
+                            || !entry.edits.is_empty()
+                            || !entry.removed_attachments.is_empty())
+                })
+            })
+            .cloned()
+            .collect()
+    }
+    pub fn clear_message(&mut self, id: &str) -> Option<Entry> {
+        let entry = self.entries.get(id)?.clone();
+        if entry.deleted {
+            self.entries.remove(id);
+            self.order.retain(|known| known != id);
+        } else if let Some(current) = self.entries.get_mut(id) {
+            current.edits.clear();
+            current.removed_attachments.clear();
+        }
+        Some(entry)
+    }
     pub fn remember(&mut self, message: Value) {
         let Some(id) = message["id"].as_str().map(str::to_owned) else {
             return;
@@ -82,8 +114,15 @@ impl Log {
             self.entries.insert(
                 id,
                 Entry {
+                    first_edit_timestamp: message
+                        .get("edited_timestamp")
+                        .filter(|value| !value.is_null())
+                        .or_else(|| message.get("timestamp"))
+                        .cloned()
+                        .unwrap_or(Value::Null),
                     message,
                     deleted: false,
+                    highlight: true,
                     edits: Vec::new(),
                     removed_attachments: Vec::new(),
                 },
@@ -103,12 +142,14 @@ impl Log {
             let Some(entry) = data["id"].as_str().and_then(|id| self.entries.get_mut(id)) else {
                 return Action::Keep;
             };
-            let ignored = ignored(&entry.message, options, &self.account);
+            let ignored = ignored(&entry.message, options, &self.account)
+                || data["flags"].as_u64().unwrap_or(0) & 64 != 0;
             if !ignored && options.log_edits {
                 if let Some(text) = data["content"].as_str() {
-                    if entry.message["content"]
-                        .as_str()
-                        .is_some_and(|old| old != text)
+                    if data["edited_timestamp"].as_str().is_some()
+                        && entry.message["content"]
+                            .as_str()
+                            .is_some_and(|old| old != text)
                     {
                         if entry.edits.len() >= 100 {
                             entry.edits.remove(0);
@@ -221,6 +262,42 @@ mod tests {
     fn message(id: &str, author: &str) -> Value {
         json!({"id":id, "channel_id":"channel", "guild_id":"guild", "content":"before",
             "author":{"id":author,"bot":false}, "attachments":[{"id":"file","filename":"one.txt"}]})
+    }
+    #[test]
+    fn history_keeps_the_initial_state_timestamp_and_clear_removes_only_local_history() {
+        let mut log = Log::default();
+        let mut original = message("one", "friend");
+        original["timestamp"] = json!("2026-12-13T01:00:00Z");
+        log.remember(original.clone());
+        log.event("MESSAGE_UPDATE", &json!({"id":"one","content":"after","edited_timestamp":"2026-12-13T01:01:00Z","attachments":[]}), &Settings::default());
+        let entry = log.get("one").unwrap();
+        assert_eq!(entry.first_edit_timestamp, original["timestamp"]);
+        assert_eq!(entry.edits[0]["timestamp"], "2026-12-13T01:01:00Z");
+        assert_eq!(log.channel_history("channel"), vec!["one"]);
+        let cleared = log.clear_message("one").unwrap();
+        assert!(!cleared.deleted);
+        assert_eq!(cleared.message["content"], "after");
+        assert!(log.channel_history("channel").is_empty());
+        log.event("MESSAGE_DELETE", &json!({"id":"one"}), &Settings::default());
+        assert!(log.clear_message("one").unwrap().deleted);
+        assert!(log.get("one").is_none());
+    }
+    #[test]
+    fn embed_only_updates_and_ephemeral_edits_do_not_create_history() {
+        let mut log = Log::default();
+        log.remember(message("one", "friend"));
+        log.event(
+            "MESSAGE_UPDATE",
+            &json!({"id":"one","content":"changed without edit timestamp"}),
+            &Settings::default(),
+        );
+        assert!(log.get("one").unwrap().edits.is_empty());
+        log.event(
+            "MESSAGE_UPDATE",
+            &json!({"id":"one","content":"ephemeral","flags":64,"edited_timestamp":"now"}),
+            &Settings::default(),
+        );
+        assert!(log.get("one").unwrap().edits.is_empty());
     }
     #[test]
     fn edits_keep_original_text_and_removed_attachments_without_erasing_partial_fields() {

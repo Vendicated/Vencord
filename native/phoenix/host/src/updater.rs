@@ -392,22 +392,28 @@ fn update() {
     set(State::Updating);
     std::thread::spawn(|| {
         let result = (|| {
+            let _ = command()?;
             let log = OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(super::settings::home().join("updater.log"))
                 .map_err(|e| e.to_string())?;
             let stderr = log.try_clone().map_err(|e| e.to_string())?;
-            let result = command()?
-                .arg("--repair")
+            let loader = super::settings::home().join("bootstrap/phoenix_mod_loader.exe");
+            let child = Command::new(loader)
+                .args(["--update-installed", &std::process::id().to_string()])
+                .creation_flags(0x08000200)
                 .stdout(Stdio::from(log))
                 .stderr(Stdio::from(stderr))
-                .status()
-                .map_err(|e| e.to_string())?;
-            if !result.success() {
-                return Err("Update failed. See the Phoenix updater.log for details.".into());
-            }
-            Ok(())
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            super::log(&format!(
+                "Updater: detached update handoff pid={}; exiting client before repair",
+                child.id()
+            ));
+            std::process::exit(0);
+            #[allow(unreachable_code)]
+            Ok::<(), String>(())
         })();
         finish(match result {
             Ok(()) => State::Idle,
