@@ -52,6 +52,7 @@ export const UserRow = ErrorBoundary.wrap(({ id, guildId }: UserRowProps) => {
             onMouseLeave={() => setHovered(false)}
         >
             <UserInfo
+                className="vc-gp-user-info"
                 user={user}
                 status={status}
                 isMobile={isMobile}
