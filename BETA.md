@@ -1,12 +1,12 @@
 # Try the unofficial Phoenix beta
 
-This is a community testing fork, not an approved upstream Vencord release. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native beta implementations.** Enable the three new plugins in Vencord Settings → Plugins. Review [feature coverage and differences](native/phoenix/README.md#native-plugin-coverage) before testing; the remaining plugin catalogue and themes still need native ports.
+This is a community testing fork, not an approved upstream Vencord release. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native beta implementations, alongside NoTrack, Settings, SupportHelper and CrashHandler integrations.** Enable the three new plugins in Vencord Settings → Plugins. Review [feature coverage and differences](native/phoenix/README.md#native-plugin-coverage) before testing; the remaining plugin catalogue and themes still need native ports.
 
 ## Download the installer
 
 Download [VencordInstaller.exe from the beta installer release](https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer/releases/tag/phoenix-beta). This is the graphical installer; ordinary testers do not need Node, Rust, Go or a source checkout.
 
-The installer offers the usual Install, Reinstall / Repair, and Uninstall actions. The native client is listed as **Phoenix**. This beta currently supports Windows x64 and the verified Phoenix 2.0.101321 executable.
+The installer offers the usual Install, Reinstall / Repair, and Uninstall actions. The native client is listed as **Phoenix** when installed under regular Discord Stable. The setup card is shown only for a selected Stable/Stable-root Phoenix installation; PTB/Canary-only installations do not expose Phoenix setup or a supported native target. This beta currently supports Windows x64 and the verified Phoenix 2.0.101321 executable.
 
 ## First use on a non-Nitro account
 
@@ -44,21 +44,21 @@ If Phoenix is already installed, select **Phoenix** in the beta installer and ch
 
 Inside Phoenix, open **Settings → Vencord Settings → Updater**. Use **Check for Updates**, then **Update and Restart** when an update is available. The update helper downloads and validates the compatible native release before closing Phoenix. Failed downloads preserve the existing installation.
 
-By default, Phoenix also checks the configured release channel at each managed Vencord startup. Startup checks and update cards can be toggled on the Updater page. Checks time out after 60 seconds; **Cancel Check** stops a stuck check and restores the retry button without restarting Phoenix. When a compatible update is available, a persistent card appears in the selected notification corner (bottom-right by default) after the client has started. It offers **Update and Restart** and can be dismissed. The card appears at most once per session; updates are installed only when requested. Unsupported client builds and failed checks do not offer an install button.
+By default, Phoenix also checks the configured release channel at each managed Vencord startup. Startup checks and update cards can be toggled on the Updater page. Checks time out after 60 seconds; **Cancel Check** stops a stuck check and restores the retry button without restarting Phoenix. When a compatible update is available, a persistent card appears in the selected notification corner (bottom-right by default) after the client has started. Click the card itself to open the Updater modal. The close cross and right-click dismiss it; there is no separate action button on the card. The card appears at most once per session; updates are installed only when requested. Unsupported client builds and failed checks do not offer an install button.
 
 The graphical installer's **Reinstall / Repair** action also downloads the latest compatible build. Installer self-updates use the companion fork's release channel. Classic Vencord builds use this fork's configured beta channel as well.
 
-A changed or unsupported Discord Phoenix executable still requires a compatibility update to this port. The mod will not apply signatures from a different supported build automatically. Other plugins remain unsupported in Phoenix until ported and tested.
+A changed or unsupported Discord Phoenix executable still requires a compatibility update to this port. The mod does not assume that an unverified executable has compatible layouts or hooks. We intend to compare Phoenix updates and keep compatibility current; we have not yet validated consecutive supported Stable releases to establish the maintenance cost. Additional plugins need explicit native integration and testing.
 
 ## Native settings
 
-The Vencord page follows the upstream donation banner and grouped quick actions. Notification preferences open in their own dialog. Plugins offers search, status/tag filters, favorites and details in compact cards. Only PhoenixSwitcher is supported.
+The Vencord page follows the upstream donation banner and grouped quick actions. Notification preferences open in their own dialog. Plugins offers search, status/tag filters, favorites and details in compact cards. The native catalogue includes the available beta ports and required core integrations; see each plugin and the coverage guide for remaining differences.
 
 **Backup & Restore** has its own sidebar page with native Import/Export file dialogs. Backups use Vencord's `{ settings, quickCss }` format and preserve classic CSS, theme links and plugin settings; those classic assets are not applied to Phoenix. Native settings live in the export's Phoenix section. The previous settings are kept under `backups/before-last-restore.json`.
 
 **Cloud** provides the existing backend protocol, manual transfer, device sync rules and cloud reset actions. Enable it only when you want to connect. The browser handles Discord OAuth; return to **Complete Authorization** and enter the cloud backend's returned secret in the secure native dialog. It does not need your Discord password or Discord token. Cloud credentials remain protected on this device and are excluded from backups. See [native settings and Cloud details](native/phoenix/README.md#native-settings-parity) for remaining native-flow differences.
 
-Themes are deferred to the next phase. This pass does not add theme support or port other plugins.
+Themes and QuickCSS-style editing were deferred because engine-specific styling and broad CSS compatibility would take substantial extra work. They are not forgotten or considered impossible; the current goal is the closest practical installation/settings/plugin experience and a useful base for further community work. Classic CSS and theme links remain preserved for future use.
 
 ## Uninstall
 
@@ -71,3 +71,5 @@ Select **Phoenix** and choose **Uninstall** in the beta installer. Managed launc
 The reusable code retains official Vencord repositories as source defaults. Fork release builds select their repository/channel with build-time configuration. The fork-specific release workflows are separate from the code intended for future upstream review.
 
 The port uses pinned Sunbird components; see [third-party notices](native/phoenix/THIRD_PARTY_NOTICES.md). Codex assisted with implementation, analysis, tests and documentation; the commits disclose that assistance.
+
+Revisions use the normal short Git commit hash, which may contain only digits by chance. The release title ends with that revision for compatibility with Vencord's existing updater.

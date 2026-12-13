@@ -1,4 +1,4 @@
-> **Unofficial Vencord Phoenix early beta.** Only PhoenixSwitcher is supported natively.
+> **Unofficial Vencord Phoenix early beta.** Native plugin ports and core integrations are available with documented compatibility gaps.
 > Start with the [beta setup guide](BETA.md), including the required non-Nitro first-install order.
 > Use the beta installer linked in that guide. This is not an approved upstream release.
 

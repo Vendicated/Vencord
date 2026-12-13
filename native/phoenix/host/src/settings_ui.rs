@@ -742,7 +742,7 @@ fn general(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
     page = text(
         page,
         "Settings",
-        "Vencord for Phoenix · Early beta. PhoenixSwitcher is the only supported native plugin.",
+        "Vencord for Phoenix · Early beta. Native plugin coverage and remaining differences are documented in the beta guide.",
     );
     page = text(
         page,

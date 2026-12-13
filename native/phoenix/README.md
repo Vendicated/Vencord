@@ -1,6 +1,6 @@
 # Vencord for Phoenix: early beta
 
-This branch contains an early Windows x64 port of Vencord's native startup and settings integration to Discord Phoenix. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native implementations, with native core integrations for NoTrack, Settings, SupportHelper and CrashHandler.** These are beta ports with the feature coverage below; the full classic plugin catalogue is not compatible.
+This branch contains an early Windows x64 port of Vencord's native startup and settings integration to Discord Phoenix. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native implementations, with native core integrations for NoTrack, Settings, SupportHelper and CrashHandler.** These are beta ports with the feature coverage below; the remaining classic plugin catalogue is not automatically available in Phoenix.
 
 The native client has a different UI and runtime. Existing JavaScript and React plugins do not run in Phoenix automatically. Support for additional plugins requires a Phoenix implementation and testing for that plugin. Expanding compatibility is intended to happen over time, including through community contributions; this is a roadmap, not a release schedule or a promise that every plugin can be ported.
 
@@ -72,15 +72,15 @@ The native patcher needs an existing Phoenix installation. Enabling PhoenixSwitc
 
 If Phoenix is already installed, fully exit it and begin with the native build/install commands below. If it is not installed, use Discord's normal **Switch to Phoenix** flow to install it first, then close it and apply the native patch. Nitro users do not need the classic switch-control plugin merely to expose a button that their account already has; the native beta still uses PhoenixSwitcher on the Phoenix side.
 
-Only the client version and hash listed above are supported. A different installed version needs a compatibility update to this beta before native patching can proceed.
+Only the client version and hash listed above are supported. A different installed version needs compatibility validation and matching release metadata before native patching can proceed. Only the regular Discord Stable root is currently supported; PTB/Canary Phoenix availability does not establish compatibility with this port.
 
 ## Install and update
 
-The testing fork provides a graphical installer; see its root beta guide for downloads. Choose **Phoenix** to install the native target. Reinstall / Repair downloads the latest compatible native bundle; Uninstall restores managed launch entries. The patcher closes and relaunches a running Phoenix client through its managed bootstrap.
+The paired graphical installer lists **Phoenix** when the native client is installed under regular Discord Stable. Choose **Phoenix** to install the native target. Reinstall / Repair downloads the latest compatible native bundle; Uninstall restores managed launch entries. The patcher closes and relaunches a running Phoenix client through its managed bootstrap.
 
 Native **Vencord Settings → Updater** checks for updates in the background and offers Check for Updates and Update and Restart. The installed CLI helper uses the same validated download/install path as the GUI. Native archives are staged before replacement, and failed downloads leave the existing bundle untouched. New Discord client versions still require matching compatibility metadata and verified native signatures.
 
-By default, at each managed startup, a compatible available update also raises a permanent native card in the bottom-right corner, after the window starts drawing and a ten-second settling delay. It offers **Update and Restart**, supports dismissal, and appears at most once per process session. It uses the pinned runtime's in-app notification overlay; it does not enable the runtime's own catalog or updater. If the overlay is unavailable, the update remains accessible from the Updater page and the limitation is logged.
+By default, at each managed startup, a compatible available update also raises a permanent native card in the bottom-right corner, after the window starts drawing and a ten-second settling delay. Clicking the card opens the Updater modal; its close cross or right-click dismisses it. The card has no separate action button and appears at most once per process session. It uses the pinned runtime's in-app notification overlay; it does not enable the runtime's own catalog or updater. If the overlay is unavailable, the update remains accessible from the Updater page and the limitation is logged.
 
 Update checks have a 60-second deadline and a **Cancel Check** button. A timed-out, cancelled or invalid helper response returns to an error state with **Check for Updates** available. The read-only check helper is stopped on cancellation/timeout; update installation is not cancelled by that control. Logs include the helper PID and elapsed time. A historical check-start without a matching result exposed the previous unbounded process wait; the underlying reason that helper stalled was not recovered.
 
@@ -100,7 +100,7 @@ Phoenix does not expose the React OAuth modal used by classic Vencord. The nativ
 
 Notification settings and history are available from General. In-app position and timeout preferences are functional; update cards remain persistent. History is capped at 200 entries; 0 disables logging. Classic desktop-notification style integration is not ported.
 
-The new plugins start disabled. Enable them in **Vencord Settings → Plugins**, and open the info icon for their settings. Classic plugin enable switches remain separate from Phoenix preferences. QuickCSS and React DevTools require the web/Electron runtime. Native equivalents for analytics and window controls need separate implementations. Themes are deliberately deferred; this pass adds no theme loader or theme controls.
+FakeNitro, MessageLogger and ShowHiddenThings start disabled. Enable them in **Vencord Settings → Plugins**, and open the cog for settings or the info icon for details. Required native core integrations stay enabled. Classic plugin enable switches remain separate from Phoenix preferences. The original QuickCSS and React DevTools implementations target the web/Electron engine; native equivalents and broader theme support were deferred because of their perceived complexity and time expense. They have not been forgotten or judged impossible. This beta prioritizes the closest practical installation, settings and plugin experience without taking on general CSS compatibility.
 
 ## Native plugin coverage
 
@@ -134,7 +134,7 @@ Managed launches are serialized. A second launch while Phoenix is already runnin
 Plugin settings use a named native scroll container constrained to the window height. Restart requirements compare current settings with the startup snapshot and clear after reverting. Deleted-message text styling writes only the two text fields confirmed in the supported build's content-style producer (RowColors +0x08 and +0x34), restoring them after render. Background and hover colors remain untouched. The previous header-node color hook did not reach native body text and has been removed. A regression fixture verifies both color isolation and restoration after a render failure. Live message testing remains necessary after installing.
 
 
-All original plugin authors remain credited in their classic sources and native details pages. Native feature behavior still needs user testing on real messages and streams; automated checks cover transformations, history/filtering, account separation and metadata handling. Hooks are restricted by the existing executable-version/hash guard. An upstream submission remains deferred for human review and broader compatibility work.
+All original plugin authors remain credited in their classic sources and native details pages. Native feature behavior still needs user testing on real messages and streams; automated checks cover transformations, history/filtering, account separation and metadata handling. Hooks are restricted by the existing executable-version/hash guard. The paired upstream PR drafts are prepared for human review; no upstream PR has been submitted.
 
 Update notifications use the original "A Vencord update is available!" / "Click here to view the update" text. The whole card opens the Updater modal and dismisses; right-click and the close cross dismiss without opening it. The separate Update and Restart button is removed from the card; that action remains in the Updater page. Update cards are permanent and are not added to the notification log. Their semantic background, uppercase title, 20-pixel padding, 6-pixel corners and `min(25vw, 400px)` width follow the original stylesheet.
 
@@ -169,3 +169,11 @@ pnpm uninjectPhoenix
 ```
 
 The native port uses the [Sunbird](https://github.com/sunbird-tools/sunbird) runtime's settings and access-screen routines. See [third-party notices](THIRD_PARTY_NOTICES.md). Native source, packaging, licensing and the plugin format still need maintainer review before this can become an upstream feature.
+
+## Deferred scope and ongoing compatibility
+
+Themes and QuickCSS-style editing are intentionally omitted from this beta because pursuing general CSS compatibility across different rendering engines would consume substantial time. The goal is a useful Vencord Phoenix head start, with as much familiar behavior as practical, rather than an unfinished attempt to reproduce every CSS selector and browser effect. The native runtime already contains palette/theme parsing groundwork that contributors can evaluate; omission here is not a claim that native equivalents cannot be built.
+
+We intend to continue compatibility updates as Phoenix changes, reviewing differences between executable versions and validating the affected hooks and behavior. We have not yet validated a sequence of updates to the supported Stable build, so the actual recurring maintenance effort is not established. The exact executable guard stays in place while that evidence is gathered. Broader plugin/theme work and maintenance are expected to benefit from community contributions.
+
+The displayed revision uses Vencord's usual short Git commit hash. It is hexadecimal: a revision containing only digits is coincidental, not a different versioning scheme.

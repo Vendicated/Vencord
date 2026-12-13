@@ -1,18 +1,13 @@
-# Native updater smoke test
+# Native updater notification smoke test
 
-The notification baseline is commit `48c2e19`. This subsequent documentation-only revision is a harmless update target: its native behavior is identical, while the packaged source revision changes so the normal release updater detects it.
+Use the installed `4034475` release as the baseline. The next cleanup release is also a notification test target: its real Git revision changes while preserving the notification behavior. Do not edit an installed manifest to fake an old version.
 
-The first live update reached notification-enabled build `bfff0c7`, including a successful restart and automatic up-to-date check. When this build is already installed, preserve it as the baseline and publish a subsequent documentation-only revision to test the startup card. Reinstalling the older preserved baseline is unnecessary.
+1. After the newer release is published, fully restart Phoenix normally on the installed baseline. Leave startup checks and update notifications enabled.
+2. After the window starts drawing and the ten-second settling delay, a permanent card appears in the configured corner (bottom-right by default).
+3. The card says **A Vencord update is available!** and **Click here to view the update**. There is no separate Update and Restart button. The background follows the native semantic palette. The close cross dismisses; right-click dismisses; clicking the card opens the Updater modal and dismisses the card. Dismissal does not repeat the card during the same process session.
+4. In the Updater modal/page, choose **Update and Restart**. The helper validates the release, replaces the managed bootstrap and relaunches Phoenix. Existing settings remain.
+5. The installed `bootstrap/build.json` revision matches the published short Git hash. The next startup check reports no update and shows no card.
 
-Use a preserved, hash-verified bundle built from the baseline with the companion beta-configured CLI helper. Install it through the source-install path, then launch through the managed bootstrap. Do this after the newer beta release is published so the update check selects the intended target.
+Check the close/right-click cases in separate sessions before installing if desired. Reopening the Updater settings page alone does not test the startup card. A numeric-only short hash is valid hexadecimal and uses the same versioning format as other releases.
 
-Expected behavior:
-
-1. The native startup log records an automatic check of the configured beta channel and the installed/latest source revisions.
-2. A permanent native update card appears in the bottom-right corner after the window starts drawing and a ten-second settling delay. Dismissing it does not repeat the card during that process session.
-3. **Update and Restart** invokes the installed helper, downloads and verifies the compatible release, replaces the bootstrap, and relaunches Phoenix.
-4. The installed `bootstrap/build.json` revision becomes the newer release revision. The next startup check reports no update, and no update card appears.
-
-This exercises the ordinary installer/update path. Do not fake an installed revision or relax file/client compatibility checks for the test. The updater compares release revisions, so use the current fork beta channel and verify its manifest before installing an older baseline.
-
-Native update checks and the update card do not install anything automatically. Other plugins remain unsupported until explicitly ported.
+The updater installs only when requested. Keep the client version/hash guard and ordinary file verification enabled throughout the test.
