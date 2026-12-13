@@ -102,6 +102,13 @@ pub fn set_favorite(favorite: bool) -> Result<(), String> {
 }
 
 pub fn plugin_option(name: &str, key: &str, value: serde_json::Value) -> Result<(), String> {
+    if key == "enabled"
+        && super::plugins::CATALOG
+            .iter()
+            .any(|plugin| plugin.name == name && plugin.required())
+    {
+        return Err("Required plugins cannot be disabled.".into());
+    }
     if name == "PhoenixSwitcher" && key == "enabled" {
         return set_enabled(value.as_bool().ok_or("Expected a boolean")?);
     }

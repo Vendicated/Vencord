@@ -48,7 +48,7 @@ export interface Dev {
  */
 export const Devs = /* #__PURE__*/ Object.freeze({
     JohnClout: {
-        name: "John Clout",
+        name: "Blupillcosby",
         id: 1196562559537520793n,
         badge: false
     },

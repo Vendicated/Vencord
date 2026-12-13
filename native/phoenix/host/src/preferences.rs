@@ -40,6 +40,12 @@ pub fn normalize(mut value: Value) -> Result<Value, String> {
         Ok(())
     }
     fill(&mut value, &defaults)?;
+    for plugin in super::plugins::CATALOG
+        .iter()
+        .filter(|plugin| plugin.required())
+    {
+        value["plugins"][plugin.name]["enabled"] = json!(true);
+    }
     if !matches!(
         value["notifications"]["position"].as_str(),
         Some("bottom-right" | "top-right")

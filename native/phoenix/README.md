@@ -1,6 +1,6 @@
 # Vencord for Phoenix: early beta
 
-This branch contains an early Windows x64 port of Vencord's native startup and settings integration to Discord Phoenix. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native implementations.** These are beta ports with the feature coverage below; the full classic plugin catalogue is not compatible.
+This branch contains an early Windows x64 port of Vencord's native startup and settings integration to Discord Phoenix. **PhoenixSwitcher, FakeNitro, MessageLogger and ShowHiddenThings have native implementations, with native core integrations for NoTrack, Settings, SupportHelper and CrashHandler.** These are beta ports with the feature coverage below; the full classic plugin catalogue is not compatible.
 
 The native client has a different UI and runtime. Existing JavaScript and React plugins do not run in Phoenix automatically. Support for additional plugins requires a Phoenix implementation and testing for that plugin. Expanding compatibility is intended to happen over time, including through community contributions; this is a roadmap, not a release schedule or a promise that every plugin can be ported.
 
@@ -88,7 +88,7 @@ Update checks have a 60-second deadline and a **Cancel Check** button. A timed-o
 
 The General page follows classic Vencord's donation banner, grouped Quick Actions, divider and Notifications section. Quick Actions use Vencord SVG icons and equal columns, switching from three to two at a 1040-logical-pixel window width. The banner uses the upstream animated Shiggy APNG variant; native playback decodes and registers its individual frames rather than flattening the image to its preview. Fetch or asset-registration failure leaves a still-image fallback.
 
-Plugin management has an information card, one clickable UI-elements row, search, status/tag filters and compact plugin cards. Info appears beside the enable switch; favorites, source links, tags, authors and settings appear in the details modal. The author currently uses a public default avatar, without fetching a Discord user profile. Updater actions use compact buttons and repository/revision links. Cards, controls and text observe Phoenix's semantic palette without applying a theme. Native widgets and font metrics still differ from the React implementation; this is not a pixel-identical theme port.
+Plugin management has an information card, one clickable UI-elements row, search, status/tag filters and compact plugin cards. Plugins with settings show the original cog beside the enable switch; other plugins show the information icon; favorites, source links, tags, authors and settings appear in the details modal. Author IDs, names and tags come from the original plugin sources. Author pictures load through the native public user-profile endpoint, with circular default avatars while loading. The details modal uses the available window height and the original 20-pixel settings-group spacing. Updater actions use compact buttons and repository/revision links. Cards, controls and text observe Phoenix's semantic palette without applying a theme. Native widgets and font metrics still differ from the React implementation; this is not a pixel-identical theme port.
 
 **Backup & Restore** is a separate sidebar page. Import/Export use Windows file dialogs and the classic `{ settings, quickCss }` JSON envelope. Phoenix preferences occupy `settings.phoenix`; classic plugin settings, theme links, QuickCSS and unknown fields are retained for round trips without being applied to the native renderer. Legacy native-only backup files still import. Invalid files and unsafe object keys are rejected before replacement; the prior config is saved to `backups/before-last-restore.json`.
 
@@ -112,7 +112,20 @@ The original TypeScript entrypoints are preserved. Each port opts in through `pl
 | MessageLogger | Keeps already-received deleted messages, edits and removed attachment data; native message/channel context-menu actions toggle deleted highlighting or clear history. Settings definitions are generated from the original plugin, including descriptions, order and restart requirements. | Inline edits still use a separate text renderer. The original clickable edit marker, timestamp tabs, attachment grayscale/hover, deleted-message popover filtering and collapse presentation are not yet at parity. The session index still holds 512 messages and 100 edits per message. History is not exported to Cloud or backups. |
 | ShowHiddenThings | Shows paused-invite tooltip text from received server data. Original option definitions are preserved. | The custom Member details footer and summary have been removed. The original timeout icon and moderator context-menu panel still need native implementations. |
 
-The three native implementations are **incomplete ports**, not 1:1 replacements. CrashHandler and the additional required core plugins have not been ported in this recovery release. Webpack component extraction and CSS fixes have no direct equivalent in the native client; applicable native functionality needs separate implementation and verification. Themes remain deferred.
+The three native implementations remain **incomplete ports**, not 1:1 replacements. Themes remain deferred.
+
+### Core integrations
+
+Original core settings, defaults, descriptions, authors and tags are generated from the Vencord TypeScript sources. Required plugins are separated in the catalogue and cannot be disabled, including through imported backups. The source comparison against upstream `7d6d15f` found no changes in the applicable original core plugins.
+
+| Core plugin | Native implementation | Limits |
+| --- | --- | --- |
+| NoTrack | Blocks Discord metrics; filters analytics with the original game/stream badge-event rules; resolves blocked HTTP requests with synthetic success responses. Changes to its original settings require a restart. | The supported executable's main-client Sentry SDK transport starts with its own shutdown flag set. This does not claim to disable separate OS crash reporters. |
+| Settings | Existing native settings pages, plugin controls and native version/debug information. | Classic sidebar-placement and Electron copy-information options are displayed disabled; their browser/Electron targets do not exist in this bridge. |
+| SupportHelper | Native `/vencord-debug` and `/vencord-plugins` commands, using original contributor/support-channel visibility rules. Diagnostics identify this unofficial fork. | Classic support-message automation and React support modals are not ported. Commands send information only when the user invokes them. |
+| CrashHandler | Optional, enabled by default as in Vencord; catches native host/plugin render panics, defers recovery, refreshes renderers and prevents rapid recovery loops. | Cannot recover process aborts or access violations. The original navigate-home option is unavailable and disabled. |
+
+ConcatenatedComponentExtractor operates on Webpack and FixDiscordCss rewrites browser CSS rules. Neither has an applicable native target, so they are not represented as functioning Phoenix plugins. Native command/Sentry locators were checked against the supported executable offline; live command, avatar and recovery behavior still needs user testing.
 
 ### Recovery update
 

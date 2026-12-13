@@ -18,13 +18,13 @@ pub struct Plugin {
     pub authors: &'static str,
     pub tags: &'static [&'static str],
 }
-pub const CATALOG: [Plugin; 4] = [
+pub const CATALOG: [Plugin; 8] = [
     Plugin {
         name: "FakeNitro",
         folder: "fakeNitro",
         description: "Allows you to send fake emojis/stickers, use nitro themes, and stream in nitro quality",
         authors: "Arjix, D3SOX, Ven, fawn, captain, Nuckyz, AutumnVN, sadan",
-        tags: &["Chat", "Appearance"],
+        tags: &["Emotes", "Appearance", "Customisation", "Chat"],
     },
     Plugin {
         name: "MessageLogger",
@@ -37,7 +37,7 @@ pub const CATALOG: [Plugin; 4] = [
         name: "PhoenixSwitcher",
         folder: "phoenixSwitcher.discordDesktop",
         description: "Shows Phoenix switch controls and provides native startup support.",
-        authors: "John Clout",
+        authors: "Blupillcosby",
         tags: &["Utility"],
     },
     Plugin {
@@ -47,7 +47,46 @@ pub const CATALOG: [Plugin; 4] = [
         authors: "Dolfies",
         tags: &["Servers", "Utility"],
     },
+    Plugin {
+        name: "CrashHandler",
+        folder: "crashHandler",
+        description: "Utility plugin for handling and possibly recovering from crashes without a restart",
+        authors: "Nuckyz",
+        tags: &["Utility", "Developers"],
+    },
+    Plugin {
+        name: "NoTrack",
+        folder: "_core/noTrack.ts",
+        description: "Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting",
+        authors: "Cynosphere, V, Nuckyz, Arrow, Cramber",
+        tags: &[],
+    },
+    Plugin {
+        name: "Settings",
+        folder: "_core/settings.tsx",
+        description: "Adds Settings UI and debug info",
+        authors: "V, Megumin",
+        tags: &[],
+    },
+    Plugin {
+        name: "SupportHelper",
+        folder: "_core/supportHelper.tsx",
+        description: "Helps us provide support to you",
+        authors: "V",
+        tags: &[],
+    },
 ];
+impl Plugin {
+    pub fn required(&self) -> bool {
+        matches!(self.name, "NoTrack" | "Settings" | "SupportHelper")
+    }
+}
+static METADATA: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("plugin-metadata.json")).expect("original plugin metadata")
+});
+pub fn metadata(name: &str) -> &'static Value {
+    &METADATA[name]
+}
 static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("plugin-settings.json"))
         .expect("generated original plugin settings")
@@ -97,6 +136,12 @@ mod color_tests {
 }
 
 pub fn enabled(name: &str) -> bool {
+    if CATALOG
+        .iter()
+        .any(|plugin| plugin.name == name && plugin.required())
+    {
+        return true;
+    }
     settings::config()["plugins"][name]["enabled"]
         .as_bool()
         .unwrap_or(name == "PhoenixSwitcher")
@@ -111,15 +156,42 @@ pub fn defaults(name: &str) -> Value {
         "ShowHiddenThings" => serde_json::to_value(hidden::Settings::default()).unwrap(),
         _ => json!({}),
     };
-    defaults["enabled"] = json!(name == "PhoenixSwitcher");
+    for definition in definitions(name) {
+        let value = definition
+            .get("default")
+            .or_else(|| {
+                definition["options"]
+                    .as_array()
+                    .and_then(|options| options.iter().find(|option| option["default"] == true))
+                    .and_then(|option| option.get("value"))
+            })
+            .cloned()
+            .unwrap_or(Value::Null);
+        if let Some(key) = definition["key"].as_str() {
+            defaults[key] = value;
+        }
+    }
+    defaults["enabled"] = json!(
+        name == "PhoenixSwitcher"
+            || metadata(name)["enabledByDefault"] == true
+            || CATALOG
+                .iter()
+                .any(|plugin| plugin.name == name && plugin.required())
+    );
     defaults["isFavorite"] = json!(false);
     defaults
 }
 pub fn prepare() {
+    super::core_plugins::prepare();
     let result = ui::prepare_plugins(
         &settings::home(),
         ui::EmbeddedPlugins {
             gateway,
+            filter_request,
+            command_visible,
+            command_run,
+            render_fault: super::core_plugins::render_fault,
+            rendering_enabled: super::core_plugins::rendering_enabled,
             request,
             response,
             sticker,
@@ -335,6 +407,48 @@ fn response(method: &str, path: &str, status: i32, body: &[u8]) -> Option<Vec<u8
         }
     }
     changed.then(|| serde_json::to_vec(&data).ok()).flatten()
+}
+fn filter_request(method: &str, url: &str, body: &[u8]) -> Option<ui::NativeRequest> {
+    super::core_plugins::filter_tracking(method, url, body, super::core_plugins::tracking_options())
+}
+fn command_visible(name: &str, channel: u64) -> bool {
+    if !matches!(name, "vencord-debug" | "vencord-plugins") {
+        return false;
+    }
+    let Ok(state) = STATE.lock() else {
+        return false;
+    };
+    let developer = METADATA["_developers"]
+        .as_array()
+        .is_some_and(|developers| {
+            developers
+                .iter()
+                .any(|id| id.as_str() == Some(&state.account))
+        });
+    developer
+        || state
+            .cache
+            .channels
+            .get(&channel.to_string())
+            .is_some_and(|channel| {
+                channel["parent_id"] == "1108135649699180705"
+                    || channel["id"] == "1024286218801926184"
+            })
+}
+fn command_run(name: &str, channel: u64) -> Option<Result<String, String>> {
+    if !matches!(name, "vencord-debug" | "vencord-plugins") {
+        return None;
+    }
+    if !command_visible(name, channel) {
+        return Some(Err(
+            "This command is available to plugin contributors and in support channels.".into(),
+        ));
+    }
+    Some(Ok(if name == "vencord-debug" {
+        super::core_plugins::debug_info()
+    } else {
+        super::core_plugins::plugin_list()
+    }))
 }
 fn request(method: &str, url: &str, body: &[u8]) -> Option<Vec<u8>> {
     if !enabled("FakeNitro") || !matches!(method, "POST" | "PATCH") {
@@ -569,6 +683,15 @@ pub fn toggle_option(slot: u64) -> Result<String, String> {
     let key = definition["key"]
         .as_str()
         .ok_or("Missing original setting key")?;
+    if !option_supported(name, key) {
+        return Err("This option is available in classic Discord.".into());
+    }
+    if name == "NoTrack"
+        && key == "allowBadgeTracking"
+        && settings::config()["plugins"][name]["disableAnalytics"] == false
+    {
+        return Err("Enable analytics blocking before changing badge tracking.".into());
+    }
     if definition["type"] != "boolean" {
         return Err("Expected a boolean option".into());
     }
@@ -583,6 +706,9 @@ pub fn select_option(slot: u64, index: usize) -> Result<String, String> {
     let key = definition["key"]
         .as_str()
         .ok_or("Missing original setting key")?;
+    if !option_supported(name, key) {
+        return Err("This option is available in classic Discord.".into());
+    }
     let value = definition["options"]
         .as_array()
         .and_then(|options| options.get(index))
@@ -590,6 +716,9 @@ pub fn select_option(slot: u64, index: usize) -> Result<String, String> {
         .ok_or("Invalid selection")?;
     settings::plugin_option(name, key, value.clone())?;
     Ok(String::new())
+}
+fn option_supported(name: &str, key: &str) -> bool {
+    name != "Settings" && !(name == "CrashHandler" && key == "attemptToNavigateToHome")
 }
 pub fn settings_ui(
     mut page: ui::RawDiv,
@@ -602,19 +731,34 @@ pub fn settings_ui(
     for (index, definition) in definitions(name).iter().enumerate() {
         let key = definition["key"].as_str().unwrap();
         let title = definition["title"].as_str().unwrap();
-        let description = definition["description"].as_str().unwrap_or_default();
+        let mut description = definition["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let value = config["plugins"][name]
             .get(key)
             .unwrap_or(&definition["default"]);
         let id = (plugin_index * 32 + index) as u64;
+        let unsupported = !option_supported(name, key);
+        if unsupported {
+            description.push_str(" Available in classic Discord.");
+        }
+        let disabled = unsupported
+            || (name == "NoTrack"
+                && key == "allowBadgeTracking"
+                && config["plugins"][name]["disableAnalytics"] == false);
+        let Some(mut group) = ui::v_stack(8.0) else {
+            continue;
+        };
         match definition["type"].as_str() {
             Some("boolean") => {
-                page = super::settings_ui::switch(
-                    page,
+                group = super::settings_ui::switch_disabled(
+                    group,
                     4000 + id,
                     title,
-                    description,
+                    &description,
                     value.as_bool().unwrap_or(false),
+                    disabled,
                 );
             }
             Some("select") => {
@@ -627,19 +771,22 @@ pub fn settings_ui(
                     .iter()
                     .position(|option| &option["value"] == value)
                     .unwrap_or(0);
-                page = super::settings_ui::text(page, title, description);
-                if let Some(mut element) = ui::native_select(
+                group = super::settings_ui::text(group, title, &description);
+                if unsupported {
+                    group = super::settings_ui::text(group, "", labels[current]);
+                    ui::style_div(&mut group, |s| s.float(s.at.opacity, 0.5));
+                } else if let Some(mut element) = ui::native_select(
                     &format!("vencord-plugin-select-{id}"),
                     &labels,
                     Some(current),
                     &raw const super::settings_ui::SELECT,
                     6000 + id,
                 ) {
-                    ui::push_any(&mut page, &mut element);
+                    ui::push_any(&mut group, &mut element);
                 }
             }
             Some("string") => {
-                page = super::settings_ui::text(page, title, description);
+                group = super::settings_ui::text(group, title, &description);
                 if let Some(mut field) = ui::input(
                     window,
                     app,
@@ -651,11 +798,12 @@ pub fn settings_ui(
                         );
                     }),
                 ) {
-                    ui::push_any(&mut page, &mut field);
+                    ui::push_any(&mut group, &mut field);
                 }
             }
-            _ => {}
+            _ => continue,
         }
+        page = ui::push_div(page, group);
     }
     page
 }

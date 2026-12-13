@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 
+import { format } from "oxfmt";
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -21,6 +22,9 @@ for (const [name, path, dependencies] of [
     ],
     ["MessageLogger", "messageLogger/index.tsx", []],
     ["ShowHiddenThings", "showHiddenThings/index.ts", ["opt"]],
+    ["NoTrack", "_core/noTrack.ts", []],
+    ["CrashHandler", "crashHandler/index.ts", []],
+    ["Settings", "_core/settings.tsx", []],
 ]) {
     const source = await readFile(resolve(root, "src/plugins", path), "utf8");
     const ast = ts.createSourceFile(
@@ -87,4 +91,77 @@ if (process.argv.includes("--check")) {
         );
 } else {
     await writeFile(destination, generated);
+}
+
+const constants = ts.createSourceFile(
+    "constants.ts",
+    await readFile(resolve(root, "src/utils/constants.ts"), "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+);
+const devsDeclaration = constants.statements
+    .filter(ts.isVariableStatement)
+    .flatMap(statement => statement.declarationList.declarations)
+    .find(declaration => declaration.name.getText(constants) === "Devs");
+let devsObject = devsDeclaration.initializer.arguments[0];
+while (ts.isSatisfiesExpression(devsObject) || ts.isAsExpression(devsObject))
+    devsObject = devsObject.expression;
+const devs = {};
+for (const property of devsObject.properties) {
+    if (!ts.isPropertyAssignment(property) || !ts.isObjectLiteralExpression(property.initializer))
+        continue;
+    const values = property.initializer.properties.filter(
+        prop =>
+            ts.isPropertyAssignment(prop) && ["name", "id"].includes(prop.name.getText(constants)),
+    );
+    const expression = `({${values.map(prop => prop.getText(constants)).join(",")}})`;
+    devs[property.name.getText(constants)] = JSON.parse(
+        runInNewContext(
+            `JSON.stringify(${expression}, (_, value) => typeof value === "bigint" ? String(value) : value)`,
+        ),
+    );
+}
+const metadata = {};
+for (const path of [
+    "fakeNitro/index.tsx",
+    "messageLogger/index.tsx",
+    "showHiddenThings/index.ts",
+    "phoenixSwitcher.discordDesktop/index.tsx",
+    "_core/noTrack.ts",
+    "_core/settings.tsx",
+    "_core/supportHelper.tsx",
+    "crashHandler/index.ts",
+]) {
+    const text = await readFile(resolve(root, "src/plugins", path), "utf8");
+    const ast = ts.createSourceFile(
+        path,
+        text,
+        ts.ScriptTarget.Latest,
+        true,
+        path.endsWith("tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+    const exported = ast.statements.find(ts.isExportAssignment).expression.arguments[0];
+    const fields = exported.properties.filter(
+        prop =>
+            ts.isPropertyAssignment(prop) &&
+            ["name", "description", "tags", "authors", "required", "enabledByDefault"].includes(
+                prop.name.getText(ast),
+            ),
+    );
+    const expression = `({${fields.map(prop => prop.getText(ast)).join(",")}})`;
+    const plugin = JSON.parse(runInNewContext(`JSON.stringify(${expression})`, { Devs: devs }));
+    metadata[plugin.name] = plugin;
+}
+metadata._developers = Object.values(devs)
+    .map(author => author.id)
+    .filter(Boolean);
+const metadataPath = resolve(root, "native/phoenix/host/src/plugin-metadata.json");
+const formatted = await format(metadataPath, JSON.stringify(metadata), { tabWidth: 4 });
+if (formatted.errors.length) throw new Error("Cannot format generated plugin metadata");
+const metadataText = formatted.code;
+if (process.argv.includes("--check")) {
+    if ((await readFile(metadataPath, "utf8")) !== metadataText)
+        throw new Error("Phoenix plugin metadata differs from the original definitions");
+} else {
+    await writeFile(metadataPath, metadataText);
 }

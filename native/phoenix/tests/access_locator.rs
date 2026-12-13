@@ -58,6 +58,45 @@ fn main() {
     };
     println!("Building the production locator index over the offline PE...");
     let index = Index::new(&image, Isa::X86_64 { win64: true });
+    if std::env::args().any(|arg| arg == "--core-probe") {
+        let table = locate::commands::builtin_table(&index).expect("native command table");
+        let code =
+            locate::commands::builtin_code(&index, &table).expect("native command conversion");
+        let submit = locate::commands::submit(&index).expect("native composer submission");
+        let run = locate::commands::builtin_run(&index, &code).expect("native command runner");
+        let lookup = locate::commands::builtin_lookup(&index, &table, &run, submit)
+            .expect("native command lookup");
+        locate::commands::builtin_analytics(&index, &lookup)
+            .expect("native command analytics suppression");
+        println!(
+            "Optional full client-command API: {:?}",
+            locate::commands::commands(&index).map(|found| found.runner)
+        );
+        println!("PASS: SupportHelper command, composer and lookup locators");
+        println!(
+            "PASS: NoTrack Sentry initializer at {:#x}",
+            locate::no_track::sentry_shutdown(&index).expect("native Sentry shutdown")
+        );
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--sentry-probe") {
+        println!(
+            "NoTrack shutdown byte: {:#x}",
+            locate::no_track::sentry_shutdown(&index).unwrap()
+        );
+        for marker in [b"SENTRY_DSN".as_slice(), b"sentry-transport", b"envelope"] {
+            let funcs = index.literal(marker);
+            println!(
+                "{}: {} functions",
+                String::from_utf8_lossy(marker),
+                funcs.len()
+            );
+            for func in funcs.iter().take(8) {
+                println!("{:#x} size={:#x}", func.start, func.size());
+            }
+        }
+        return;
+    }
     if std::env::args().any(|arg| arg == "--body-probe") {
         let row = locate::message::message_row(&index).unwrap();
         let body = locate::message::message_body(&index, row.func).unwrap();
@@ -73,14 +112,26 @@ fn main() {
             locate::stream::stream_quality(&index)
         );
         println!("message row: {:?}", locate::message::message_row(&index));
-        println!("pending delete: {:?}", locate::pending::pending_delete(&index));
-        println!("server tooltip: {:?}", locate::server_tooltip::tooltip(&index));
+        println!(
+            "pending delete: {:?}",
+            locate::pending::pending_delete(&index)
+        );
+        println!(
+            "server tooltip: {:?}",
+            locate::server_tooltip::tooltip(&index)
+        );
         let header = locate::header::message_header(&index);
         println!("message header: {header:?}");
         if let Ok(header) = header {
-            println!("node text: {:?}", locate::header::node_text(&index, &header));
+            println!(
+                "node text: {:?}",
+                locate::header::node_text(&index, &header)
+            );
         }
-        println!("message serializer: {:?}", locate::message::message_json(&index));
+        println!(
+            "message serializer: {:?}",
+            locate::message::message_json(&index)
+        );
         return;
     }
     let access = locate::access_gate(&index).expect("access screen locator must match uniquely");

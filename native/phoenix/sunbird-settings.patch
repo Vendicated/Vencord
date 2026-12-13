@@ -81,6 +81,59 @@ index 5ea3fe8..9e50d23 100644
        picture: None,
        actions,
     });
+diff --git a/crates/runtime-desktop/src/builtins.rs b/crates/runtime-desktop/src/builtins.rs
+index fa8d87e..90f60ae 100644
+--- a/crates/runtime-desktop/src/builtins.rs
++++ b/crates/runtime-desktop/src/builtins.rs
+@@ -100,7 +100,7 @@ struct Pair {
+ const RC_COUNTS: usize = 2 * WORD;
+ /// An intl key that doesn't exist, so Discord shows the description itself.
+ const KEY: &str = "SUNBIRD_PLUGIN_COMMAND";
+-const SECTION: &str = "Sunbird";
++const SECTION: &str = "Vencord";
+ /// No app has it, and the list looks nothing up by it.
+ const SECTION_APP: usize = 1;
+ /// Built-in ids are `-{kind}`, which this never parses as.
+@@ -1651,7 +1651,9 @@ fn run(
+       answer(Done::Ran(None));
+       attach(name, &files, arguments)?
+    };
+-   let text = sent(name, js::run_now(name, Input::Picked(arguments), channel));
++   let text = if let Some(result) = crate::vencord_bridge::embedded_command_run(name, channel.parse().unwrap_or(0)) {
++      match result { Ok(text) => Some(text), Err(error) => { toast_later(error); None } }
++   } else { sent(name, js::run_now(name, Input::Picked(arguments), channel)) };
+    (!answer(Done::Ran(text.clone()))).then_some(text).flatten()
+ }
+ 
+diff --git a/crates/runtime-desktop/src/commands.rs b/crates/runtime-desktop/src/commands.rs
+index add8cd4..75de631 100644
+--- a/crates/runtime-desktop/src/commands.rs
++++ b/crates/runtime-desktop/src/commands.rs
+@@ -37,7 +37,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
+ 
+ /// Which change to the commands [`entries`] reflects.
+ pub fn generation() -> u64 {
+-   GENERATION.load(Ordering::Acquire)
++   GENERATION.load(Ordering::Acquire) ^ crate::composer::input::drawn_channel().unwrap_or(0).rotate_left(17)
+ }
+ 
+ pub fn sync(entries: Vec<Entry>) {
+@@ -92,8 +92,14 @@ pub fn entries() -> Vec<Entry> {
+          entries.push(entry.clone());
+       }
+    }
++   let channel = crate::composer::input::drawn_channel().unwrap_or(0);
++   for (name, description) in [("vencord-debug", "Send Vencord debug info"), ("vencord-plugins", "Send Vencord plugin list")] {
++      if crate::vencord_bridge::embedded_command_visible(name, channel) && !entries.iter().any(|entry| entry.name == name) {
++         entries.push(Entry { name: name.into(), description: description.into(), plugin: "SupportHelper".into(), parameters: vec![], subcommands: vec![] });
++      }
++   }
+    entries.sort_by(|left, right| left.name.cmp(&right.name));
+-   if !entries
++   if !crate::vencord_bridge::active() && !entries
+       .iter()
+       .any(|entry| entry.name == phoenix_runtime::debug::COMMAND)
+    {
 diff --git a/crates/runtime-desktop/src/composer/input.rs b/crates/runtime-desktop/src/composer/input.rs
 index 78b60c6..72220c1 100644
 --- a/crates/runtime-desktop/src/composer/input.rs
@@ -153,13 +206,14 @@ index d2bb4ce..f4a5473 100644
  }
  
 diff --git a/crates/runtime-desktop/src/discord.rs b/crates/runtime-desktop/src/discord.rs
-index 2da2b1d..36b8c54 100644
+index 2da2b1d..f332692 100644
 --- a/crates/runtime-desktop/src/discord.rs
 +++ b/crates/runtime-desktop/src/discord.rs
-@@ -1637,6 +1637,9 @@ fn observe(
+@@ -1637,6 +1637,10 @@ fn observe(
     headers: &[(String, String)],
     body: &[u8],
  ) -> (Observed, Option<Vec<u8>>) {
++   if let Some(action) = crate::vencord_bridge::embedded_filter_request(method, url, body) { return (Observed::Now(action), None); }
 +   if let Some(body) = crate::vencord_bridge::embedded_request(method, url, body) {
 +      return (Observed::Now(RequestAction::Replace(body)), None);
 +   }
@@ -347,7 +401,7 @@ index e3a4d84..71ff15f 100644
        actions: Vec::new(),
     }) else {
 diff --git a/crates/runtime-desktop/src/lib.rs b/crates/runtime-desktop/src/lib.rs
-index c41e24a..ec97f02 100644
+index c41e24a..f5659d5 100644
 --- a/crates/runtime-desktop/src/lib.rs
 +++ b/crates/runtime-desktop/src/lib.rs
 @@ -43,6 +43,7 @@ mod gif_menu;
@@ -358,7 +412,15 @@ index c41e24a..ec97f02 100644
  #[cfg(any(x86_desktop, target_os = "macos"))]
  mod gpui_shortcuts;
  mod gpui_font;
-@@ -1416,6 +1417,8 @@ impl Platform for Desktop {
+@@ -65,6 +66,7 @@ mod message;
+ mod message_fade;
+ mod modal;
+ mod notices;
++mod no_track;
+ mod observers;
+ mod onboarding;
+ mod os;
+@@ -1416,6 +1418,8 @@ impl Platform for Desktop {
           accent:    None,
           duration:  (!sticky).then_some(notices::DURATION),
           pressable: false,
@@ -519,6 +581,26 @@ index efdad45..46b74b1 100644
 +
 +/// Dismiss the current embedded page through the existing modal lifecycle.
 +pub fn dismiss() { close_active(); }
+diff --git a/crates/runtime-desktop/src/no_track.rs b/crates/runtime-desktop/src/no_track.rs
+new file mode 100644
+index 0000000..2318313
+--- /dev/null
++++ b/crates/runtime-desktop/src/no_track.rs
+@@ -0,0 +1,14 @@
++//! NoTrack's native Sentry equivalent. The SDK worker checks shutdown before
++//! handling each queued task, so its own control flow drops events without I/O.
++
++use phoenix_hook::image::Image;
++
++pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) -> Result<(), String> {
++   let byte = crate::located::get("no_track::sentry_shutdown", || phoenix_sigs::locate::no_track::sentry_shutdown(ix))?;
++   if image.read(byte, 1) != Some(&[0][..]) { return Err("Sentry shutdown initializer changed".into()); }
++   // Runs while client main is suspended. Arc ownership and the SDK worker's
++   // normal cleanup remain intact; only its initial shutdown flag changes.
++   unsafe { image.write_code(byte, &[1]) }.map_err(|error| error.to_string())?;
++   log::info!("NoTrack: native Sentry transport starts shut down");
++   Ok(())
++}
 diff --git a/crates/runtime-desktop/src/notices.rs b/crates/runtime-desktop/src/notices.rs
 index a658dac..f9cc75a 100644
 --- a/crates/runtime-desktop/src/notices.rs
@@ -819,10 +901,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..c028b3f
+index 0000000..eb85f21
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,339 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -849,7 +931,10 @@ index 0000000..c028b3f
 +}
 +
 +pub(crate) fn render(out: *mut RawAnyElement, window: *mut c_void, app: *mut c_void) -> Option<bool> {
-+   RENDER.get().map(|render| render(out, window, app))
++   RENDER.get().map(|render| {
++      if !embedded_rendering_enabled("settings") { return false; }
++      std::panic::catch_unwind(|| render(out, window, app)).unwrap_or_else(|_| { embedded_render_fault("settings"); false })
++   })
 +}
 +
 +/// Install native settings and notification hooks while the client is suspended.
@@ -1022,9 +1107,15 @@ index 0000000..c028b3f
 +}
 +
 +pub use phoenix_runtime::gateway::EmbeddedAction;
++pub use phoenix_runtime::discord::RequestAction as NativeRequest;
 +pub use crate::context_menu::Target as NativeMenuTarget;
 +pub struct EmbeddedPlugins {
 +   pub gateway: fn(&str, &str) -> EmbeddedAction,
++   pub filter_request: fn(&str, &str, &[u8]) -> Option<NativeRequest>,
++   pub command_visible: fn(&str, u64) -> bool,
++   pub command_run: fn(&str, u64) -> Option<Result<String, String>>,
++   pub render_fault: fn(&str),
++   pub rendering_enabled: fn(&str) -> bool,
 +   pub request: fn(&str, &str, &[u8]) -> Option<Vec<u8>>,
 +   pub response: fn(&str, &str, i32, &[u8]) -> Option<Vec<u8>>,
 +   pub sticker: fn(u64, u64) -> bool,
@@ -1051,7 +1142,9 @@ index 0000000..c028b3f
 +   crate::sticker::install(&image, &ix);
 +   crate::stream::install(&image, &ix);
 +   crate::composer::input::install(&image, &ix);
++   crate::no_track::install(&image, &ix)?;
 +   crate::discord::install(&image, &ix);
++   crate::builtins::install(&image, &ix);
 +   crate::ready::install(&image, &ix);
 +   crate::observers::install(&image, &ix);
 +   crate::message::install(&ix);
@@ -1097,7 +1190,7 @@ index 0000000..c028b3f
 +   if out.is_null() { return; }
 +   let Some(plugins) = PLUGINS.get() else { return; };
 +   let _ = std::panic::catch_unwind(|| with_app(app, || {
-+      let details = (plugins.message_row)(id, window, app);
++      let details = if embedded_rendering_enabled("message") { (plugins.message_row)(id, window, app) } else { None };
 +      let style = (plugins.message_style)(id);
 +      if details.is_none() && style == 0 { return; }
 +      let Some(mut wrapper) = v_stack(4.0) else { return; };
@@ -1113,7 +1206,7 @@ index 0000000..c028b3f
 +      if style & 2 != 0 { style_div(&mut wrapper, |s| s.solid_background(argb_to_hsla(0x28f04747))); }
 +      if let Some(details) = details { wrapper = push_div(wrapper, details); }
 +      write_any(wrapper, out);
-+   }));
++   })).inspect_err(|_| embedded_render_fault("message"));
 +}
 +pub fn native_picker_options(emoji: bool, sticker: bool, stream: bool) {
 +   crate::emoji::unlock(emoji);
@@ -1138,6 +1231,19 @@ index 0000000..c028b3f
 +}
 +
 +pub use crate::accessories::with_message_text_color;
++
++pub fn embedded_filter_request(method: &str, url: &str, body: &[u8]) -> Option<NativeRequest> { (PLUGINS.get()?.filter_request)(method, url, body) }
++pub fn embedded_command_visible(name: &str, channel: u64) -> bool { PLUGINS.get().is_some_and(|plugins| (plugins.command_visible)(name, channel)) }
++pub fn embedded_command_run(name: &str, channel: u64) -> Option<Result<String, String>> { (PLUGINS.get()?.command_run)(name, channel) }
++pub fn embedded_render_fault(context: &str) { if let Some(plugins) = PLUGINS.get() { (plugins.render_fault)(context); } }
++pub fn embedded_rendering_enabled(context: &str) -> bool { PLUGINS.get().is_none_or(|plugins| (plugins.rendering_enabled)(context)) }
++pub fn author_profile(id: &str) -> Result<Vec<u8>, String> {
++   if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) { return Err("Invalid author ID".into()); }
++   let response = crate::discord::send("GET", &format!("/users/{id}"), vec![], vec![]).map_err(|error| error.to_string())?;
++   if response.status != 200 { return Err(format!("Author lookup returned {}", response.status)); }
++   Ok(response.body)
++}
++pub fn modal_refresh() { crate::modal::force_redraw(); }
 diff --git a/crates/runtime/src/discord.rs b/crates/runtime/src/discord.rs
 index 2fe2599..c39c5f6 100644
 --- a/crates/runtime/src/discord.rs
@@ -1243,15 +1349,40 @@ index 83f27fb..3496646 100644
     let (true, Some(state), false) = (owners != 0, STATE.get(), IN_JS.get()) else {
        return call(event);
 diff --git a/crates/sigs/src/locate.rs b/crates/sigs/src/locate.rs
-index 347a130..7681764 100644
+index 347a130..c99b6f7 100644
 --- a/crates/sigs/src/locate.rs
 +++ b/crates/sigs/src/locate.rs
-@@ -2929,3 +2929,5 @@ mod tests {
+@@ -2929,3 +2929,8 @@ mod tests {
        assert_eq!(text(Frame::Stack, Register::R9), "lea r9,[rsp+8]");
     }
  }
 +
 +pub use settings::mana_icon;
++
++#[cfg(desktop_locators)]
++pub mod no_track;
+diff --git a/crates/sigs/src/locate/no_track.rs b/crates/sigs/src/locate/no_track.rs
+new file mode 100644
+index 0000000..b250da8
+--- /dev/null
++++ b/crates/sigs/src/locate/no_track.rs
+@@ -0,0 +1,16 @@
++//! The native Sentry transport's shutdown flag, before its worker can send.
++
++use crate::{Found, index::Index};
++
++/// The guarded x64 constructor initializes Arc's strong and weak counts to one,
++/// then its AtomicBool shutdown payload to false. Change only that payload.
++pub fn sentry_shutdown(ix: &Index<'_>) -> Found<usize> {
++   let constructor = ix.literal(b"sentry-transport").one("Sentry transport constructor")?;
++   let code = ix.image.read(constructor.start, constructor.size()).ok_or("unreadable Sentry constructor")?;
++   let pattern = [0x6a, 0x01, 0x58, 0x48, 0x89, 0x07, 0x48, 0x89, 0x47, 0x08, 0xc6, 0x47, 0x10, 0x00];
++   let matches = code.windows(pattern.len()).enumerate().filter_map(|(at, bytes)| (bytes == pattern).then_some(at)).collect::<Vec<_>>();
++   match matches.as_slice() {
++      [offset] => Ok(constructor.start + offset + pattern.len() - 1),
++      _ => Err(format!("Sentry shutdown initializer matched {} times", matches.len())),
++   }
++}
 diff --git a/crates/sigs/src/locate/settings.rs b/crates/sigs/src/locate/settings.rs
 index 20e2a5c..3d66929 100644
 --- a/crates/sigs/src/locate/settings.rs

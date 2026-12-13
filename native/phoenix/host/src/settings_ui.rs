@@ -334,19 +334,31 @@ fn history() {
     modal("Notification Log", sections);
 }
 fn selected_plugin() -> &'static super::plugins::Plugin {
-    &super::plugins::CATALOG[DETAILS.load(Ordering::Acquire).min(3)]
+    &super::plugins::CATALOG[DETAILS
+        .load(Ordering::Acquire)
+        .min(super::plugins::CATALOG.len() - 1)]
 }
 fn plugin_details() {
+    super::authors::prepare(selected_plugin().name);
     ui::open_page(ui::PageModalSpec {
         title: selected_plugin().name.into(),
         sections: vec![ui::ModalSection::Embedded(plugin_modal)],
     });
 }
 fn plugin_modal(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
+    if !super::core_plugins::rendering_enabled("plugin settings") {
+        return None;
+    }
+    std::panic::catch_unwind(|| plugin_modal_inner(window, app)).unwrap_or_else(|_| {
+        super::core_plugins::render_fault("plugin settings");
+        None
+    })
+}
+fn plugin_modal_inner(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
     let plugin = selected_plugin();
     let mut card = ui::settings_card(None)?;
     let height = super::dialogs::window_size()
-        .map(|(_, height)| (height - 120.0).clamp(160.0, 700.0))
+        .map(|(_, height)| (height - 48.0).max(160.0))
         .unwrap_or(600.0);
     ui::scrollable(&mut card, "vencord-plugin-details-scroll", height);
     ui::style_div(&mut card, |s| {
@@ -388,7 +400,12 @@ fn plugin_modal(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
     card = ui::push_div(card, header);
     card = text(card, "", plugin.description);
     let mut tags = ui::h_row(4.0, false)?;
-    for label in plugin.tags {
+    for label in super::plugins::metadata(plugin.name)["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.as_str())
+    {
         if let Some(mut tag) = ui::settings_text(label, 14.0, None, false) {
             ui::style_div(&mut tag, |s| {
                 s.pad_xy(12.0, 6.0);
@@ -400,31 +417,35 @@ fn plugin_modal(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
         }
     }
     card = ui::push_div(card, tags);
-    card = text(card, "Authors", plugin.authors);
-    card = text(card, "Settings", "");
+    card = ui::push_div(card, ui::settings_text("Authors", 20.0, None, true)?);
+    if let Some(avatars) = super::authors::render(plugin.name) {
+        card = ui::push_div(card, avatars);
+    }
+    card = ui::push_div(card, ui::settings_text("Settings", 20.0, None, true)?);
     if plugin.name == "PhoenixSwitcher" {
         return Some(text(card, "", "There are no settings for this plugin."));
     }
-    card = super::plugins::settings_ui(
-        card,
+    let body = ui::v_stack(20.0)?;
+    let body = super::plugins::settings_ui(
+        body,
         plugin.name,
         DETAILS.load(Ordering::Acquire),
         window,
         app,
     );
-    Some(card)
+    Some(ui::push_div(card, body))
 }
 pub(super) fn action(id: u64) {
     if id >= (1u64 << 62) {
         super::plugins::message_action(id);
         return;
     }
-    if (1000..1004).contains(&id) {
+    if (1000..1000 + super::plugins::CATALOG.len() as u64).contains(&id) {
         DETAILS.store((id - 1000) as usize, Ordering::Release);
         plugin_details();
         return;
     }
-    if (2000..2004).contains(&id) {
+    if (2000..2000 + super::plugins::CATALOG.len() as u64).contains(&id) {
         let name = super::plugins::CATALOG[(id - 2000) as usize].name;
         report(
             settings::plugin_option(name, "enabled", json!(!super::plugins::enabled(name)))
@@ -432,7 +453,7 @@ pub(super) fn action(id: u64) {
         );
         return;
     }
-    if (4000..4128).contains(&id) {
+    if (4000..4000 + super::plugins::CATALOG.len() as u64 * 32).contains(&id) {
         report(super::plugins::toggle_option(id - 4000));
         return;
     }
@@ -582,7 +603,7 @@ pub(super) fn action(id: u64) {
     report(result);
 }
 fn pick(id: u64, at: usize) -> Result<String, String> {
-    if (6000..6128).contains(&id) {
+    if (6000..6000 + super::plugins::CATALOG.len() as u64 * 32).contains(&id) {
         return super::plugins::select_option(id - 6000, at);
     }
     match id {
@@ -941,7 +962,12 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
                 left,
                 205,
                 "",
-                &["Show All", "Enabled", "Disabled", "Favorites"],
+                &[
+                    "Show All",
+                    "Show Enabled",
+                    "Show Disabled",
+                    "Show Favorites",
+                ],
                 filter,
             );
             row = ui::push_div(row, left);
@@ -961,7 +987,7 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
     }
     page = text(page, "Plugins", "");
     let tags = ["", "Utility", "Chat", "Appearance", "Servers"];
-    let matches = super::plugins::CATALOG
+    let mut matches = super::plugins::CATALOG
         .iter()
         .enumerate()
         .filter(|(_, plugin)| {
@@ -989,47 +1015,67 @@ fn plugins(mut page: ui::RawDiv, window: *mut c_void, app: *mut c_void) -> ui::R
     if matches.is_empty() {
         return text(page, "", "No plugins meet the search criteria.");
     }
-    for group in matches.chunks(2) {
-        if let Some(mut row) = ui::h_row(16.0, false) {
-            for &(index, plugin) in group {
-                if let Some(mut card) = ui::settings_card(None) {
-                    ui::half_width(&mut card);
-                    ui::style_div(&mut card, |s| s.lengths(&s.at.padding, ui::gpui_px(12.0)));
-                    if let Some(mut header) = ui::h_row(8.0, true) {
-                        if let Some(title) = ui::settings_text(plugin.name, 16.0, None, true) {
-                            header = ui::push_div(header, title);
-                        }
-                        if let Some(mut controls) = ui::h_row(8.0, false) {
-                            if let Some(info) = action_control(
-                                1000 + index as u64,
-                                "",
-                                Some(if super::plugins::definitions(plugin.name).is_empty() {
-                                    artwork::INFO_ICON
-                                } else {
-                                    artwork::GEAR
-                                }),
-                                4,
-                                None,
-                                false,
-                            ) {
-                                controls = ui::push_div(controls, info);
-                            }
-                            if let Some(toggle) = toggle_control(
-                                2000 + index as u64,
-                                super::plugins::enabled(plugin.name),
-                                false,
-                            ) {
-                                controls = ui::push_div(controls, toggle);
-                            }
-                            header = ui::push_div(header, controls);
-                        }
-                        card = ui::push_div(card, header);
-                    }
-                    card = text(card, "", plugin.description);
-                    row = ui::push_div(row, card);
-                }
+    matches.sort_by_key(|(_, plugin)| (plugin.required(), plugin.name));
+    for (category, matching) in [(false, "Plugins"), (true, "Required Plugins")] {
+        let entries = matches
+            .iter()
+            .copied()
+            .filter(|(_, plugin)| plugin.required() == category)
+            .collect::<Vec<_>>();
+        if entries.is_empty() {
+            continue;
+        }
+        if category {
+            if let Some(line) = ui::divider() {
+                page = ui::push_div(page, line);
             }
-            page = ui::push_div(page, row);
+            page = text(page, matching, "");
+        }
+        for group in entries.chunks(2) {
+            if let Some(mut row) = ui::h_row(16.0, false) {
+                for &(index, plugin) in group {
+                    if let Some(mut card) = ui::settings_card(None) {
+                        ui::half_width(&mut card);
+                        if plugin.required() {
+                            ui::style_div(&mut card, |s| s.float(s.at.opacity, 0.6));
+                        }
+                        ui::style_div(&mut card, |s| s.lengths(&s.at.padding, ui::gpui_px(12.0)));
+                        if let Some(mut header) = ui::h_row(8.0, true) {
+                            if let Some(title) = ui::settings_text(plugin.name, 16.0, None, true) {
+                                header = ui::push_div(header, title);
+                            }
+                            if let Some(mut controls) = ui::h_row(8.0, false) {
+                                if let Some(info) = action_control(
+                                    1000 + index as u64,
+                                    "",
+                                    Some(if super::plugins::definitions(plugin.name).is_empty() {
+                                        artwork::INFO_ICON
+                                    } else {
+                                        artwork::GEAR
+                                    }),
+                                    4,
+                                    None,
+                                    false,
+                                ) {
+                                    controls = ui::push_div(controls, info);
+                                }
+                                if let Some(toggle) = toggle_control(
+                                    2000 + index as u64,
+                                    super::plugins::enabled(plugin.name),
+                                    plugin.required(),
+                                ) {
+                                    controls = ui::push_div(controls, toggle);
+                                }
+                                header = ui::push_div(header, controls);
+                            }
+                            card = ui::push_div(card, header);
+                        }
+                        card = text(card, "", plugin.description);
+                        row = ui::push_div(row, card);
+                    }
+                }
+                page = ui::push_div(page, row);
+            }
         }
     }
     page

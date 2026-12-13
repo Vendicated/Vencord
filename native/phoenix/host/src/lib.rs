@@ -10,10 +10,12 @@ use std::{
 };
 
 mod artwork;
+mod authors;
 mod backup;
 mod banner;
 mod cloud;
 mod cloud_ui;
+mod core_plugins;
 mod dialogs;
 mod notifications;
 mod plugins;
