@@ -6,11 +6,3 @@
 .vc-toolbox-icon {
     color: var(--interactive-icon-default);
 }
-
-.vc-toolbox-btn[class*="selected"] .vc-toolbox-icon {
-    color: var(--interactive-icon-active);
-}
-
-.vc-toolbox-btn:hover .vc-toolbox-icon {
-    color: var(--interactive-icon-hover);
-}

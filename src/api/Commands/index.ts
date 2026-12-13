@@ -65,7 +65,6 @@ export const _handleCommand = function (cmd: VencordCommand, args: CommandArgume
         return cmd.execute(args, ctx);
 
     const handleError = (err: any) => {
-        // TODO: cancel send if cmd.inputType === BUILT_IN_TEXT
         const msg = `An Error occurred while executing command "${cmd.name}"`;
         const reason = err instanceof Error ? err.stack || err.message : String(err);
 
@@ -76,6 +75,11 @@ export const _handleCommand = function (cmd: VencordCommand, args: CommandArgume
                 username: "Vencord"
             }
         });
+
+        // Return null to cancel the send, otherwise it will send the original /command as normal message
+        if (cmd.inputType === ApplicationCommandInputType.BUILT_IN_TEXT) {
+            return null;
+        }
     };
 
     try {

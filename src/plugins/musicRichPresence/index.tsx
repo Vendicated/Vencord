@@ -17,12 +17,16 @@
 */
 
 import { definePluginSettings, migratePluginSetting, migratePluginSettings } from "@api/Settings";
-import { LinkButton } from "@components/Button";
+import { Button, LinkButton } from "@components/Button";
 import { Card } from "@components/Card";
+import { InlineCode } from "@components/CodeBlock";
+import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
+import { promptToRestart } from "@utils/promptToRestart";
+import { useAwaiter, useForceUpdater } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { Activity, ActivityAssets, ActivityButton } from "@vencord/discord-types";
 import { ActivityFlags, ActivityStatusDisplayType, ActivityType } from "@vencord/discord-types/enums";
@@ -109,7 +113,7 @@ export const settings = definePluginSettings({
     },
     apiKey: {
         displayName: "API Key",
-        description: "Last.fm API key. Not required but highly recommended to avoid rate limiting with our shared key",
+        description: "Last.fm API key. A Last.fm Pro account is required",
         type: OptionType.STRING,
     },
     username: {
@@ -232,6 +236,52 @@ export const settings = definePluginSettings({
     instanceAPIBaseUrl: { hidden() { return this.store.scrobblerBackend !== "listenbrainz-compatible"; } },
 });
 
+const hasInvalidCustomInstance = () => settings.store.scrobblerBackend === "listenbrainz-compatible" && (!settings.store.instanceAPIBaseUrl || !settings.store.instanceBaseURL);
+
+function CustomInstanceAboutComponent() {
+    const { instanceAPIBaseUrl, instanceBaseURL } = settings.store;
+
+    const [signal, forceUpdate] = useForceUpdater(true);
+
+    const [cspAllowed] = useAwaiter(async () => {
+        if (!instanceAPIBaseUrl || !instanceBaseURL) return true;
+        return await VencordNative.csp.isDomainAllowed(instanceAPIBaseUrl, ["connect-src"]) && await VencordNative.csp.isDomainAllowed(instanceBaseURL, ["connect-src"]);
+    }, { fallbackValue: true, deps: [instanceAPIBaseUrl, instanceBaseURL, signal] });
+
+    if (!instanceAPIBaseUrl || !instanceBaseURL)
+        return (
+            <Card variant="danger">
+                <Heading className={Margins.bottom8}>Invalid ListenBrainz compatible instance</Heading>
+                <Paragraph>Provide both the <b>API Base URL</b> and the <b>Instance Base URL</b> for your custom ListenBrainz instance or switch back to ListenBrainz/Last.FM</Paragraph>
+            </Card>
+        );
+
+    if (!cspAllowed)
+        return (
+            <Card variant="warning">
+                <Heading className={Margins.bottom8}>Allow Vencord to connect to ListenBrainz instance</Heading>
+                <Paragraph>To use your custom ListenBrainz instance, you must first allow Vencord to connect to it.</Paragraph>
+                <Button
+                    size="small"
+                    className={Margins.top8}
+                    variant="secondary"
+                    onClick={async () => {
+                        for (const host of [instanceAPIBaseUrl, instanceBaseURL]) {
+                            const res = await VencordNative.csp.requestAddOverride(host, ["connect-src"], "MusicRichPresence");
+                            if (!res) return;
+                        }
+                        forceUpdate();
+                        promptToRestart("relaunch");
+                    }}
+                >
+                    Allow Instance
+                </Button>
+            </Card>
+        );
+
+    return null;
+}
+
 migratePluginSettings("MusicRichPresence", "LastFMRichPresence");
 migratePluginSetting("MusicRichPresence", "showLastFmLogo", "showLogo");
 export default definePlugin({
@@ -244,17 +294,38 @@ export default definePlugin({
     settings,
 
     settingsAboutComponent() {
-        if (settings.store.scrobblerBackend !== "lastfm")
-            return null;
+        if (settings.store.scrobblerBackend === "lastfm")
+            return (
+                <Card>
+                    <Flex flexDirection="column" gap="0.5em">
+                        <Heading tag="h4">About Last.fm API keys</Heading>
+                        <Paragraph>To get an API key, you need a Last.fm Pro subscription ($5/month). If you have Pro, make an API key and enter it into the settings.</Paragraph>
+                        <Paragraph>For people without Pro, Vencord tries to scrape the data from Last.fm. This may be less reliable than using your own API key.</Paragraph>
+                    </Flex>
 
-        return (
-            <Card>
-                <Heading tag="h2">Last.FM</Heading>
-                <Heading tag="h5">How to create an API key</Heading>
-                <Paragraph>Set <strong>Application name</strong> and <strong>Application description</strong> to anything and leave the rest blank.</Paragraph>
-                <LinkButton size="small" href="https://www.last.fm/api/account/create" className={Margins.top8}>Create API Key</LinkButton>
-            </Card>
-        );
+                    <Flex flexDirection="column" gap="0.5em" className={Margins.top20}>
+                        <Heading>How to get an API key for free</Heading>
+                        <Paragraph>
+                            You can use the API key of other Last.fm apps, like Web Scrobbler, OpenScrobbler, fmbot, etc.
+                            <br />
+                            Start logging into them, then look at the URL they open. And copy the value after <InlineCode>api_key=</InlineCode>
+                        </Paragraph>
+                        <Paragraph>The API key looks something like this: <InlineCode>03552f830bf9482684402edae8553301</InlineCode> (this one isn't real)</Paragraph>
+                        <Paragraph>These apps get special treatment by Last.fm, so you don't have to worry.</Paragraph>
+                    </Flex>
+
+                    <Flex flexDirection="column" gap="0.5em" className={Margins.top20}>
+                        <Heading>How to create an API key</Heading>
+                        <Paragraph>Set <strong>Application name</strong> and <strong>Application description</strong> to anything and leave the rest blank.</Paragraph>
+                        <LinkButton size="small" href="https://www.last.fm/api/account/create">Create API Key</LinkButton>
+                    </Flex>
+                </Card>
+            );
+
+        if (settings.store.scrobblerBackend === "listenbrainz-compatible")
+            return <CustomInstanceAboutComponent />;
+
+        return null;
     },
 
     start() {
@@ -267,10 +338,10 @@ export default definePlugin({
     },
 
     async updatePresence() {
-        const { username, scrobblerBackend, instanceAPIBaseUrl, instanceBaseURL } = settings.store;
+        const { username } = settings.store;
 
         if (!username) return;
-        if (scrobblerBackend === "listenbrainz-compatible" && (!instanceAPIBaseUrl || !instanceBaseURL)) return;
+        if (hasInvalidCustomInstance()) return;
 
         setActivity(await this.getActivity());
     },
@@ -284,7 +355,6 @@ export default definePlugin({
     },
 
     async getActivity(): Promise<Activity | null> {
-
         if (settings.store.hideWithActivity) {
             if (PresenceStore.getActivities(AuthenticationStore.getId()).some(a => a.application_id !== DISCORD_APP_ID && a.type !== ActivityType.CUSTOM_STATUS)) {
                 return null;
