@@ -50,10 +50,6 @@
     border-radius: 8px;
 }
 
-.vc-rdb-review-comment [class*="avatar"] {
-    vertical-align: text-top;
-}
-
 .vc-rdb-review-comment {
     overflow-y: hidden;
     margin-top: 1px;

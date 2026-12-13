@@ -10,15 +10,16 @@ import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { classNameFactory } from "@utils/css";
-import { getGuildAcronym, openImageModal, openUserProfile } from "@utils/discord";
+import { getGuildAcronym, openImageModal } from "@utils/discord";
 import { classes } from "@utils/misc";
 import { useAwaiter } from "@utils/react";
 import { Guild, RenderModalProps, User } from "@vencord/discord-types";
-import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { FluxDispatcher, GuildChannelStore, GuildMemberStore, GuildRoleStore, IconUtils, Modal, openModal, Parser, PresenceStore, RelationshipStore, ScrollerThin, SnowflakeUtils, TabBar, Timestamp, useEffect, UserStore, UserUtils, useState, useStateFromStores } from "@webpack/common";
+import { findCssClassesLazy } from "@webpack";
+import { FluxDispatcher, GuildChannelStore, GuildMemberStore, GuildRoleStore, IconUtils, Modal, openModal, Parser, RelationshipStore, ScrollerThin, SnowflakeUtils, TabBar, Timestamp, useEffect, UserUtils, useState, useStateFromStores } from "@webpack/common";
+
+import { UserRow } from "./UserRow";
 
 const IconClasses = findCssClassesLazy("icon", "acronym", "childWrapper");
-const FriendRow = findComponentByCodeLazy("discriminatorClass:", ".isMobileOnline", "avatarSrc:");
 
 const cl = classNameFactory("vc-gp-");
 
@@ -159,16 +160,7 @@ function GuildInfoModal({ guild, modalProps }: GuildProps & { modalProps: Render
 
 
 function Owner(guildId: string, owner: User) {
-    const guildAvatar = GuildMemberStore.getMember(guildId, owner.id)?.avatar;
-    const ownerAvatarUrl =
-        guildAvatar
-            ? IconUtils.getGuildMemberAvatarURLSimple({
-                userId: owner!.id,
-                avatar: guildAvatar,
-                guildId,
-                canAnimate: true
-            })
-            : IconUtils.getUserAvatarURL(owner, true);
+    const ownerAvatarUrl = owner.getAvatarURL(guildId, undefined, true);
 
     return (
         <div className={cl("owner")}>
@@ -231,7 +223,6 @@ function IgnoredUserTab({ guild, setCount }: RelationshipProps) {
     return UserList("ignored", guild, ignoredIds, setCount);
 }
 
-
 function UserList(type: "friends" | "blocked" | "ignored", guild: Guild, ids: string[], setCount: (count: number) => void) {
     const missing = [] as string[];
     const members = [] as string[];
@@ -246,9 +237,8 @@ function UserList(type: "friends" | "blocked" | "ignored", guild: Guild, ids: st
     // Used for side effects (rerender on member request success)
     useStateFromStores(
         [GuildMemberStore],
-        () => GuildMemberStore.getMemberIds(guild.id),
-        null,
-        (old, curr) => old.length === curr.length
+        () => GuildMemberStore.getMemberIds(guild.id).length,
+        [guild.id]
     );
 
     useEffect(() => {
@@ -266,15 +256,7 @@ function UserList(type: "friends" | "blocked" | "ignored", guild: Guild, ids: st
 
     return (
         <ScrollerThin fade className={cl("scroller")}>
-            {members.map(id =>
-                <FriendRow
-                    key={id}
-                    user={UserStore.getUser(id)}
-                    status={PresenceStore.getStatus(id) || "offline"}
-                    onSelect={() => openUserProfile(id)}
-                    onContextMenu={() => { }}
-                />
-            )}
+            {members.map(id => <UserRow key={id} id={id} />)}
         </ScrollerThin>
     );
 }

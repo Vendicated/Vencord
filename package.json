@@ -1,6 +1,6 @@
 {
     "name": "vencord",
-    "version": "1.15.18",
+    "version": "1.15.22",
     "private": "true",
     "description": "The cutest Discord client mod",
     "homepage": "https://github.com/Vendicated/Vencord#readme",
@@ -31,7 +31,7 @@
         "fmt": "oxfmt \"**/*.{css,html,json,yml,yaml}\"",
         "fmt:check": "pnpm fmt --check",
         "lint:fix": "pnpm lint --fix",
-        "test": "pnpm test:ts && pnpm buildStandalone && pnpm buildWebStandalone && pnpm lint && pnpm fmt:check && pnpm generatePluginJson",
+        "test": "pnpm test:ts && pnpm buildStandalone --dev && pnpm buildWebStandalone --dev && pnpm lint && pnpm fmt:check && pnpm generatePluginJson",
         "test:ts": "tsc --noEmit",
         "bump": "./scripts/bump.sh"
     },
