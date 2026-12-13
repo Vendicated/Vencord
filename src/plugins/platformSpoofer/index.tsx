@@ -14,16 +14,160 @@ const IDENTIFY = 2;
 const logger = new Logger("PlatformSpoofer");
 
 const PLATFORMS = Object.freeze({
-    windows: { label: "Windows", browser: "Discord Client" },
-    web: { label: "Web", browser: "Discord Web" },
-    android: { label: "Android", browser: "Discord Android" },
-    ios: { label: "iOS", browser: "Discord iOS" },
-    xbox: { label: "Xbox", browser: "Discord Embedded" },
-    playstation: { label: "PlayStation", browser: "Discord Embedded" },
-    vr: { label: "VR", browser: "Discord VR" },
+    windows: {
+        label: "Windows",
+        properties: {
+            os: "Windows",
+            browser: "Discord Client",
+            device: "Desktop",
+            os_version: "10.0.19045",
+            os_arch: "x64",
+            system_locale: "en-US",
+        },
+    },
+    web: {
+        label: "Web",
+        properties: {
+            os: "Windows",
+            browser: "Discord Web",
+            device: "",
+            system_locale: "en-US",
+        },
+    },
+    android: {
+        label: "Android",
+        properties: {
+            os: "Android",
+            browser: "Discord Android",
+            device: "sdk_gphone64_x86_64",
+            client_version: "126.21 - Stable",
+            client_build_number: 126021,
+            os_version: "13",
+            os_sdk_version: "33",
+            system_locale: "en-US",
+        },
+    },
+    ios: {
+        label: "iOS",
+        properties: {
+            os: "iOS",
+            browser: "Discord iOS",
+            device: "iPhone",
+            system_locale: "en-US",
+        },
+    },
+    vr: {
+        label: "VR",
+        properties: {
+            os: "Windows",
+            browser: "Discord VR",
+            device: "Meta Quest 3",
+            system_locale: "en-US",
+        },
+    },
 });
 
 type PlatformId = keyof typeof PLATFORMS;
+
+function getSocket(): any | null {
+    const Gateway = findByProps("getSocket");
+    if (!Gateway || typeof Gateway.getSocket !== "function") return null;
+    return Gateway.getSocket() ?? null;
+}
+
+function spoofData(op: number, data: any) {
+    if (op !== IDENTIFY || !data?.properties) return data;
+
+    const platform = PLATFORMS[settings.store.platform as PlatformId] ?? PLATFORMS.windows;
+    return { ...data, properties: { ...data.properties, ...platform.properties } };
+}
+
+function wrapSend(send: Function) {
+    return function (this: any, op: number, data: any, ...args: any[]) {
+        return Reflect.apply(send, this, [op, spoofData(op, data), ...args]);
+    };
+}
+
+const patchedSends: { target: any; original: Function; }[] = [];
+const patchedProtoMethods: { target: any; name: string; original: Function; }[] = [];
+
+function patchSocket(socket: any) {
+    if (!socket || typeof socket.send !== "function" || socket.__psPatched) return;
+
+    // Prefer patching the prototype so every future socket instance is covered
+    let proto = Object.getPrototypeOf(socket);
+    while (proto && proto !== Object.prototype) {
+        if (Object.hasOwn(proto, "send")) {
+            if (!proto.__psSendPatched) {
+                patchedSends.push({ target: proto, original: proto.send });
+                proto.send = wrapSend(proto.send);
+                proto.__psSendPatched = true;
+            }
+            socket.__psPatched = true;
+            return;
+        }
+        proto = Object.getPrototypeOf(proto);
+    }
+
+    // send is an own property - patch just this instance
+    patchedSends.push({ target: socket, original: socket.send });
+    socket.send = wrapSend(socket.send);
+    socket.__psPatched = true;
+}
+
+// send is an own property set in the constructor, so a brand-new socket can
+// send its Identify before our interval re-patches it. Wrapping the identify
+// methods on the shared prototype guarantees the socket is patched first.
+function patchProto(socket: any) {
+    if (!socket) return;
+    const proto = Object.getPrototypeOf(socket);
+    if (!proto || proto === Object.prototype || proto.__psProtoPatched) return;
+
+    for (const name of ["_doIdentify", "_doFastConnectIdentify"]) {
+        const original = proto[name];
+        if (typeof original !== "function") continue;
+        patchedProtoMethods.push({ target: proto, name, original });
+        proto[name] = function (this: any, ...args: any[]) {
+            patchSocket(this);
+            return Reflect.apply(original, this, args);
+        };
+    }
+    proto.__psProtoPatched = true;
+}
+
+function patchAll() {
+    const socket = getSocket();
+    if (!socket) return;
+    patchSocket(socket);
+    patchProto(socket);
+}
+
+// Clearing sessionId makes the next connect take the Identify path instead of
+// Resume, so the spoofed properties are sent again.
+function forceReidentify() {
+    const socket = getSocket();
+    if (!socket) return;
+
+    socket.sessionId = null;
+    socket.seq = 0;
+    try {
+        socket.webSocket?.close();
+    } catch (e) {
+        logger.error("Failed to reconnect gateway:", e);
+    }
+}
+
+function unpatchAll() {
+    for (const { target, original } of patchedSends.splice(0)) {
+        target.send = original;
+        delete target.__psSendPatched;
+        delete target.__psPatched;
+    }
+    for (const { target, name, original } of patchedProtoMethods.splice(0)) {
+        target[name] = original;
+        delete target.__psProtoPatched;
+    }
+}
 
 const settings = definePluginSettings({
     platform: {
@@ -35,80 +179,33 @@ const settings = definePluginSettings({
             { label: "Web", value: "web" },
             { label: "Android", value: "android" },
             { label: "iOS", value: "ios" },
-            { label: "Xbox", value: "xbox" },
-            { label: "PlayStation", value: "playstation" },
             { label: "VR", value: "vr" },
         ],
-        onChange: () => reconnect(),
+        onChange: () => forceReidentify(),
     },
 });
 
-let socket: any = null;
-let originalSend: Function | null = null;
-
-function getSocket(): any | null {
-    const Gateway = findByProps("getSocket");
-    if (!Gateway || typeof Gateway.getSocket !== "function") return null;
-    return Gateway.getSocket() ?? null;
-}
-
-const patchedSendImpl = function (this: any, op: number, data: any, ...args: any[]) {
-    if (op === IDENTIFY && data?.properties) {
-        const { browser } = PLATFORMS[settings.store.platform as PlatformId];
-
-        if (data.properties.browser !== browser) {
-            data = { ...data, properties: { ...data.properties, browser } };
-        }
-    }
-
-    return Reflect.apply(originalSend!, this, [op, data, ...args]);
-};
-
-function reconnect() {
-    const current = getSocket();
-    if (!current) return false;
-
-    current.sessionId = null;
-    current.seq = 0;
-
-    const ws = current.webSocket;
-    if (ws && ws.readyState < WebSocket.CLOSING) {
-        ws.close(1000);
-        return true;
-    }
-
-    return false;
-}
-
-function unpatchSocket() {
-    if (socket && socket.send !== originalSend) {
-        socket.send = originalSend;
-    }
-    socket = null;
-    originalSend = null;
-}
-
-let started = false;
+let patchTimer: ReturnType<typeof setInterval> | null = null;
 
 function init() {
-    socket = getSocket();
-    if (!socket || typeof socket.send !== "function") {
-        logger.warn("Gateway socket not found yet, retrying in 3s...");
-        setTimeout(() => {
-            if (started) init();
-        }, 3000);
-        return;
+    patchAll();
+
+    const socket = getSocket();
+    // The fast-connect Identify is sent before plugins start, so force one
+    // fresh Identify now that send is patched.
+    if (socket && !socket.__psReidentified && socket.sessionId) {
+        socket.__psReidentified = true;
+        forceReidentify();
     }
 
-    if (socket.send === patchedSendImpl) {
-        reconnect();
-        return;
+    const Gateway = findByProps("getSocket");
+    try {
+        Gateway?.addChangeListener?.(() => patchAll());
+    } catch { }
+
+    if (!patchTimer) {
+        patchTimer = setInterval(patchAll, 500);
     }
-
-    originalSend = socket.send;
-    socket.send = patchedSendImpl;
-
-    logger.info(`Loaded. Spoofing as ${PLATFORMS[settings.store.platform as PlatformId].label}.`);
 }
 
 export default definePlugin({
@@ -120,14 +217,23 @@ export default definePlugin({
     patches: [],
 
     start() {
-        started = true;
         init();
     },
 
     stop() {
-        started = false;
-        unpatchSocket();
-        reconnect();
+        if (patchTimer) {
+            clearInterval(patchTimer);
+            patchTimer = null;
+        }
+        unpatchAll();
+
+        const socket = getSocket();
+        if (socket) {
+            delete socket.__psReidentified;
+            delete socket.__psPatched;
+        }
+        // Restore the real platform with a fresh Identify
+        forceReidentify();
         logger.info("Unloaded.");
     },
 });
