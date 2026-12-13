@@ -6,12 +6,14 @@
 
 import { isPluginEnabled } from "@api/PluginManager";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { Paragraph } from "@components/Paragraph";
 import ShowHiddenChannelsPlugin from "@plugins/showHiddenChannels";
 import { classNameFactory } from "@utils/css";
 import { classes } from "@utils/misc";
+import { areArraysTheSame, areStatesTheSame } from "@utils/react";
 import { Channel } from "@vencord/discord-types";
 import { findByPropsLazy, findCssClassesLazy } from "@webpack";
-import { ChannelRouter, ChannelStore, Parser, PermissionsBits, PermissionStore, React, showToast, Text, Toasts, Tooltip, useMemo, UserStore, UserSummaryItem, useStateFromStores, VoiceStateStore } from "@webpack/common";
+import { ChannelRouter, ChannelStore, Parser, PermissionsBits, PermissionStore, React, showToast, Tooltip, UserStore, UserSummaryItem, useStateFromStores, VoiceStateStore } from "@webpack/common";
 import { PropsWithChildren } from "react";
 
 const cl = classNameFactory("vc-uvs-");
@@ -88,18 +90,29 @@ interface VoiceChannelTooltipProps {
 }
 
 function VoiceChannelTooltip({ channel, isLocked }: VoiceChannelTooltipProps) {
-    const voiceStates = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStatesForChannel(channel.id));
-
-    const users = useMemo(
-        () => Object.values(voiceStates).map(voiceState => UserStore.getUser(voiceState.userId)).filter(user => user != null),
-        [voiceStates]
+    const users = useStateFromStores(
+        [VoiceStateStore, UserStore],
+        () => Object.values(VoiceStateStore.getVoiceStatesForChannel(channel.id))
+            .map(voiceState => UserStore.getUser(voiceState.userId))
+            .filter(user => user != null),
+        [channel.id],
+        areArraysTheSame
     );
 
     const Icon = isLocked ? LockedSpeakerIcon : SpeakerIcon;
+
+    const isHidden = channel.guild_id != null && !PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel);
+
+    let heading = "In Voice Chat";
+    if (isHidden) {
+        const typeName = channel.isGuildStageVoice() ? "stage" : "voice";
+        heading = `In a hidden ${typeName} channel`;
+    }
+
     return (
         <>
-            <Text variant="text-sm/bold">In Voice Chat</Text>
-            <Text variant="text-sm/bold">{Parser.parse(`<#${channel.id}>`)}</Text>
+            <Paragraph weight="bold">{heading}</Paragraph>
+            <Paragraph weight="bold">{Parser.parse(`<#${channel.id}>`)}</Paragraph>
             <div className={cl("vc-members")}>
                 <Icon size={18} />
                 <UserSummaryItem
@@ -124,15 +137,19 @@ export interface VoiceChannelIndicatorProps {
 const clickTimers = new Map<string, any>();
 
 export const VoiceChannelIndicator = ErrorBoundary.wrap(({ userId, isProfile, isMessage, isActionButton, shouldHighlight }: VoiceChannelIndicatorProps) => {
-    const channelId = useStateFromStores([VoiceStateStore], () => VoiceStateStore.getVoiceStateForUser(userId)?.channelId);
-
-    const { isMuted, isDeaf } = useStateFromStores([VoiceStateStore], () => {
-        const voiceState = VoiceStateStore.getVoiceStateForUser(userId);
-        return {
-            isMuted: voiceState?.mute || voiceState?.selfMute || false,
-            isDeaf: voiceState?.deaf || voiceState?.selfDeaf || false
-        };
-    });
+    const { channelId, isMuted, isDeaf } = useStateFromStores(
+        [VoiceStateStore],
+        () => {
+            const voiceState = VoiceStateStore.getVoiceStateForUser(userId);
+            return {
+                channelId: voiceState?.channelId,
+                isMuted: voiceState?.mute || voiceState?.selfMute || false,
+                isDeaf: voiceState?.deaf || voiceState?.selfDeaf || false
+            };
+        },
+        [userId],
+        areStatesTheSame
+    );
 
     const channel = channelId == null ? undefined : ChannelStore.getChannel(channelId);
     if (channel == null) return null;
@@ -153,7 +170,7 @@ export const VoiceChannelIndicator = ErrorBoundary.wrap(({ userId, isProfile, is
 
         if (e.detail > 1) {
             if (!isDM && !PermissionStore.can(PermissionsBits.CONNECT, channel)) {
-                showToast("You cannot join the user's Voice Channel", Toasts.Type.FAILURE);
+                showToast({ text: "You cannot join the user's Voice Channel", variant: "critical" });
                 return;
             }
 

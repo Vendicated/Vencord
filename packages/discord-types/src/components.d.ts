@@ -1,40 +1,5 @@
 import { Moment } from "moment";
-import type { ComponentClass, ComponentPropsWithRef, ComponentType, CSSProperties, FunctionComponent, HtmlHTMLAttributes, HTMLProps, JSX, KeyboardEvent, MouseEvent, PointerEvent, PropsWithChildren, ReactNode, Ref, RefObject } from "react";
-
-
-// #region Old compability
-
-export type HeadingTag = `h${1 | 2 | 3 | 4 | 5 | 6}`;
-export type Margins = Record<"marginTop16" | "marginTop8" | "marginBottom8" | "marginTop20" | "marginBottom20", string>;
-
-// copy(find(m => Array.isArray(m) && m.includes("heading-sm/normal")).map(JSON.stringify).join("|"))
-export type TextVariant = "heading-sm/normal" | "heading-sm/medium" | "heading-sm/semibold" | "heading-sm/bold" | "heading-sm/extrabold" | "heading-md/normal" | "heading-md/medium" | "heading-md/semibold" | "heading-md/bold" | "heading-md/extrabold" | "heading-lg/normal" | "heading-lg/medium" | "heading-lg/semibold" | "heading-lg/bold" | "heading-lg/extrabold" | "heading-xl/normal" | "heading-xl/medium" | "heading-xl/semibold" | "heading-xl/bold" | "heading-xl/extrabold" | "heading-xxl/normal" | "heading-xxl/medium" | "heading-xxl/semibold" | "heading-xxl/bold" | "heading-xxl/extrabold" | "text-xxs/normal" | "text-xxs/medium" | "text-xxs/semibold" | "text-xxs/bold" | "text-xs/normal" | "text-xs/medium" | "text-xs/semibold" | "text-xs/bold" | "text-sm/normal" | "text-sm/medium" | "text-sm/semibold" | "text-sm/bold" | "text-md/normal" | "text-md/medium" | "text-md/semibold" | "text-md/bold" | "text-lg/normal" | "text-lg/medium" | "text-lg/semibold" | "text-lg/bold";
-
-export type TextProps = PropsWithChildren<HtmlHTMLAttributes<HTMLDivElement> & {
-    variant?: TextVariant;
-    tag?: "div" | "span" | "p" | "strong" | HeadingTag;
-}>;
-
-export type Text = ComponentType<TextProps>;
-
-export interface ButtonProps extends PropsWithChildren<Omit<HTMLProps<HTMLButtonElement>, "size">> {
-    /** Button.Looks.FILLED */
-    look?: string;
-    /** Button.Colors.BRAND */
-    color?: string;
-    /** Button.Sizes.MEDIUM */
-    size?: string;
-
-    className?: string;
-}
-
-export type Button = ComponentType<ButtonProps> & {
-    Colors: Record<"BRAND" | "RED" | "GREEN" | "PRIMARY" | "LINK" | "WHITE" | "TRANSPARENT" | "CUSTOM", string>;
-    Looks: Record<"FILLED" | "LINK", string>;
-    Sizes: Record<"NONE" | "SMALL" | "MEDIUM" | "LARGE" | "XLARGE" | "MIN", string>;
-};
-
-// #endregion
+import type { ComponentClass, ComponentPropsWithoutRef, ComponentPropsWithRef, ComponentType, CSSProperties, FunctionComponent, HtmlHTMLAttributes, HTMLProps, JSX, KeyboardEvent, MouseEvent, PointerEvent, PropsWithChildren, ReactNode, Ref, RefObject } from "react";
 
 export interface TooltipChildrenProps {
     onClick(): void;
@@ -72,28 +37,6 @@ export type Tooltip = ComponentType<TooltipProps> & {
 };
 
 export type TooltipPositions = Record<"BOTTOM" | "CENTER" | "LEFT" | "RIGHT" | "TOP" | "WINDOW_CENTER", string>;
-
-export type TooltipContainer = ComponentType<PropsWithChildren<{
-    text: ReactNode;
-    element?: "div" | "span";
-    "aria-label"?: string | false;
-
-    delay?: number;
-    /** Tooltip.Colors.BLACK */
-    color?: string;
-    /** TooltipPositions.TOP */
-    position?: PopoutPosition;
-    spacing?: number;
-
-    className?: string;
-    tooltipClassName?: string | null;
-    tooltipContentClassName?: string | null;
-
-    allowOverflow?: boolean;
-    forceOpen?: boolean;
-    hideOnClick?: boolean;
-    disableTooltipPointerEvents?: boolean;
-}>>;
 
 export type Card = ComponentType<PropsWithChildren<HTMLProps<HTMLDivElement> & {
     editable?: boolean;
@@ -166,33 +109,34 @@ export type Timestamp = ComponentType<PropsWithChildren<{
     isVisibleOnlyOnHover?: boolean;
 }>>;
 
-export type TextInput = ComponentType<PropsWithChildren<{
-    name?: string;
-    onChange?(value: string, name?: string): void;
-    placeholder?: string;
-    editable?: boolean;
-    /** defaults to 999. Pass null to disable this default */
-    maxLength?: number | null;
+interface TextFieldProps {
+    label?: ReactNode;
+    hideLabel?: boolean;
+    description?: ReactNode;
+    helperText?: ReactNode;
     error?: string;
+    defaultDirty?: boolean;
+    showCharacterCount?: boolean;
+}
 
-    inputClassName?: string;
-    inputPrefix?: string;
+export type TextInput = ComponentType<Omit<ComponentPropsWithoutRef<"input">, "onChange" | "size" | "maxLength"> & TextFieldProps & {
+    onChange?(value: string, name: string): void;
     inputRef?: Ref<HTMLInputElement>;
-    prefixElement?: ReactNode;
+    maxLength?: number | null;
+    editable?: boolean;
+    size?: "sm" | "md";
+    fullWidth?: boolean;
+    clearable?: boolean | { show: boolean; };
+    revealable?: boolean;
+    focusProps?: Record<string, unknown>;
+}>;
 
-    focusProps?: any;
-
-    /** TextInput.Sizes.DEFAULT */
-    size?: string;
-} & Omit<HTMLProps<HTMLInputElement>, "onChange" | "maxLength">>> & {
-    Sizes: Record<"DEFAULT" | "MINI", string>;
-};
-
-// FIXME: this is wrong, it's not actually just HTMLTextAreaElement
-export type TextArea = ComponentType<Omit<HTMLProps<HTMLTextAreaElement>, "onChange"> & {
-    onChange(v: string): void;
+export type TextArea = ComponentType<Omit<ComponentPropsWithoutRef<"textarea">, "onChange"> & TextFieldProps & {
+    onChange?(value: string): void;
     inputRef?: Ref<HTMLTextAreaElement>;
     autosize?: boolean;
+    maxRows?: number;
+    showRemainingCharacterCount?: boolean;
 }>;
 
 export interface SelectOption {
@@ -496,6 +440,7 @@ export type ListScrollerThin = ComponentType<ScrollerBaseProps & {
 
 export type Clickable = <T extends "a" | "div" | "span" | "li" = "div">(props: PropsWithChildren<ComponentPropsWithRef<T>> & {
     tag?: T;
+    innerRef?: Ref<HTMLElement>;
 }) => ReactNode;
 
 export type Avatar = ComponentType<PropsWithChildren<{
