@@ -395,6 +395,9 @@ fn wait_for_restart(pid: u32, expected: &std::path::Path, timeout: u32) -> Resul
         return Err(error.to_string());
     }
     let process = Handle(process);
+    if unsafe { WaitForSingleObject(process.0, 0) } == 0 {
+        return Ok(());
+    }
     let mut path = vec![0u16; 32768];
     let mut len = path.len() as u32;
     if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) } == 0 {
