@@ -1,13 +1,12 @@
-import { ApplicationStreamFPS, ApplicationStreamPresets, ApplicationStreamResolutions } from "../../enums";
 import { FluxStore } from "..";
 
 export interface ApplicationStreamingSettings {
     /** 1 video, 2 documents, 3 custom, 4 auto. */
-    preset: ApplicationStreamPresets;
+    preset: number;
     /** stream height in pixels. 0 is the source resolution. */
-    resolution: ApplicationStreamResolutions;
+    resolution: number;
     /** frame rate in fps. */
-    fps: ApplicationStreamFPS;
+    fps: number;
     /** whether the stream includes audio. */
     soundshareEnabled: boolean;
 }
