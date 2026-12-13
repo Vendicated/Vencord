@@ -140,6 +140,7 @@ const TypedArray = Object.getPrototypeOf(Int8Array);
 const PROXY_CHECK = "is this a proxy that returns values for any key?";
 function shouldIgnoreValue(value: any) {
     if (value == null) return true;
+    if (typeof value !== "object" && typeof value !== "function") return false;
     if (value === window) return true;
     if (value === document || value === document.documentElement) return true;
     if (value[Symbol.toStringTag] === "DOMTokenList" || value[Symbol.toStringTag] === "IntlMessagesProxy") return true;
