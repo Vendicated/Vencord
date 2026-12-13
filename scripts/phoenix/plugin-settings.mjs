@@ -8,6 +8,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+
 import ts from "typescript";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -46,7 +47,7 @@ for (const [name, path, dependencies] of [
         throw new Error(`Cannot find original settings for ${name}`);
     const code =
         dependencies
-            .map((key) => {
+            .map(key => {
                 if (!declarations.has(key))
                     throw new Error(`Missing ${name} setting dependency: ${key}`);
                 return `const ${key} = ${declarations.get(key).getText(ast)};`;
@@ -68,7 +69,7 @@ for (const [name, path, dependencies] of [
             setting.displayName ??
             key
                 .split(/(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])/)
-                .map((word) =>
+                .map(word =>
                     /^[A-Z]{2,}$/.test(word)
                         ? word
                         : word[0].toUpperCase() + word.slice(1).toLowerCase(),
