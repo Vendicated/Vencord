@@ -6,8 +6,8 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { TextButton } from "@components/Button";
+import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
-import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
 import { OptionType } from "@utils/types";
 import { SettingsRouter } from "@webpack/common";

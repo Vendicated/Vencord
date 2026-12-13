@@ -16,15 +16,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import "./styles.css";
+
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
+import { classNameFactory } from "@utils/css";
 import { useTimer } from "@utils/react";
 import { formatDuration } from "@utils/text";
 import definePlugin, { OptionType } from "@utils/types";
-import { React } from "@webpack/common";
+import type { Channel, User } from "@vencord/discord-types";
+import { useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 import alignedChatInputFix from "./alignedChatInputFix.css?managed";
+
+const cl = classNameFactory("vc-callTimer-");
 
 const settings = definePluginSettings({
     format: {
@@ -41,10 +48,29 @@ const settings = definePluginSettings({
                 value: "human"
             }
         ] as const
+    },
+    showInHoverCard: {
+        type: OptionType.BOOLEAN,
+        description: "Show how long a user has been connected when hovering over them in a voice channel",
+        default: true,
+        restartNeeded: true
     }
 });
 
+function useConnectedAt(channelId: string, userId?: string) {
+    const connectedAt = useStateFromStores(
+        [VoiceStateStore],
+        () => VoiceStateStore.getVoiceStateForChannel(channelId, userId)?.connectedAt,
+        [channelId, userId]
+    );
+    return connectedAt ? connectedAt * 1000 : null;
+}
 
+function ElapsedTime({ channelId, connectedAt }: { channelId: string; connectedAt: number | null; }) {
+    const time = useTimer({ deps: [channelId] });
+    const elapsed = connectedAt === null ? time : Math.max(0, Date.now() - connectedAt);
+    return formatDuration(elapsed, settings.store.format === "human");
+}
 
 export default definePlugin({
     name: "CallTimer",
@@ -65,15 +91,46 @@ export default definePlugin({
                 replace: "$1[$2,$self.renderTimer({ channelId: this?.props?.channel?.id })]"
             }
         },
+        // Show timer in VC member hover card
+        {
+            find: '"VoiceUserActivities"',
+            predicate: () => settings.store.showInHoverCard,
+            replacement: [
+                {
+                    // Show the hover card even when the user has no activities.
+                    // if (useEffect(...), !hasHoverActions) return null; return React.createElement(HoverCard)
+                    match: /!\i(?=\)return null;.{0,200}?stream:\i,streamActivity:)/,
+                    replace: "false"
+                },
+                // Insert the hover timer into the children array of the hover card.
+                {
+                    match: /children:\[(?=.{0,50}?{stream:\i,streamActivity:)/,
+                    replace: "$&$self.renderHoverTimer(arguments[0]),"
+                }
+            ]
+        }
     ],
 
-    renderTimer: ErrorBoundary.wrap(({ channelId }: { channelId: string; }) => {
-        const time = useTimer({ deps: [channelId] });
+    renderHoverTimer: ErrorBoundary.wrap(({ channel, user }: { channel: Channel; user: User; }) => {
+        const connectedAt = useConnectedAt(channel.id, user.id);
+        if (connectedAt === null) {
+            return null;
+        }
 
         return (
-            <p style={{ margin: 0, fontFamily: "var(--font-code)" }}>
-                {formatDuration(time, settings.store.format === "human")}
-            </p>
+            <Paragraph className={cl("timer")}>
+                In voice for <ElapsedTime channelId={channel.id} connectedAt={connectedAt} />
+            </Paragraph>
+        );
+    }, { noop: true }),
+
+    renderTimer: ErrorBoundary.wrap(({ channelId }: { channelId: string; }) => {
+        const connectedAt = useConnectedAt(channelId);
+
+        return (
+            <Paragraph className={cl("timer")}>
+                <ElapsedTime channelId={channelId} connectedAt={connectedAt} />
+            </Paragraph>
         );
     }, { noop: true }),
 });

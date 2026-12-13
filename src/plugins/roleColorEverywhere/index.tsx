@@ -17,6 +17,7 @@
 */
 
 import { definePluginSettings } from "@api/Settings";
+import { getNameColor } from "@plugins/editUsers/data";
 import { Devs } from "@utils/constants";
 import { hasGuildFeature } from "@utils/discord";
 import { Logger } from "@utils/Logger";
@@ -43,7 +44,7 @@ function makeColorStyle(guildId: string, { colorString, colorStrings }: Pick<Gui
 
     return {
         color: primaryColor,
-        background: `linear-gradient(to right,${colors})`,
+        backgroundImage: `linear-gradient(to right,${colors})`,
         backgroundClip: "text",
         backgroundSize: "100px auto",
         WebkitTextFillColor: "transparent"
@@ -122,7 +123,7 @@ export default definePlugin({
             find: '"text":"locked"',
             replacement: [
                 {
-                    match: /(?<=let\{id:(\i),guildId:\i,channelId:(\i)\}.{0,300}?popoutProps:)\i(?=\})/,
+                    match: /(?<=let\{id:(\i),guildId:\i,channelId:(\i)\}.{0,500}?popoutProps:)\i(?=[},])/,
                     replace: "{...$&,color:$self.getColorInt($1,$2),roleColors:$self.getRoleColors($1,$2)}"
                 }
             ],
@@ -196,7 +197,15 @@ export default definePlugin({
             if (guildId == null) return null;
 
             const member = GuildMemberStore.getMember(guildId, userId);
-            return member && { guildId, member };
+            if (!member) {
+                return null;
+            }
+
+            const color = getNameColor(userId, member.colorString || member.colorStrings?.primaryColor);
+            return {
+                guildId,
+                member: color ? { ...member, colorString: color, colorStrings: null } : member
+            };
         } catch (e) {
             logger.error("Failed to get member", e);
         }
@@ -239,8 +248,9 @@ export default definePlugin({
             // Do not apply role color if the send fails, otherwise it becomes indistinguishable
             if (message.state === "SEND_FAILED") return;
 
-            if (author.colorString != null && messageSaturation !== 0) {
-                const value = `color-mix(in oklab, ${author.colorString} ${messageSaturation}%, var({DEFAULT}))`;
+            const color = getNameColor(message.author?.id, author.colorString) ?? author.colorString;
+            if (color != null && messageSaturation !== 0) {
+                const value = `color-mix(in oklab, ${color} ${messageSaturation}%, var({DEFAULT}))`;
 
                 return {
                     color: value.replace("{DEFAULT}", "--text-default"),

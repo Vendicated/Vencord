@@ -30,15 +30,11 @@
     background: transparent;
     margin-right: 8px;
     color: var(--icon-muted);
-    transition: background-color .2s ease;
+    transition: background-color 0.2s ease;
 
     &:hover {
-        color: var(--interactive-icon-hover)
+        color: var(--interactive-icon-hover);
     }
-}
-
-.vc-plugins-settings-button:hover {
-    color: var(--interactive-icon-hover);
 }
 
 .vc-plugins-filter-controls {
@@ -47,10 +43,6 @@
     gap: 10px;
     grid-template-columns: 1fr 1fr;
     align-items: center;
-}
-
-.vc-plugins-filter-control {
-    height: 40px;
 }
 
 .vc-addon-badge {
@@ -63,10 +55,6 @@
     line-height: 16px;
     color: var(--white-500);
     text-align: center;
-}
-
-.vc-plugins-dep-name {
-    margin: 0 auto;
 }
 
 .vc-plugins-info-card {

@@ -19,16 +19,21 @@
 import "./style.css";
 
 import { definePluginSettings } from "@api/Settings";
+import { Card } from "@components/Card";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { Flex } from "@components/Flex";
+import { Heading } from "@components/Heading";
+import { Link } from "@components/Link";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import type { Channel, Role } from "@vencord/discord-types";
+import type { Channel } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { ChannelStore, PermissionsBits, PermissionStore, Tooltip } from "@webpack/common";
+import { ChannelStore, PermissionsBits, PermissionStore, SelectedChannelStore, Tooltip, VoiceStateStore } from "@webpack/common";
 
-import HiddenChannelLockScreen, { setChannelBeginHeader } from "./components/HiddenChannelLockScreen";
+import { HiddenChannelLockScreen } from "./components/HiddenChannelLockScreen";
 
 export const cl = classNameFactory("vc-shc-");
 
@@ -39,13 +44,21 @@ const enum ShowMode {
     HiddenIconWithMutedStyle
 }
 
-const CONNECT = 1n << 20n;
+const enum ChannelFilter {
+    All,
+    VoiceChannels,
+    VoiceChannelsWithUsers
+}
 
 export const settings = definePluginSettings({
-    hideUnreads: {
-        description: "Hide Unreads",
-        type: OptionType.BOOLEAN,
-        default: true,
+    channelFilter: {
+        description: "Which hidden channels to show. Other hidden channels only show their name and topic if Discord didn't hide them, but in voice channels you can still see who's connected.",
+        type: OptionType.SELECT,
+        options: [
+            { label: "All hidden channels", value: ChannelFilter.All, default: true },
+            { label: "Only voice and stage channels", value: ChannelFilter.VoiceChannels },
+            { label: "Only voice and stage channels with users connected", value: ChannelFilter.VoiceChannelsWithUsers },
+        ],
         restartNeeded: true
     },
     showMode: {
@@ -56,49 +69,94 @@ export const settings = definePluginSettings({
             { label: "Muted style with hidden eye icon on the right", value: ShowMode.HiddenIconWithMutedStyle },
         ],
         restartNeeded: true
-    },
-    defaultAllowedUsersAndRolesDropdownState: {
-        description: "Whether the allowed users and roles dropdown on hidden channels should be open by default",
-        type: OptionType.BOOLEAN,
-        default: true
     }
 });
 
-function isUncategorized(objChannel: { channel: Channel; comparator: number; }) {
-    return objChannel.channel.id === "null" && objChannel.channel.name === "Uncategorized" && objChannel.comparator === -1;
+interface GuildChannelEntry {
+    channel: Channel;
+    comparator: number;
+}
+
+type GuildChannelGroups = Record<string | number, GuildChannelEntry[] | string | number>;
+
+// Discord adds a fake "Uncategorized" category entry for channels without a parent
+function isUncategorizedPlaceholder(entry: GuildChannelEntry) {
+    return entry.channel.id === "null" && entry.channel.name === "Uncategorized" && entry.comparator === -1;
+}
+
+type ChannelTarget = Channel | { channelId: string | null | undefined; } | null | undefined;
+
+const StaticRouteChannelIds = new Set(["browse", "customize", "guide"]);
+
+function resolveChannel(target: ChannelTarget) {
+    if (target == null || !("channelId" in target)) {
+        return target;
+    }
+
+    if (target.channelId == null) {
+        return undefined;
+    }
+
+    return ChannelStore.getChannel(target.channelId);
+}
+
+function hasConnectedUsers(channel: Channel) {
+    const voiceStates = VoiceStateStore.getVoiceStatesForChannel(channel.id);
+    return voiceStates != null && Object.keys(voiceStates).length > 0;
+}
+
+function matchesChannelFilter(channel: Channel) {
+    switch (settings.store.channelFilter) {
+        case ChannelFilter.VoiceChannels:
+            return channel.isGuildVocal();
+        case ChannelFilter.VoiceChannelsWithUsers:
+            return channel.isGuildVocal() && hasConnectedUsers(channel);
+        default:
+            return true;
+    }
 }
 
 export default definePlugin({
     name: "ShowHiddenChannels",
-    description: "Show channels that you do not have access to view.",
+    description: "Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings.",
     tags: ["Servers", "Utility"],
     authors: [Devs.BigDuck, Devs.AverageReactEnjoyer, Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.Rini],
     settings,
 
+    settingsAboutComponent() {
+        return (
+            <Card variant="danger">
+                <Flex flexDirection="column" gap="0.5em">
+                    <Heading tag="h3">Limited Functionality</Heading>
+                    <Paragraph>
+                        Discord patched most of this plugin's functionality (<Link href="https://docs.discord.com/developers/change-log#channel-obfuscation-for-users-and-bots">read their announcement</Link>).
+                        Hidden channels now show up as "No Access" instead, and seeing things like the name, topic, or people with access is no longer possible.
+                    </Paragraph>
+                    <Paragraph>
+                        There is nothing we can do to fix this. However, you can still know that channels exist and see who's connected to private voice channels.
+                    </Paragraph>
+                </Flex>
+            </Card>
+        );
+    },
+
     patches: [
         {
             // RenderLevel defines if a channel is hidden, collapsed in category, visible, etc
+            // Render hidden channels like normal ones by replacing the permission checks that hide them
             find: '"placeholder-channel-id"',
             replacement: [
-                // Remove the special logic for channels we don't have access to
                 {
-                    match: /if\(!\i\.\i\.can\(\i\.\i\.VIEW_CHANNEL.+?{if\(this\.id===\i\).+?threadIds:\[\]}}/,
-                    replace: ""
+                    match: /(?<=if\(!)\i\.\i\.can\(\i\.\i\.VIEW_CHANNEL,this\.record\)(?=\){if\(this\.id===)/,
+                    replace: "$self.canShowInChannelList(this?.record)"
                 },
-                // Do not check for unreads when selecting the render level if the channel is hidden
                 {
-                    match: /(?<=&&)(?=!\i\.\i\.hasUnread\(this\.record\.id\))/,
-                    replace: "$self.isHiddenChannel(this.record)||"
+                    match: /(?<=return )\i\.\i\.can\(\i\.\i\.VIEW_CHANNEL,this\.record\)(?=\?{renderLevel:)/,
+                    replace: "$self.canShowInChannelList(this?.record)"
                 },
-                // Make channels we dont have access to be the same level as normal ones
                 {
-                    match: /(this\.record\)\?{renderLevel:(.+?),threadIds.+?renderLevel:).+?(?=,threadIds)/g,
-                    replace: (_, rest, defaultRenderLevel) => `${rest}${defaultRenderLevel}`
-                },
-                // Remove permission checking for getRenderLevel function
-                {
-                    match: /(getRenderLevel\(\i\){.+?return)!\i\.\i\.can\(\i\.\i\.VIEW_CHANNEL,this\.record\)\|\|/,
-                    replace: (_, rest) => `${rest} `
+                    match: /(getRenderLevel\(\i\){.{0,50}?return!)\i\.\i\.can\(\i\.\i\.VIEW_CHANNEL,this\.record\)/,
+                    replace: "$1$self.canShowInChannelList(this?.record)"
                 }
             ]
         },
@@ -122,10 +180,10 @@ export default definePlugin({
                 }
             ]
         },
-        // Prevent Discord from trying to connect to hidden stage channels
         {
             find: ".AUDIENCE),{isSubscriptionGated",
             replacement: {
+                // Prevent Discord from trying to connect to hidden stage channels
                 match: /(\i)\.isRoleSubscriptionTemplatePreviewChannel\(\)/,
                 replace: (m, channel) => `${m}||$self.isHiddenChannel(${channel})`
             }
@@ -145,10 +203,9 @@ export default definePlugin({
         },
         {
             find: "VoiceChannel.renderPopout: There must always be something to render",
-            all: true,
-            // Render null instead of the buttons if the channel is hidden
             replacement: {
-                match: /(?<=renderOpenChatButton(?:",|=)\(\)=>{)/,
+                // Render null instead of the open chat button if the channel is hidden
+                match: /(?<=renderOpenChatButton=\(\)=>{)/g, // Global because both voice and stage channel items declare it
                 replace: "if($self.isHiddenChannel(this?.props?.channel))return null;"
             }
         },
@@ -183,245 +240,100 @@ export default definePlugin({
             ]
         },
         {
-            find: "UNREAD_IMPORTANT:",
+            // Hide the unreads box for hidden channels. The new and old versions of it are in the same module
+            find: '"ChannelListUnreadsStore"',
             replacement: [
                 {
-                    // Make muted channels also appear as unread if hide unreads is false, using the HiddenIconWithMutedStyle and the channel is hidden
-                    predicate: () => settings.store.hideUnreads === false && settings.store.showMode === ShowMode.HiddenIconWithMutedStyle,
-                    match: /(?<=\.LOCKED;if\()(?<={channel:(\i).+?)/,
-                    replace: (_, channel) => `!$self.isHiddenChannel(${channel})&&`
+                    // Make the state of both versions not include hidden channels
+                    match: /(?<=\.id\)\))(?=&&\(0,\i\.\i\)\((\i)\))/g,
+                    replace: (_, channel) => `&&!$self.isHiddenChannel(${channel})`
                 },
                 {
-                    // Hide unreads
-                    predicate: () => settings.store.hideUnreads === true,
-                    match: /Children\.count.+?;(?=return\(0,\i\.jsxs?\)\(\i\.\i,{focusTarget:)(?<={channel:(\i),name:\i,.+?unread:(\i).+?)/,
-                    replace: (m, channel, unread) => `${m}${unread}=$self.isHiddenChannel(${channel})?false:${unread};`
+                    // Make the old version not visible for hidden channels
+                    match: /(?<=!0\))(?=&&\(0,\i\.\i\)\((\i\.record)\))/,
+                    replace: (_, channel) => `&&!$self.isHiddenChannel(${channel})`
                 }
             ]
         },
         {
-            // Hide the new version of unreads box for hidden channels
-            find: '"ChannelListUnreadsStore"',
-            replacement: {
-                match: /(?<=\.id\)\))(?=&&\(0,\i\.\i\)\((\i)\))/,
-                replace: (_, channel) => `&&!$self.isHiddenChannel(${channel})`
-            }
-        },
-        {
-            // Make the old version of unreads box not visible for hidden channels
-            find: "renderBottomUnread(){",
-            replacement: {
-                match: /(?<=!0\))(?=&&\(0,\i\.\i\)\((\i\.record)\))/,
-                replace: "&&!$self.isHiddenChannel($1)"
-            }
-        },
-        {
-            // Make the state of the old version of unreads box not include hidden channels
-            find: "GUILD_EVENT)}),[",
-            replacement: {
-                match: /(?<=\.id\)\))(?=&&\(0,\i\.\i\)\((\i)\))/,
-                replace: "&&!$self.isHiddenChannel($1)"
-            }
-        },
-        // Only render the channel header and buttons that work when transitioning to a hidden channel
-        {
+            // Render the same lock screen and bare header for every type of hidden channel
             find: "Missing channel in Channel.renderHeaderToolbar",
             replacement: [
                 {
-                    match: /renderHeaderToolbar(?:",|=)\(\)=>{.+?case \i\.\i\.GUILD_TEXT:(?=.+?(\i\.push.{0,50}channel:(\i)},"notifications"\)\)))(?<=isLurking:(\i).+?)/,
-                    replace: (m, pushNotificationButtonExpression, channel, isLurking) => `${m}if(!${isLurking}&&$self.isHiddenChannel(${channel})){${pushNotificationButtonExpression};break;}`
+                    // Render the chat view instead of the voice or stage call
+                    match: /(?<=shouldRenderCall\(\){)/,
+                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return false;"
                 },
                 {
-                    match: /renderHeaderToolbar(?:",|=)\(\)=>{.+?case \i\.\i\.GUILD_MEDIA:(?=.+?(\i\.push.{0,40}channel:(\i)},"notifications"\)\)))(?<=isLurking:(\i).+?)/,
-                    replace: (m, pushNotificationButtonExpression, channel, isLurking) => `${m}if(!${isLurking}&&$self.isHiddenChannel(${channel})){${pushNotificationButtonExpression};break;}`
+                    // Hide the announcement follow button
+                    match: /(?<=renderFollowButton=\(\)=>{)/,
+                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return null;"
                 },
                 {
-                    match: /renderMobileToolbar(?:",|=)\(\)=>{.+?case \i\.\i\.GUILD_DIRECTORY:(?<=let{channel:(\i).+?)/,
-                    replace: (m, channel) => `${m}if($self.isHiddenChannel(${channel}))break;`
+                    // Remove all header toolbar buttons, both desktop and mobile
+                    match: /(?<="Missing channel in Channel\.renderHeaderToolbar"\);let (\i)=\[\];)/g,
+                    replace: (_, toolbar) => `if($self.shouldShowLockScreen(this?.props?.channel))return ${toolbar};`
                 },
                 {
-                    match: /(?<=renderHeaderBar(?:",|=)\(\)=>{.+?hideSearch:(\i)\.isDirectory\(\))/,
-                    replace: (_, channel) => `||$self.isHiddenChannel(${channel})`
+                    match: /(?<=hideSearch:(\i)\.isDirectory\(\))/,
+                    replace: (_, channel) => `||$self.shouldShowLockScreen(${channel})`
                 },
                 {
                     match: /(?<=renderSidebar\(\){)/,
-                    replace: "if($self.isHiddenChannel(this?.props?.channel))return null;"
+                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return null;"
                 },
                 {
                     match: /(?<=renderChat\(\){)/,
-                    replace: "if($self.isHiddenChannel(this?.props?.channel))return $self.HiddenChannelLockScreen(this?.props?.channel);"
+                    replace: "if($self.shouldShowLockScreen(this?.props?.channel))return $self.HiddenChannelLockScreen({channel:this?.props?.channel});"
                 }
             ]
         },
-        // Avoid trying to fetch messages from hidden channels
         {
             find: '"MessageManager"',
             replacement: {
+                // Avoid trying to fetch messages from hidden channels
                 match: /forceFetch:\i,isPreload:.+?}=\i;(?=.+?getChannel\((\i)\))/,
                 replace: (m, channelId) => `${m}if($self.isHiddenChannel({channelId:${channelId}}))return;`
             }
         },
-        // Patch keybind handlers so you can't accidentally jump to hidden channels
+        {
+            find: "loadThreadsBulk:",
+            replacement: {
+                // On startup Discord tries to fetch the selected channel as a thread before guild channels are loaded.
+                // The fetch fails for hidden channels, so don't delete them, otherwise Discord redirects away from them
+                match: /(?<=\i\[(\i)\]={type:"NOT_FOUND"}),(?=\i\.\i\.dispatch\({type:"CHANNEL_DELETE")/,
+                replace: (_, channelId) => `,$self.isHiddenChannel({channelId:${channelId}})||`
+            }
+        },
         {
             find: '"alt+shift+down"',
             replacement: {
+                // Patch keybind handlers so you can't accidentally jump to hidden channels
                 match: /(?<=getChannel\(\i\);return null!=(\i))(?=.{0,200}?>0\)&&\(0,\i\.\i\)\(\i\))/,
                 replace: (_, channel) => `&&!$self.isHiddenChannel(${channel})`
             }
         },
-        // Patch keybind handlers so you can't accidentally jump to hidden channels
         {
             find: ".APPLICATION_STORE&&null!=",
             replacement: {
+                // Patch keybind handlers so you can't accidentally jump to hidden channels
                 match: /getState\(\)\.channelId.+?(?=\.map\(\i=>\i\.id)/,
                 replace: "$&.filter(e=>!$self.isHiddenChannel(e))"
             }
         },
         {
-            find: "#{intl::ROLE_REQUIRED_SINGLE_USER_MESSAGE}",
-            replacement: [
-                {
-                    // Change the role permission check to CONNECT if the channel is locked
-                    match: /(forceRoles:.+?)(\i\.\i\(\i\.\i\.ADMINISTRATOR,\i\.\i\.VIEW_CHANNEL\))(?<=context:(\i)}.+?)/,
-                    replace: (_, rest, mergedPermissions, channel) => `${rest}$self.swapViewChannelWithConnectPermission(${mergedPermissions},${channel})`
-                },
-                {
-                    // Change the permissionOverwrite check to CONNECT if the channel is locked
-                    match: /permissionOverwrites\[.+?\i=(?<=context:(\i)}.+?)(?=(.+?)VIEW_CHANNEL)/,
-                    replace: (m, channel, permCheck) => `${m}!Vencord.Webpack.Common.PermissionStore.can(${CONNECT}n,${channel})?${permCheck}CONNECT):`
-                },
-                {
-                    // Include the @everyone role in the allowed roles list for Hidden Channels
-                    match: /getSortedRoles.+?\.filter\(\i=>(?=!)/,
-                    replace: m => `${m}$self.isHiddenChannel(arguments[0]?.channel)?true:`
-                },
-                {
-                    // If the @everyone role has the required permissions, make the array only contain it
-                    match: /forceRoles:.+?.value\(\)(?<=channel:(\i).+?)/,
-                    replace: (m, channel) => `${m}.reduce(...$self.makeAllowedRolesReduce(${channel}.guild_id))`
-                },
-                {
-                    // Patch the header to only return allowed users and roles if it's a hidden channel or locked channel (Like when it's used on the HiddenChannelLockScreen)
-                    match: /return\(0,\i\.jsxs?\)\(\i\.\i,{channelId:(\i)\.id,children:\[(?=.{0,1000}?(\(0,\i\.jsxs?\)\("div",{className:\i\.\i,children:\[.{0,100}\i\.length>0.+?\]}\)),)/,
-                    replace: (m, channel, allowedUsersAndRolesComponent) => `if($self.isHiddenChannel(${channel},true)){return${allowedUsersAndRolesComponent};}${m}`
-                },
-                {
-                    // Export the channel for the users allowed component patch
-                    match: /maxUsers:\d+?,users:\i(?<=channel:(\i).+?)/,
-                    replace: (m, channel) => `${m},shcChannel:${channel}`
-                },
-                {
-                    // Always render the component for multiple allowed users
-                    match: /1!==\i\.length(?=\|\|)/,
-                    replace: "true"
-                }
-            ]
-        },
-        {
-            find: '="interactive-text-default",overflowCountClassName:',
-            replacement: [
-                {
-                    // Create a variable for the channel prop
-                    match: /let{users:\i,maxUsers:\i,/,
-                    replace: "let{shcChannel}=arguments[0];$&"
-                },
-                {
-                    // Make Discord always render the plus button if the component is used inside the HiddenChannelLockScreen
-                    match: /\i>0(?=&&!\i&&!\i)/,
-                    replace: m => `($self.isHiddenChannel(typeof shcChannel!=="undefined"?shcChannel:void 0,true)?true:${m})`
-                },
-                {
-                    // Show only the plus text without overflowed children amount
-                    // if the overflow amount is <= 0 and the component is used inside the HiddenChannelLockScreen
-                    match: /(?<=`\+\$\{)\i(?=\})/,
-                    replace: overflowTextAmount => "" +
-                        `$self.isHiddenChannel(typeof shcChannel!=="undefined"?shcChannel:void 0,true)&&(${overflowTextAmount}-1)<=0?"":${overflowTextAmount}`
-                }
-            ]
-        },
-        {
-            find: "#{intl::CHANNEL_CALL_CURRENT_SPEAKER}",
-            replacement: [
-                {
-                    // Remove the open chat button for the HiddenChannelLockScreen
-                    match: /(?<=&&)\i\.push\(.{0,120}"chat-spacer"/,
-                    replace: "(arguments[0]?.inCall||!$self.isHiddenChannel(arguments[0]?.channel,true))&&$&"
-                }
-            ]
-        },
-        {
-            find: "#{intl::EMBEDDED_ACTIVITIES_DEVELOPER_ACTIVITY_SHELF_FETCH_ERROR}",
-            replacement: [
-                {
-                    // Render our HiddenChannelLockScreen component instead of the main voice channel component
-                    match: /renderContent\(\i\){.+?this\.renderVoiceChannelEffects.+?children:/,
-                    replace: "$&!this?.props?.inCall&&$self.isHiddenChannel(this?.props?.channel,true)?$self.HiddenChannelLockScreen(this?.props?.channel):"
-                },
-                {
-                    // Disable gradients for the HiddenChannelLockScreen of voice channels
-                    match: /renderContent\(\i\){.+?disableGradients:/,
-                    replace: "$&!this?.props?.inCall&&$self.isHiddenChannel(this?.props?.channel,true)||"
-                },
-                {
-                    // Disable useless components for the HiddenChannelLockScreen of voice channels
-                    match: /(?:{|,)render(?!Header|ExternalHeader).{0,30}?:/g,
-                    replace: "$&!this?.props?.inCall&&$self.isHiddenChannel(this?.props?.channel,true)?()=>null:"
-                },
-                {
-                    // Disable bad CSS class which mess up hidden voice channels styling
-                    match: /(?=\i\|\|\i!==\i\.\i\.FULL_SCREEN.{0,100}?this\._callContainerRef)/,
-                    replace: '$&!this?.props?.inCall&&$self.isHiddenChannel(this?.props?.channel,true)?"":'
-                }
-            ]
-        },
-        {
-            find: "audience-header-",
-            replacement: [
-                {
-                    // Render our HiddenChannelLockScreen component instead of the main stage channel component
-                    match: /screenMessage:(\i)\?.+?children:(?=!\1)(?<=let \i,{channel:(\i).+?)/,
-                    replace: (m, _isPopoutOpen, channel) => `${m}$self.isHiddenChannel(${channel})?$self.HiddenChannelLockScreen(${channel}):`
-                },
-                {
-                    // Disable useless components for the HiddenChannelLockScreen of stage channels
-                    match: /render(?:BottomLeft|BottomCenter|BottomRight|ChatToasts):\(\)=>(?<=let \i,{channel:(\i).+?)/g,
-                    replace: (m, channel) => `${m}$self.isHiddenChannel(${channel})?null:`
-                },
-                {
-                    // Disable gradients for the HiddenChannelLockScreen of stage channels
-                    match: /"124px".+?disableGradients:(?<=let \i,{channel:(\i).+?)/,
-                    replace: (m, channel) => `${m}$self.isHiddenChannel(${channel})||`
-                },
-                {
-                    // Disable strange styles applied to the header for the HiddenChannelLockScreen of stage channels
-                    match: /"124px".+?style:(?<=let \i,{channel:(\i).+?)/,
-                    replace: (m, channel) => `${m}$self.isHiddenChannel(${channel})?void 0:`
-                },
-                {
-                    // Remove the divider and amount of users in stage channel components for the HiddenChannelLockScreen
-                    match: /\(0,\i\.jsx\)\(\i\.\i\.Divider.+?}\)]}\)(?=.+?:(\i)\.guild_id)/,
-                    replace: (m, channel) => `$self.isHiddenChannel(${channel})?null:(${m})`
-                },
-                {
-                    // Remove the open chat button for the HiddenChannelLockScreen
-                    match: /(?<=numRequestToSpeak:\i\}\)\}\):null,!\i&&)\(0,\i\.jsxs?\).{0,280}?iconClassName:/,
-                    replace: "!$self.isHiddenChannel(arguments[0]?.channel,true)&&$&"
-                }
-            ]
-        },
-        {
-            // Make the chat input bar channel list contain hidden channels
+            // Make the chat input bar channel autocomplete contain hidden channels
             find: ",queryStaticRouteChannels(",
             replacement: [
                 {
                     // Make the getChannels call to GuildChannelStore return hidden channels
-                    match: /(?<=queryChannels\(\i\){.+?getChannels\(\i)(?=\))/,
-                    replace: ",true"
+                    match: /getChannels\(\i(?=\)\[\i\]\)\.map\()/,
+                    replace: "$&,true"
                 },
                 {
-                    // Avoid filtering out hidden channels from the channel list
-                    match: /(?<=queryChannels\(\i\){.+?\)\((\i)\.type\))(?=&&!\i\.\i\.can\()/,
-                    replace: "&&!$self.isHiddenChannel($1)"
+                    // Skip the permission check for hidden channels allowed by the channel filter
+                    match: /(?<=\)\((\i)\.type\))(?=&&!\i\.\i\.can\()/,
+                    replace: (_, channel) => `&&!$self.canMentionHiddenChannel(${channel})`
                 }
             ]
         },
@@ -434,11 +346,11 @@ export default definePlugin({
             },
         },
         {
-            find: 'getConfig({location:"channel_mention"})',
+            find: ",openChatWithoutConnecting:",
             replacement: {
                 // Show inside voice channel instead of trying to join them when clicking on a channel mention
-                match: /(?<=getChannel\(\i\);if\(null!=(\i)).{0,200}?return void (?=\i\.default\.selectVoiceChannel)/,
-                replace: (m, channel) => `${m}!$self.isHiddenChannel(${channel})&&`
+                match: /(?<=getChannel\(\i\);if\(null!=(\i))(?=&&.{0,100}?selectVoiceChannel)/,
+                replace: (_, channel) => `&&!$self.isHiddenChannel(${channel})`
             }
         },
         {
@@ -471,86 +383,94 @@ export default definePlugin({
                 match: /(getVoiceStateForUser.{0,150}?)&&\i\.\i\.canWithPartialContext.{0,20}VIEW_CHANNEL.+?}\)(?=\?)/,
                 replace: "$1"
             }
-        },
-        {
-            find: "#{intl::ROLE_REQUIRED_SINGLE_USER_MESSAGE}",
-            replacement: {
-                match: /(?=function (\i)\(\i\){let{channel:.{0,200}?getSortedRoles\()/,
-                replace: "$self.ChannelBeginHeader=$1;"
-            }
-        },
-        {
-            find: "2026-02-private-channel-hiding",
-            replacement: {
-                match: /(?<=enableObfuscation|enableIntegrityCheck):!0/g,
-                replace: ":false"
-            }
         }
     ],
 
-    set ChannelBeginHeader(value: any) {
-        setChannelBeginHeader(value);
-    },
-
-    swapViewChannelWithConnectPermission(mergedPermissions: bigint, channel: Channel) {
-        if (!PermissionStore.can(PermissionsBits.CONNECT, channel)) {
-            mergedPermissions &= ~PermissionsBits.VIEW_CHANNEL;
-            mergedPermissions |= PermissionsBits.CONNECT;
-        }
-
-        return mergedPermissions;
-    },
-
-    isHiddenChannel(channel: Channel & { channelId?: string; }, checkConnect = false) {
+    isHiddenChannel(target: ChannelTarget, checkConnect = false) {
         try {
-            if (channel == null || Object.hasOwn(channel, "channelId") && channel.channelId == null) return false;
+            const channel = resolveChannel(target);
+            if (channel == null || channel.isPrivate() || StaticRouteChannelIds.has(channel.id)) {
+                return false;
+            }
 
-            if (channel.channelId != null) channel = ChannelStore.getChannel(channel.channelId);
-            if (channel == null || channel.isDM() || channel.isGroupDM() || channel.isMultiUserDM()) return false;
-            if (["browse", "customize", "guide"].includes(channel.id)) return false;
+            if (!PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel)) {
+                return true;
+            }
 
-            return !PermissionStore.can(PermissionsBits.VIEW_CHANNEL, channel) || checkConnect && !PermissionStore.can(PermissionsBits.CONNECT, channel);
+            return checkConnect && channel.isGuildVocal() && !PermissionStore.can(PermissionsBits.CONNECT, channel);
         } catch (e) {
-            console.error("[ViewHiddenChannels#isHiddenChannel]: ", e);
             return false;
         }
     },
 
-    resolveGuildChannels(channels: Record<string | number, Array<{ channel: Channel; comparator: number; }> | string | number>, shouldIncludeHidden: boolean) {
-        if (shouldIncludeHidden) return channels;
-
-        const res = {};
-        for (const [key, maybeObjChannels] of Object.entries(channels)) {
-            if (!Array.isArray(maybeObjChannels)) {
-                res[key] = maybeObjChannels;
-                continue;
+    canShowInChannelList(channel: Channel | undefined) {
+        try {
+            if (channel == null) {
+                return false;
             }
 
-            res[key] ??= [];
-
-            for (const objChannel of maybeObjChannels) {
-                if (isUncategorized(objChannel) || objChannel.channel.id === null || !this.isHiddenChannel(objChannel.channel)) res[key].push(objChannel);
-            }
+            return !this.isHiddenChannel(channel) || matchesChannelFilter(channel);
+        } catch (e) {
+            return true;
         }
-
-        return res;
     },
 
-    makeAllowedRolesReduce(guildId: string) {
-        return [
-            (prev: Array<Role>, _: Role, index: number, originalArray: Array<Role>) => {
-                if (index !== 0) return prev;
+    canMentionHiddenChannel(channel: Channel | undefined) {
+        try {
+            if (channel == null) {
+                return false;
+            }
 
-                const everyoneRole = originalArray.find(role => role.id === guildId);
-
-                if (everyoneRole) return [everyoneRole];
-                return originalArray;
-            },
-            [] as Array<Role>
-        ];
+            return this.isHiddenChannel(channel) && matchesChannelFilter(channel);
+        } catch (e) {
+            return false;
+        }
     },
 
-    HiddenChannelLockScreen: (channel: any) => <HiddenChannelLockScreen channel={channel} />,
+    shouldShowLockScreen(channel: Channel | undefined) {
+        try {
+            // Someone with permissions can move us into a locked voice channel, so render the call there
+            if (channel?.id === SelectedChannelStore.getVoiceChannelId()) {
+                return false;
+            }
+
+            return this.isHiddenChannel(channel, true);
+        } catch (e) {
+            return false;
+        }
+    },
+
+    resolveGuildChannels(channelGroups: GuildChannelGroups, shouldIncludeHidden: boolean) {
+        try {
+            if (shouldIncludeHidden) {
+                return channelGroups;
+            }
+
+            const isVisibleEntry = (entry: GuildChannelEntry) => {
+                if (isUncategorizedPlaceholder(entry) || entry.channel.id === null) {
+                    return true;
+                }
+
+                return !this.isHiddenChannel(entry.channel);
+            };
+
+            const visibleChannelGroups: GuildChannelGroups = {};
+
+            for (const [groupKey, groupValue] of Object.entries(channelGroups)) {
+                if (Array.isArray(groupValue)) {
+                    visibleChannelGroups[groupKey] = groupValue.filter(isVisibleEntry);
+                } else {
+                    visibleChannelGroups[groupKey] = groupValue;
+                }
+            }
+
+            return visibleChannelGroups;
+        } catch (e) {
+            return channelGroups;
+        }
+    },
+
+    HiddenChannelLockScreen: ErrorBoundary.wrap(HiddenChannelLockScreen),
 
     LockIcon: ErrorBoundary.wrap(() => (
         <svg
