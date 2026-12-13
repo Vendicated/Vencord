@@ -27,3 +27,10 @@
     white-space: nowrap;
     user-select: none;
 }
+
+.vc-expressionManager-preview {
+    width: 160px;
+    height: 160px;
+    object-fit: contain;
+    align-self: center;
+}
