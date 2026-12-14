@@ -18,7 +18,7 @@ ureq = "3"
 flate2 = "1"
 url = "2"
 base64 = "0.22"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_Security_Credentials", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_System_Memory"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_Security_Credentials", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_System_Memory", "Win32_Storage_FileSystem"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]

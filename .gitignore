@@ -25,3 +25,6 @@ ExtensionCache/
 /settings
 
 .env
+
+# Standalone native plugin test/build outputs
+src/plugins/*/phoenix/target/

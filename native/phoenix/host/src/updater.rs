@@ -55,9 +55,14 @@ fn command() -> Result<Command, String> {
     let root = config["discordRoot"]
         .as_str()
         .ok_or("Missing Phoenix installation path")?;
-    let version = config["version"]
-        .as_str()
-        .ok_or("Missing supported Phoenix version")?;
+    let running = std::env::current_exe().map_err(|e| e.to_string())?;
+    let version = running
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("phoenix-"))
+        .or_else(|| config["version"].as_str())
+        .ok_or("Missing Phoenix version")?;
     if version.is_empty() || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return Err("Invalid Phoenix client version".into());
     }
@@ -415,6 +420,7 @@ fn update() {
                 "Updater: detached update handoff pid={}; exiting client before repair",
                 child.id()
             ));
+            super::logger_store::flush();
             std::process::exit(0);
             #[allow(unreachable_code)]
             Ok::<(), String>(())
@@ -519,6 +525,7 @@ pub fn relaunch() -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     super::log("Settings: user requested a managed Phoenix restart");
+    super::logger_store::flush();
     std::process::exit(0);
 }
 

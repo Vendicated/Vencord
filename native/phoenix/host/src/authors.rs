@@ -45,7 +45,6 @@ pub fn prepare(name: &str) {
         .as_array()
         .into_iter()
         .flatten()
-        .take(6)
         .filter_map(|author| author["id"].as_str())
         .filter(|id| {
             REQUESTED
@@ -79,15 +78,13 @@ pub fn render(name: &str) -> Option<ui::RawDiv> {
     let mut row = ui::h_row(0.0, false)?;
     let avatars = AVATARS.lock().ok()?;
     ui::style_div(&mut row, |s| {
-        s.length(s.at.size[0], ui::gpui_px(124.0));
-        s.length(s.at.size[1], ui::gpui_px(24.0));
+        s.length(s.at.size[0], ui::gpui_px(200.0));
+        s.length(s.at.size[1], ui::gpui_px(32.0));
+        s.length(s.at.min_size[1], ui::gpui_px(32.0));
+        s.float(s.at.flex_shrink, 0.0);
+        s.set(s.at.position, 0);
     });
-    for (index, author) in super::plugins::metadata(name)["authors"]
-        .as_array()?
-        .iter()
-        .take(6)
-        .enumerate()
-    {
+    for author in super::plugins::metadata(name)["authors"].as_array()? {
         let id = author["id"].as_str()?;
         let url = avatars
             .get(id)
@@ -96,9 +93,11 @@ pub fn render(name: &str) -> Option<ui::RawDiv> {
         if let Some(mut picture) = ui::image_any(&url, 24.0, 24.0, 12.0) {
             if let Some(mut slot) = ui::v_stack(0.0) {
                 ui::style_div(&mut slot, |s| {
-                    s.set(s.at.position, 1);
-                    s.length(s.at.inset[3], ui::gpui_px(index as f32 * 20.0));
-                    s.length(s.at.inset[0], ui::gpui_px(0.0));
+                    s.length(s.at.size[0], ui::gpui_px(20.0));
+                    s.length(s.at.size[1], ui::gpui_px(24.0));
+                    s.length(s.at.min_size[1], ui::gpui_px(24.0));
+                    s.float(s.at.flex_shrink, 0.0);
+                    s.set(s.at.position, 0);
                 });
                 ui::push_any(&mut slot, &mut picture);
                 row = ui::push_div(row, slot);

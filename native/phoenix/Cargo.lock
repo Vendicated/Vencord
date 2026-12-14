@@ -1189,7 +1189,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "phoenix-hook"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "flub",
  "iced-x86",
@@ -1200,7 +1200,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-runtime"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
@@ -1213,16 +1213,17 @@ dependencies = [
  "regress",
  "rquickjs",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",
- "wasmparser",
+ "wasmparser 0.264.0",
  "wasmtime",
 ]
 
 [[package]]
 name = "phoenix-runtime-desktop"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "brotli-decompressor",
  "crc32fast",
@@ -1242,7 +1243,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-sigs"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "flub",
  "iced-x86",
@@ -1253,7 +1254,7 @@ dependencies = [
 
 [[package]]
 name = "phoenix-themes"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "flub",
  "serde",
@@ -1262,10 +1263,19 @@ dependencies = [
 
 [[package]]
 name = "phoenix-ui-desktop"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "flub",
  "log",
+]
+
+[[package]]
+name = "phoenix_compatibility"
+version = "0.1.0"
+dependencies = [
+ "phoenix-hook",
+ "phoenix-sigs",
+ "serde_json",
 ]
 
 [[package]]
@@ -1296,6 +1306,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha2 0.11.3",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2058,7 +2069,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b883a26aea02eaabe2d2c3fba7eb039ef5cdcb5d5201ae5551e73d5e251a81f"
 dependencies = [
  "leb128fmt",
- "wasmparser",
+ "wasmparser 0.263.0",
 ]
 
 [[package]]
@@ -2070,7 +2081,7 @@ dependencies = [
  "anyhow",
  "indexmap",
  "wasm-encoder",
- "wasmparser",
+ "wasmparser 0.263.0",
 ]
 
 [[package]]
@@ -2087,6 +2098,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasmparser"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
+dependencies = [
+ "bitflags",
+ "indexmap",
+ "semver",
+]
+
+[[package]]
 name = "wasmprinter"
 version = "0.263.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2094,7 +2116,7 @@ checksum = "b40c3aedc383a68866a7bae302578765c3f05c9e11ea6d242e5cc450f8300a26"
 dependencies = [
  "anyhow",
  "termcolor",
- "wasmparser",
+ "wasmparser 0.263.0",
 ]
 
 [[package]]
@@ -2125,7 +2147,7 @@ dependencies = [
  "serde_derive",
  "smallvec",
  "target-lexicon",
- "wasmparser",
+ "wasmparser 0.263.0",
  "wasmtime-environ",
  "wasmtime-internal-component-macro",
  "wasmtime-internal-component-util",
@@ -2163,7 +2185,7 @@ dependencies = [
  "smallvec",
  "target-lexicon",
  "wasm-encoder",
- "wasmparser",
+ "wasmparser 0.263.0",
  "wasmprinter",
  "wasmtime-internal-component-util",
  "wasmtime-internal-core",
@@ -2220,7 +2242,7 @@ dependencies = [
  "smallvec",
  "target-lexicon",
  "thiserror",
- "wasmparser",
+ "wasmparser 0.263.0",
  "wasmtime-environ",
  "wasmtime-internal-core",
  "wasmtime-internal-unwinder",
@@ -2429,7 +2451,7 @@ dependencies = [
  "serde_json",
  "wasm-encoder",
  "wasm-metadata",
- "wasmparser",
+ "wasmparser 0.263.0",
  "wit-parser",
 ]
 
@@ -2449,7 +2471,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "unicode-ident",
- "wasmparser",
+ "wasmparser 0.263.0",
 ]
 
 [[package]]

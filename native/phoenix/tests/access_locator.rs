@@ -18,6 +18,8 @@ fn main() {
     let dword = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
     let nt = dword(0x3c);
     assert_eq!(&bytes[nt..nt + 4], b"PE\0\0");
+    assert_eq!(word(nt + 4), 0x8664, "Phoenix requires an x64 executable");
+    assert_eq!(word(nt + 24), 0x20b, "Phoenix requires PE32+");
     let optional = nt + 24;
     let base = u64::from_le_bytes(bytes[optional + 24..optional + 32].try_into().unwrap()) as usize;
     let sections_at = optional + word(nt + 20) as usize;
@@ -39,7 +41,7 @@ fn main() {
         });
     }
     let directory = optional + 112 + 3 * 8;
-    let image = Image {
+    let mut image = Image {
         path,
         format: Format::Pe,
         build_id: None,
@@ -52,12 +54,141 @@ fn main() {
             base + dword(directory),
             dword(directory + 4),
         ),
+        guard_dispatch: None,
         pointer_width: 8,
         function_starts: None,
         data_hits: Default::default(),
     };
+    image.guard_dispatch = image.load_config_dispatch(base + dword(optional + 192));
+    if std::env::args().any(|arg| arg == "--registry") {
+        let registry =
+            phoenix_sigs::registry::GatewayRegistry::locate(&image).expect("gateway registry");
+        println!("Gateway events: {}", registry.iter().count());
+        for (_, event) in registry.iter().filter(|(_, event)| {
+            matches!(
+                event.name.as_str(),
+                "READY"
+                    | "MESSAGE_CREATE"
+                    | "MESSAGE_UPDATE"
+                    | "MESSAGE_DELETE"
+                    | "MESSAGE_DELETE_BULK"
+            )
+        }) {
+            println!(
+                "{} handler={:#x} copies={}",
+                event.name,
+                event.handler,
+                event.slots.len()
+            );
+        }
+        return;
+    }
     println!("Building the production locator index over the offline PE...");
     let index = Index::new(&image, Isa::X86_64 { win64: true });
+    if std::env::args().any(|arg| arg == "--ready-diagnostic") {
+        let registry = index.registry().unwrap();
+        let handler = registry
+            .iter()
+            .find(|(_, event)| event.name == "READY")
+            .unwrap()
+            .1
+            .handler;
+        let parse = locate::ready::ready_parse(&index, handler).unwrap();
+        println!("READY_PARSE {:#x}", parse.start);
+        for caller in parse.callers().iter() {
+            println!("CALLER {:#x}", caller.start);
+            let steps = caller.steps();
+            for (i,_step) in steps.iter().enumerate().filter(|(_,step)|matches!(step.op,phoenix_sigs::index::Op::Call(target) if target==parse.start)) {
+                for step in &steps[i.saturating_sub(32)..(i+4).min(steps.len())] {println!("{:#x} {:?}",step.at,step.op);}
+            }
+            for step in caller.head(25) {
+                println!(
+                    "HEAD {:#x} {:?} writes={:#x}",
+                    step.at, step.op, step.writes
+                );
+            }
+        }
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--asset-diagnostic") {
+        for string in image.find_bytes_iter(b"features_ui/platform-spotify.svg") {
+            for slot in image.pointers_to(string) {
+                println!(
+                    "ASSET_RECORD {slot:#x} len={:?}",
+                    image.read_usize(slot + 8)
+                );
+                println!(
+                    "ASSET_NEARBY {:?}",
+                    index
+                        .loads_of(slot.saturating_sub(0x10000)..slot + 0x10000)
+                        .iter()
+                        .filter_map(|(site, target)| index
+                            .function(*site)
+                            .map(|func| (func.start, *target)))
+                        .collect::<Vec<_>>()
+                );
+                println!(
+                    "ASSET_BYTES {:?}",
+                    image.read(slot.saturating_sub(128), 128)
+                );
+                for stride in [24usize, 32] {
+                    let valid = |slot| {
+                        image
+                            .read_usize(slot)
+                            .zip(image.read_usize(slot + 8))
+                            .is_some_and(|(ptr, len)| {
+                                len > 2
+                                    && len < 201
+                                    && image.read(ptr, len).is_some_and(|bytes| {
+                                        bytes.iter().all(|byte| {
+                                            byte.is_ascii_alphanumeric() || b"/._-".contains(byte)
+                                        })
+                                    })
+                            })
+                    };
+                    let mut start = slot;
+                    while start >= stride && valid(start - stride) {
+                        start -= stride;
+                    }
+                    println!(
+                        "ASSET_START stride={stride} {start:#x} direct={:?}",
+                        index
+                            .loads_of(start..start + 24)
+                            .iter()
+                            .filter_map(|(site, _)| index.function(*site).map(|func| func.start))
+                            .collect::<Vec<_>>()
+                    );
+                    for reference in image.pointers_to(start) {
+                        println!(
+                            "ASSET_REF {reference:#x} loaders={:?} previous={:?} next={:?}",
+                            index
+                                .loaders(reference..reference + 1)
+                                .iter()
+                                .map(|func| func.start)
+                                .collect::<Vec<_>>(),
+                            image.read_usize(reference - 8),
+                            image.read_usize(reference + 8)
+                        );
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--sentry-layout") {
+        for function in index.literal(b"sentry-transport").iter() {
+            println!(
+                "constructor {:#x} {:#x}",
+                function.start,
+                function.start + function.size()
+            );
+        }
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--compatibility") {
+        compatibility(&index);
+        return;
+    }
     if std::env::args().any(|arg| arg == "--core-probe") {
         let table = locate::commands::builtin_table(&index).expect("native command table");
         let code =
@@ -68,10 +199,7 @@ fn main() {
             .expect("native command lookup");
         locate::commands::builtin_analytics(&index, &lookup)
             .expect("native command analytics suppression");
-        println!(
-            "Optional full client-command API: {:?}",
-            locate::commands::commands(&index).map(|found| found.runner)
-        );
+
         println!("PASS: SupportHelper command, composer and lookup locators");
         println!(
             "PASS: NoTrack Sentry initializer at {:#x}",
@@ -128,10 +256,7 @@ fn main() {
                 locate::header::node_text(&index, &header)
             );
         }
-        println!(
-            "message serializer: {:?}",
-            locate::message::message_json(&index)
-        );
+
         return;
     }
     let access = locate::access_gate(&index).expect("access screen locator must match uniquely");
@@ -145,4 +270,335 @@ fn main() {
         0x63efe27,
         "Target differs from independently reviewed disassembly"
     );
+}
+
+fn compatibility(index: &Index<'_>) {
+    let mut results = serde_json::Map::new();
+    macro_rules! probe {
+        ($name:expr, $expression:expr) => {{
+            let started = std::time::Instant::now();
+            let result = $expression;
+            println!("{} {} ({} ms)", if result.is_ok() { "PASS" } else { "FAIL" }, $name, started.elapsed().as_millis());
+            results.insert($name.into(), serde_json::json!({"ok":result.is_ok(),"detail":serde_json::to_value(&result).expect("serializable locator"),"elapsedMs":started.elapsed().as_millis()}));
+            result
+        }};
+    }
+    let _ = probe!(
+        "gateway_registry",
+        index.registry().map(|registry| registry.iter().count())
+    );
+    let _ = probe!(
+        "gateway_handlers",
+        index.registry().and_then(|registry| {
+            for name in [
+                "READY",
+                "MESSAGE_CREATE",
+                "MESSAGE_UPDATE",
+                "MESSAGE_DELETE",
+                "MESSAGE_DELETE_BULK",
+            ] {
+                let handlers = registry
+                    .iter()
+                    .filter(|(_, event)| event.name == name && event.handler != 0)
+                    .count();
+                if handlers != 1 {
+                    return Err(format!("{name}: expected one handler, found {handlers}"));
+                }
+            }
+            Ok(5usize)
+        })
+    );
+    let _ = probe!(
+        "access_gate",
+        locate::access_gate(index).map(|function| function.start)
+    );
+    let _ = probe!("sentry_shutdown", locate::no_track::sentry_shutdown(index));
+    let _ = probe!(
+        "sentry_constructor",
+        index
+            .literal(b"sentry-transport")
+            .one("Sentry transport constructor")
+            .map(|function| (function.start, function.size()))
+    );
+    let _ = probe!(
+        "ready_source",
+        index.registry().and_then(|registry| {
+            let handler = registry
+                .iter()
+                .find(|(_, event)| event.name == "READY")
+                .ok_or("READY handler absent")?
+                .1
+                .handler;
+            let parse = locate::ready::ready_parse(index, handler)?;
+            match locate::ready::ready_text(index, &parse)
+                .and_then(|text| locate::ready::ready_source(index, text))
+            {
+                Ok(source) => Ok(serde_json::json!({"mode":"rewrite","source":source})),
+                Err(_) => locate::ready::ready_observer(index, &parse)
+                    .map(|observer| serde_json::json!({"mode":"observe","source":observer})),
+            }
+        })
+    );
+    let _ = probe!("mana_theme", locate::mana_theme::mana_theme(index));
+    let _ = probe!(
+        "semantic_color_read",
+        locate::mana_theme::semantic_get(index)
+    );
+    let gpui = probe!("gpui", locate::gpui::gpui(index));
+    if let Ok(gpui) = gpui {
+        if let Ok(layout) = probe!(
+            "gpui_layout",
+            locate::gpui_layout::gpui_layouts(index, &gpui)
+        ) {
+            let _ = probe!(
+                "hover_style",
+                locate::gpui::hover_style(index, &gpui, &layout)
+            );
+            let _ = probe!(
+                "modal",
+                locate::modal::modal(index, gpui.div_into_any, &layout.div)
+            );
+        }
+    }
+    let _ = probe!("view_notify", locate::gpui::view_notify(index));
+    let _ = probe!("app_borrow", locate::gpui::app_borrow(index));
+    let _ = probe!("window_validation", locate::gpui::window_validation(index));
+    let _ = probe!(
+        "composer_input",
+        locate::gpui::composer_input::locate(index)
+    );
+    let _ = probe!("composer_focus", locate::gpui::composer_input::focus(index));
+    let _ = probe!("svg", locate::svg::svg_builders(index));
+    let _ = probe!("icon_assets", locate::svg::asset_load(index));
+    let _ = probe!("select", locate::select::select(index));
+    let _ = probe!("text_fields", locate::fields::text_fields(index));
+    let _ = probe!("dismiss_stack", locate::dismiss_stack::dismiss_stack(index));
+    let _ = probe!("animation_frame", locate::modal::animation_frame(index));
+    let _ = probe!("settings_label", locate::settings::settings_label(index));
+    let _ = probe!(
+        "settings_visibility",
+        locate::settings::settings_visibility(index)
+    );
+    if let Ok(section) = probe!(
+        "settings_section",
+        locate::settings::settings_section(index)
+    ) {
+        if let Ok(rows) = probe!(
+            "settings_sidebar_rows",
+            locate::settings::settings_sidebar_rows(index, section.page_offset)
+        ) {
+            let _ = probe!(
+                "settings_sidebar_group",
+                locate::settings::settings_sidebar_group(index, &rows)
+            );
+        }
+        let _ = probe!(
+            "settings_title",
+            locate::settings::settings_title(index, section.page_offset)
+        );
+        if let Ok(changed) = probe!(
+            "settings_page_changed",
+            locate::settings::settings_page_changed(index, section.page_offset)
+        ) {
+            let _ = probe!(
+                "settings_page_select",
+                locate::settings::settings_page_select(index, section.page_offset, changed)
+            );
+        }
+    }
+    let _ = probe!("http", locate::http::http_transport(index));
+    let _ = probe!("emoji", locate::emoji_check(index));
+    let _ = probe!("sticker_gates", locate::sticker::locked_gates(index));
+    let _ = probe!("sticker_send", locate::sticker::sticker_send(index));
+    let _ = probe!("stream_quality", locate::stream::stream_quality(index));
+    if let Ok(row) = probe!("message_row", locate::message::message_row(index)) {
+        let _ = probe!(
+            "message_body",
+            locate::message::message_body(index, row.func)
+        );
+    }
+    let _ = probe!("pending_delete", locate::pending::pending_delete(index));
+    let _ = probe!(
+        "optimistic_delete",
+        locate::settings::optimistic_delete_of(index)
+    );
+    if let Ok(menu) = probe!(
+        "message_context_menu",
+        locate::menu::message_context_menu(index)
+    ) {
+        match locate::menu::target_menus(index, menu.layout.size) {
+            Ok(menus) => {
+                let _ = probe!("user_context_menu", menus.user);
+                let _ = probe!("channel_context_menu", menus.channel);
+                let _ = probe!("guild_context_menu", menus.guild);
+            }
+            Err(error) => {
+                let _ = probe!("user_context_menu", Err::<usize, _>(error.clone()));
+                let _ = probe!("channel_context_menu", Err::<usize, _>(error.clone()));
+                let _ = probe!("guild_context_menu", Err::<usize, _>(error));
+            }
+        }
+    }
+    let _ = probe!("server_tooltip", locate::server_tooltip::tooltip(index));
+
+    if let Ok(table) = probe!("builtin_table", locate::commands::builtin_table(index)) {
+        if let Ok(code) = probe!(
+            "builtin_code",
+            locate::commands::builtin_code(index, &table)
+        ) {
+            let _ = probe!(
+                "builtin_sections",
+                locate::commands::builtin_sections(index, &table, &code)
+            );
+            if let Ok(choices) = probe!(
+                "builtin_choices",
+                locate::commands::builtin_choices(index, &code)
+            ) {
+                let _ = probe!(
+                    "builtin_options",
+                    locate::commands::builtin_option_layout(index, &choices)
+                );
+            }
+            if let (Ok(run), Ok(submit)) = (
+                probe!("builtin_run", locate::commands::builtin_run(index, &code)),
+                probe!("submit", locate::commands::submit(index)),
+            ) {
+                if let Ok(lookup) = probe!(
+                    "builtin_lookup",
+                    locate::commands::builtin_lookup(index, &table, &run, submit)
+                ) {
+                    let _ = probe!(
+                        "builtin_analytics",
+                        locate::commands::builtin_analytics(index, &lookup)
+                    );
+                }
+            }
+        }
+    }
+    let expected = [
+        "icon_assets",
+        "semantic_color_read",
+        "ready_source",
+        "user_context_menu",
+        "channel_context_menu",
+        "guild_context_menu",
+        "gateway_registry",
+        "gateway_handlers",
+        "access_gate",
+        "sentry_shutdown",
+        "sentry_constructor",
+        "mana_theme",
+        "gpui",
+        "gpui_layout",
+        "hover_style",
+        "modal",
+        "view_notify",
+        "app_borrow",
+        "window_validation",
+        "composer_input",
+        "composer_focus",
+        "svg",
+        "select",
+        "text_fields",
+        "dismiss_stack",
+        "animation_frame",
+        "settings_label",
+        "settings_visibility",
+        "settings_section",
+        "settings_sidebar_rows",
+        "settings_sidebar_group",
+        "settings_title",
+        "settings_page_changed",
+        "settings_page_select",
+        "http",
+        "emoji",
+        "sticker_gates",
+        "sticker_send",
+        "stream_quality",
+        "message_row",
+        "message_body",
+        "pending_delete",
+        "optimistic_delete",
+        "message_context_menu",
+        "server_tooltip",
+        "builtin_table",
+        "builtin_code",
+        "builtin_sections",
+        "builtin_choices",
+        "builtin_options",
+        "builtin_run",
+        "submit",
+        "builtin_lookup",
+        "builtin_analytics",
+    ];
+    let checked = results.len();
+    for name in expected {
+        results.entry(name).or_insert_with(|| serde_json::json!({"ok":false,"skipped":true,"detail":{"Err":"A prerequisite check failed; this capability could not be validated"},"elapsedMs":0}));
+    }
+    let required = [
+        "gateway_registry",
+        "gateway_handlers",
+        "access_gate",
+        "sentry_shutdown",
+        "mana_theme",
+        "gpui",
+        "gpui_layout",
+        "modal",
+        "settings_section",
+        "settings_sidebar_rows",
+        "settings_sidebar_group",
+        "settings_title",
+        "settings_page_changed",
+        "settings_page_select",
+        "http",
+    ];
+    let failures = results.iter().filter(|(_, result)| result["ok"] != true).map(|(name, result)| serde_json::json!({"check":name,"critical":required.contains(&name.as_str()),"reason":result["detail"]["Err"],"feature":feature(name)})).collect::<Vec<_>>();
+    let critical = required
+        .iter()
+        .filter(|name| {
+            results
+                .get(**name)
+                .is_none_or(|result| result["ok"] != true)
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    let report = serde_json::json!({"schemaVersion":1,"locatorSource":phoenix_sigs::SOURCE,"total":results.len(),"checked":checked,"skipped":results.len()-checked,"passed":results.values().filter(|result|result["ok"] == true).count(),"failed":results.values().filter(|result|result["ok"] != true && result["skipped"] != true).count(),"unavailable":failures.len(),"criticalFailures":critical,"supported":critical.is_empty(),"failures":failures,"checks":results});
+    if let Some(path) = std::env::args()
+        .position(|arg| arg == "--report")
+        .and_then(|at| std::env::args().nth(at + 1))
+    {
+        fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    }
+    println!("COMPATIBILITY_JSON:{report}");
+}
+
+fn feature(check: &str) -> &'static str {
+    match check {
+        "gpui" | "gpui_layout" | "hover_style" | "svg" | "select" | "text_fields"
+        | "app_borrow" | "view_notify" => "Settings controls and styling",
+        "mana_theme" => "Theme colors",
+        "http" | "sentry_shutdown" => "NoTrack and HTTP integration",
+        "pending_delete"
+        | "optimistic_delete"
+        | "message_row"
+        | "message_body"
+        | "message_context_menu" => "MessageLogger and message menus",
+        "sticker_send" | "sticker_gates" | "emoji" | "stream_quality" | "composer_input"
+        | "composer_focus" => "FakeNitro",
+        "server_tooltip" => "ShowHiddenThings server tooltips",
+        "ready_source" => "Initial account and guild data for native plugins",
+        "user_context_menu" => "User context-menu extensions (unused by the bundled plugins)",
+        "channel_context_menu" | "guild_context_menu" => "Channel and server context menu actions",
+        name if name.starts_with("builtin") || name == "submit" => "SupportHelper commands",
+        name if name.starts_with("settings_")
+            || name == "modal"
+            || name == "dismiss_stack"
+            || name == "animation_frame" =>
+        {
+            "Settings navigation and dialogs"
+        }
+        "access_gate" => "PhoenixSwitcher startup",
+        "gateway_registry" | "gateway_handlers" => "Gateway events and message plugins",
+        _ => "Native runtime",
+    }
 }

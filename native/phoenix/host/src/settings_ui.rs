@@ -122,6 +122,14 @@ pub(super) fn action_control(
         }
     });
     if let Some(source) = icon {
+        if label.is_empty() {
+            ui::style_div(&mut control, |s| {
+                s.length(s.at.size[0], ui::gpui_px(24.0));
+                s.length(s.at.min_size[0], ui::gpui_px(24.0));
+                s.length(s.at.size[1], ui::gpui_px(24.0));
+                s.float(s.at.flex_shrink, 0.0);
+            });
+        }
         if let Some(mut svg) = ui::svg(
             source,
             if kind >= 3 && kind != 4 { 20.0 } else { 24.0 },
@@ -266,6 +274,7 @@ fn explorer(path: &std::path::Path, file: bool) -> Result<String, String> {
     Ok(String::new())
 }
 pub(super) fn modal(title: &str, sections: Vec<ui::ModalSection>) {
+    super::dialog_scroll::reset();
     ui::open_page(ui::PageModalSpec {
         title: title.into(),
         sections,
@@ -339,6 +348,7 @@ fn selected_plugin() -> &'static super::plugins::Plugin {
         .min(super::plugins::CATALOG.len() - 1)]
 }
 fn plugin_details() {
+    super::dialog_scroll::begin(DETAILS.load(Ordering::Acquire) as i32);
     super::authors::prepare(selected_plugin().name);
     ui::open_page(ui::PageModalSpec {
         title: selected_plugin().name.into(),
@@ -347,12 +357,18 @@ fn plugin_details() {
 }
 fn plugin_modal(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
     if !super::core_plugins::rendering_enabled("plugin settings") {
+        super::dialog_scroll::reset();
         return None;
     }
-    std::panic::catch_unwind(|| plugin_modal_inner(window, app)).unwrap_or_else(|_| {
-        super::core_plugins::render_fault("plugin settings");
-        None
-    })
+    let result =
+        std::panic::catch_unwind(|| plugin_modal_inner(window, app)).unwrap_or_else(|_| {
+            super::core_plugins::render_fault("plugin settings");
+            None
+        });
+    if result.is_none() {
+        super::dialog_scroll::reset();
+    }
+    result
 }
 fn plugin_modal_inner(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDiv> {
     let plugin = selected_plugin();
@@ -360,11 +376,11 @@ fn plugin_modal_inner(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDi
     let height = super::dialogs::window_size()
         .map(|(_, height)| (height - 48.0).max(160.0))
         .unwrap_or(600.0);
-    ui::scrollable(&mut card, "vencord-plugin-details-scroll", height);
+
     ui::style_div(&mut card, |s| {
         s.length(s.at.size[0], ui::gpui_px(680.0));
         s.lengths(&s.at.padding, ui::gpui_px(24.0));
-        s.set(s.at.overflow_y, 3);
+        s.set(s.at.overflow_y, 0);
     });
     let mut header = ui::h_row(4.0, true)?;
     header = ui::push_div(header, ui::settings_text(plugin.name, 20.0, None, true)?);
@@ -423,7 +439,12 @@ fn plugin_modal_inner(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDi
     }
     card = ui::push_div(card, ui::settings_text("Settings", 20.0, None, true)?);
     if plugin.name == "PhoenixSwitcher" {
-        return Some(text(card, "", "There are no settings for this plugin."));
+        return super::dialog_scroll::wrap(
+            text(card, "", "There are no settings for this plugin."),
+            DETAILS.load(Ordering::Acquire) as i32,
+            height,
+            360.0,
+        );
     }
     let body = ui::v_stack(20.0)?;
     let body = super::plugins::settings_ui(
@@ -433,7 +454,22 @@ fn plugin_modal_inner(window: *mut c_void, app: *mut c_void) -> Option<ui::RawDi
         window,
         app,
     );
-    Some(ui::push_div(card, body))
+    let settings_height = super::plugins::definitions(plugin.name)
+        .iter()
+        .map(|setting| {
+            if setting["type"] == "boolean" {
+                82.0
+            } else {
+                118.0
+            }
+        })
+        .sum::<f32>();
+    super::dialog_scroll::wrap(
+        ui::push_div(card, body),
+        DETAILS.load(Ordering::Acquire) as i32,
+        height,
+        330.0 + settings_height,
+    )
 }
 pub(super) fn action(id: u64) {
     if id >= (1u64 << 62) {
@@ -459,6 +495,7 @@ pub(super) fn action(id: u64) {
     }
     let result = match id {
         19 => {
+            super::dialog_scroll::reset();
             ui::dismiss_modal();
             Ok(String::new())
         }
@@ -1119,6 +1156,7 @@ pub fn updater_preferences(mut page: ui::RawDiv) -> ui::RawDiv {
     page
 }
 pub fn open_updater() {
+    super::dialog_scroll::reset();
     ui::set_actions(action);
     ui::open_page(ui::PageModalSpec {
         title: "Vencord Updater".into(),
@@ -1126,6 +1164,7 @@ pub fn open_updater() {
     });
 }
 fn updater_modal(_: *mut c_void, _: *mut c_void) -> Option<ui::RawDiv> {
+    super::dialog_scroll::reset();
     let mut card = ui::settings_card(None)?;
     let height = super::dialogs::window_size()
         .map(|(_, height)| (height - 120.0).clamp(160.0, 700.0))

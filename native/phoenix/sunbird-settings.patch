@@ -1,5 +1,5 @@
 diff --git a/crates/runtime-desktop/src/accessories.rs b/crates/runtime-desktop/src/accessories.rs
-index 12cb0c9..31f5ad1 100644
+index 12cb0c9..2e125f7 100644
 --- a/crates/runtime-desktop/src/accessories.rs
 +++ b/crates/runtime-desktop/src/accessories.rs
 @@ -262,7 +262,7 @@ static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -11,20 +11,23 @@ index 12cb0c9..31f5ad1 100644
  }
  
  /// The places wasm decorators draw on a message.
-@@ -807,6 +807,12 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
-    // SAFETY: `msg` is Discord's live `&MessageViewData` and `msg_off` was
-    // decoded from `build_message_body`'s own `message_id` read.
-    let message_id = unsafe { ptr::read_unaligned(msg.cast::<u8>().add(msg_off).cast::<u64>()) };
+@@ -803,10 +803,11 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
+       return build();
+    }
+ 
+-   let msg_off = BODY_MSG_ID_OFFSET.load(Ordering::Relaxed);
+-   // SAFETY: `msg` is Discord's live `&MessageViewData` and `msg_off` was
+-   // decoded from `build_message_body`'s own `message_id` read.
+-   let message_id = unsafe { ptr::read_unaligned(msg.cast::<u8>().add(msg_off).cast::<u64>()) };
++   // The body view's first large field can be an Arc, not its snowflake.
++   // MessageRow already supplies the verified id for this render thread.
++   let message_id = current_rendering_message_id();
++   if message_id == 0 { return build(); }
 +   let base_off = ROW_COLORS_OFFSET.load(Ordering::Relaxed);
-+   if let Some(argb) = crate::vencord_bridge::embedded_message_color(message_id) {
-+      // 101321's content style builder (0x148333bdd) selects RowColors+0x34
-+      // for ordinary text and +0x08 for pending text. +0x00 is not text.
-+      return unsafe { with_message_text_color(config.cast::<u8>().add(base_off), argb.rotate_left(8), build) };
-+   }
     let Some(color) = (message_id != 0)
        .then(|| cached_body_color(message_id))
        .flatten()
-@@ -814,7 +820,6 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
+@@ -814,7 +815,6 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
        return build();
     };
  
@@ -32,33 +35,16 @@ index 12cb0c9..31f5ad1 100644
     // SAFETY: `config` lives on `MessageRow::render`'s thread-local stack frame;
     // we temporarily override the two POD `u32` `0xRRGGBBAA` body text color
     // slots (`row_colors + 0x00` default and `+ 0x34` pending/muted) and restore
-@@ -837,6 +842,25 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
-    }
- }
+@@ -890,7 +890,7 @@ unsafe extern "C" fn render_row_detour(
+    // SAFETY: forwards all arguments verbatim to the original
+    // `MessageRow::render`.
+    let out = unsafe {
+-      orig(sret, row, a2, a3, s0, s1, s2, s3, s4, s5, s6, #[cfg(not(windows))] f0)
++      crate::message_colors::scoped(crate::vencord_bridge::embedded_message_color(message_id).is_some(),||orig(sret, row, a2, a3, s0, s1, s2, s3, s4, s5, s6, #[cfg(not(windows))] f0))
+    };
+    RENDERING.with(|slot| slot.set(prev));
  
-+/// Temporarily recolor only the two decoded text fields of the guarded native RowColors.
-+///
-+/// # Safety
-+/// `colors` points to the current render's writable RowColors (at least 0x38 bytes).
-+pub unsafe fn with_message_text_color<R>(colors: *mut u8, rgba: u32, render: impl FnOnce() -> R) -> R {
-+   struct Restore { colors: *mut u8, saved: [u32; 2] }
-+   impl Drop for Restore {
-+      fn drop(&mut self) {
-+         for (offset, value) in [0x08, 0x34].into_iter().zip(self.saved) {
-+            unsafe { self.colors.add(offset).cast::<u32>().write_unaligned(value) };
-+         }
-+      }
-+   }
-+   let saved = [0x08, 0x34].map(|offset| unsafe { colors.add(offset).cast::<u32>().read_unaligned() });
-+   let _restore = Restore { colors, saved };
-+   for offset in [0x08, 0x34] { unsafe { colors.add(offset).cast::<u32>().write_unaligned(rgba) }; }
-+   render()
-+}
-+
- #[allow(clippy::too_many_arguments)]
- unsafe extern "C" fn render_row_detour(
-    sret: *mut RawAnyElement,
-@@ -907,7 +931,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
+@@ -907,7 +907,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
        return;
     }
     double_click::wrap_row(sret, message_id);
@@ -82,10 +68,19 @@ index 5ea3fe8..9e50d23 100644
        actions,
     });
 diff --git a/crates/runtime-desktop/src/builtins.rs b/crates/runtime-desktop/src/builtins.rs
-index fa8d87e..90f60ae 100644
+index d06718c..faf613c 100644
 --- a/crates/runtime-desktop/src/builtins.rs
 +++ b/crates/runtime-desktop/src/builtins.rs
-@@ -100,7 +100,7 @@ struct Pair {
+@@ -78,6 +78,8 @@ type Word = MaybeUninit<usize>;
+ const WORD: usize = size_of::<usize>();
+ type CollectFn = unsafe extern "C" fn(*mut u8, *mut usize) -> *mut u8;
+ type ConvertFn = unsafe extern "C" fn(*mut u8, Word, *const u8, Word, Word) -> *mut u8;
++type MatcherFn = unsafe extern "C" fn(*mut u8, Word, Word, *const u8, usize, Word, Word) -> *mut u8;
++type ContextMatcherFn = unsafe extern "C" fn(*mut u8, Word, Word, *const u8, usize, Word, Word, Word, Word) -> *mut u8;
+ type LookupFn = unsafe extern "C" fn(*mut u8, Word, Word, *const u8, usize, Word, Word) -> *mut u8;
+ type SubmitFn = unsafe extern "C" fn(*mut u8, Word, u64, *const u8, usize, Word) -> *mut u8;
+ type ExecuteFn =
+@@ -104,7 +106,7 @@ struct Pair {
  const RC_COUNTS: usize = 2 * WORD;
  /// An intl key that doesn't exist, so Discord shows the description itself.
  const KEY: &str = "SUNBIRD_PLUGIN_COMMAND";
@@ -94,7 +89,75 @@ index fa8d87e..90f60ae 100644
  /// No app has it, and the list looks nothing up by it.
  const SECTION_APP: usize = 1;
  /// Built-in ids are `-{kind}`, which this never parses as.
-@@ -1651,7 +1651,9 @@ fn run(
+@@ -144,7 +146,8 @@ static CHOICES_FIT: AtomicU8 = AtomicU8::new(UNSURE);
+ static IDS_FIT: AtomicU8 = AtomicU8::new(UNSURE);
+ 
+ static COLLECT: OnceLock<CollectFn> = OnceLock::new();
+-static MATCHER: OnceLock<LookupFn> = OnceLock::new();
++static MATCHER: OnceLock<MatcherFn> = OnceLock::new();
++static CONTEXT_MATCHER: OnceLock<ContextMatcherFn> = OnceLock::new();
+ static BY_ID: OnceLock<LookupFn> = OnceLock::new();
+ static SUBMIT: OnceLock<SubmitFn> = OnceLock::new();
+ static EXECUTE: OnceLock<ExecuteFn> = OnceLock::new();
+@@ -524,7 +527,11 @@ unsafe fn hook_runs(
+    let hooked = unsafe {
+       [
+          hook!(image, code.collect => collect, &COLLECT),
+-         hook!(image, code.matcher => matcher, &MATCHER),
++         if code.matcher_context {
++            hook!(image, code.matcher => context_matcher, &CONTEXT_MATCHER)
++         } else {
++            hook!(image, code.matcher => matcher, &MATCHER)
++         },
+          hook!(image, code.by_id => by_id, &BY_ID),
+          hook!(image, submit => submit_detour, &SUBMIT),
+          hook!(image, run.execute => execute, &EXECUTE),
+@@ -1359,15 +1366,27 @@ unsafe fn text_at<'a>(text: *const u8, len: usize) -> Option<&'a str> {
+ /// Matches the composer's text to a plugin command, so it shows its options,
+ /// and asks for fresh suggestions as an option is typed.
+ unsafe extern "C" fn matcher(
+-   out: *mut u8,
+-   state: Word,
+-   channel: Word,
+-   text: *const u8,
+-   len: usize,
+-   intl: Word,
+-   intl_vtable: Word,
++   out: *mut u8, state: Word, channel: Word, text: *const u8, len: usize,
++   intl: Word, intl_vtable: Word,
++) -> *mut u8 {
++   let original = orig(&MATCHER);
++   unsafe { matched(out, state, text, len, intl, intl_vtable,
++      || original(out, state, channel, text, len, intl, intl_vtable)) }
++}
++
++unsafe extern "C" fn context_matcher(
++   out: *mut u8, state: Word, channel: Word, text: *const u8, len: usize,
++   context: Word, flag: Word, intl: Word, intl_vtable: Word,
++) -> *mut u8 {
++   let original = orig(&CONTEXT_MATCHER);
++   unsafe { matched(out, state, text, len, intl, intl_vtable,
++      || original(out, state, channel, text, len, context, flag, intl, intl_vtable)) }
++}
++
++unsafe fn matched(
++   out: *mut u8, state: Word, text: *const u8, len: usize,
++   intl: Word, intl_vtable: Word, fallback: impl FnOnce() -> *mut u8,
+ ) -> *mut u8 {
+-   let orig = orig(&MATCHER);
+    // SAFETY: the composer's text, `len` bytes.
+    let typed = unsafe { text_at(text, len) };
+    let found = std::panic::catch_unwind(|| {
+@@ -1390,7 +1409,7 @@ unsafe extern "C" fn matcher(
+    });
+    let Ok(Some((located, entry, command, rest, section))) = found else {
+       // SAFETY: forwards the matcher's arguments.
+-      return unsafe { orig(out, state, channel, text, len, intl, intl_vtable) };
++      return fallback();
+    };
+    let tail = located.code.command_size;
+    // SAFETY: `out` holds a whole match: the command, the section's `String`
+@@ -1727,7 +1746,9 @@ fn run(
        answer(Done::Ran(None));
        attach(name, &files, arguments)?
     };
@@ -105,6 +168,43 @@ index fa8d87e..90f60ae 100644
     (!answer(Done::Ran(text.clone()))).then_some(text).flatten()
  }
  
+@@ -2476,6 +2497,7 @@ mod tests {
+          slot_x8: false,
+       };
+       let code = BuiltinCode {
++         matcher_context:false,
+          collect:      callee,
+          convert:      callee,
+          matcher:      callee,
+@@ -2560,3 +2582,28 @@ mod tests {
+       assert!(answered.join().unwrap());
+    }
+ }
++
++#[cfg(test)]
++mod matcher_adapter_tests {
++   use super::*;
++
++   unsafe extern "C" fn legacy(out: *mut u8, state: Word, channel: Word, text: *const u8, len: usize, intl: Word, vtable: Word) -> *mut u8 {
++      unsafe { out.cast::<[usize; 6]>().write([state.assume_init(), channel.assume_init(), text as usize, len, intl.assume_init(), vtable.assume_init()]); }
++      out
++   }
++   unsafe extern "C" fn contextual(out: *mut u8, state: Word, channel: Word, text: *const u8, len: usize, context: Word, flag: Word, intl: Word, vtable: Word) -> *mut u8 {
++      unsafe { out.cast::<[usize; 8]>().write([state.assume_init(), channel.assume_init(), text as usize, len, context.assume_init(), flag.assume_init(), intl.assume_init(), vtable.assume_init()]); }
++      out
++   }
++   #[test]
++   fn both_matcher_abis_forward_every_original_argument_without_reordering() {
++      assert!(MATCHER.set(legacy).is_ok());
++      assert!(CONTEXT_MATCHER.set(contextual).is_ok());
++      let mut output = [0usize; 8];
++      let out = output.as_mut_ptr().cast::<u8>();
++      unsafe { assert_eq!(matcher(out, Word::new(11), Word::new(22), std::ptr::null(), 0, Word::new(55), Word::new(66)), out); }
++      assert_eq!(&output[..6], &[11, 22, 0, 0, 55, 66]);
++      unsafe { assert_eq!(context_matcher(out, Word::new(11), Word::new(22), std::ptr::null(), 0, Word::new(33), Word::new(44), Word::new(55), Word::new(66)), out); }
++      assert_eq!(output, [11, 22, 0, 0, 33, 44, 55, 66]);
++   }
++}
 diff --git a/crates/runtime-desktop/src/commands.rs b/crates/runtime-desktop/src/commands.rs
 index add8cd4..75de631 100644
 --- a/crates/runtime-desktop/src/commands.rs
@@ -135,10 +235,10 @@ index add8cd4..75de631 100644
        .any(|entry| entry.name == phoenix_runtime::debug::COMMAND)
     {
 diff --git a/crates/runtime-desktop/src/composer/input.rs b/crates/runtime-desktop/src/composer/input.rs
-index 78b60c6..72220c1 100644
+index 47623ee..b10bae7 100644
 --- a/crates/runtime-desktop/src/composer/input.rs
 +++ b/crates/runtime-desktop/src/composer/input.rs
-@@ -64,7 +64,7 @@ struct Edit {
+@@ -67,7 +67,7 @@ struct Edit {
     done:    mpsc::Sender<()>,
  }
  
@@ -148,7 +248,7 @@ index 78b60c6..72220c1 100644
        Ok(input) => input,
        Err(err) => {
 diff --git a/crates/runtime-desktop/src/context_menu.rs b/crates/runtime-desktop/src/context_menu.rs
-index d2bb4ce..f4a5473 100644
+index 5e94327..7aaa55e 100644
 --- a/crates/runtime-desktop/src/context_menu.rs
 +++ b/crates/runtime-desktop/src/context_menu.rs
 @@ -260,6 +260,7 @@ pub struct ActionMeta {
@@ -188,7 +288,7 @@ index d2bb4ce..f4a5473 100644
                    (Some(Owner::Wasm { action, child }), Some((id, channel))) => {
                       phoenix_runtime::wasm_action_press(
                          action,
-@@ -1159,6 +1166,7 @@ fn menu_actions(target: Target) -> (Vec<ActionMeta>, Vec<ActionMeta>) {
+@@ -1163,6 +1170,7 @@ fn menu_actions(target: Target) -> (Vec<ActionMeta>, Vec<ActionMeta>) {
              return true;
           }
           match (action.owner, target) {
@@ -196,7 +296,7 @@ index d2bb4ce..f4a5473 100644
              (Owner::Wasm { action: id, .. }, Target::Message { id: message, channel }) => {
                 shown(action.id, target, || {
                    phoenix_runtime::wasm_action_asked(id, &message_json(message, channel))
-@@ -1528,7 +1536,7 @@ fn ask_children(owner: Owner, parent: u64, target: Target) -> Option<Vec<ChoiceS
+@@ -1532,7 +1540,7 @@ fn ask_children(owner: Owner, parent: u64, target: Target) -> Option<Vec<ChoiceS
           let engine = phoenix_runtime::try_engine()?;
           crate::js::ui::menu_children(&engine, parent, target.kind(), target.id())
        },
@@ -206,10 +306,10 @@ index d2bb4ce..f4a5473 100644
  }
  
 diff --git a/crates/runtime-desktop/src/discord.rs b/crates/runtime-desktop/src/discord.rs
-index 2da2b1d..f332692 100644
+index 9f49605..a8b6ec9 100644
 --- a/crates/runtime-desktop/src/discord.rs
 +++ b/crates/runtime-desktop/src/discord.rs
-@@ -1637,6 +1637,10 @@ fn observe(
+@@ -1643,6 +1643,10 @@ fn observe(
     headers: &[(String, String)],
     body: &[u8],
  ) -> (Observed, Option<Vec<u8>>) {
@@ -234,7 +334,7 @@ index eecd83b..6c6426b 100644
        actions,
     };
 diff --git a/crates/runtime-desktop/src/double_click.rs b/crates/runtime-desktop/src/double_click.rs
-index fd15d50..7af06bf 100644
+index b579fd2..29889af 100644
 --- a/crates/runtime-desktop/src/double_click.rs
 +++ b/crates/runtime-desktop/src/double_click.rs
 @@ -43,6 +43,10 @@ const LEFT: u8 = 2;
@@ -249,10 +349,10 @@ index fd15d50..7af06bf 100644
  static WASM_ACTIVE: AtomicBool = AtomicBool::new(false);
  /// The message whose menu a double click pressed, and when: Discord builds a
 diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
-index 7810c07..fd45cba 100644
+index 30030e1..c9c8e5b 100644
 --- a/crates/runtime-desktop/src/gpui.rs
 +++ b/crates/runtime-desktop/src/gpui.rs
-@@ -389,30 +389,39 @@ pub enum Tab {
+@@ -509,30 +509,39 @@ pub enum Tab {
     Catalog,
     General,
     Updater,
@@ -296,7 +396,7 @@ index 7810c07..fd45cba 100644
     }
  
     /// The tab, or General in place of one that is hidden.
-@@ -427,6 +436,8 @@ impl Tab {
+@@ -547,6 +556,8 @@ impl Tab {
           Self::Themes => "sunbird-themes",
           Self::Catalog => "sunbird-catalog",
           Self::Updater => "sunbird-updater",
@@ -305,7 +405,7 @@ index 7810c07..fd45cba 100644
        }
     }
  }
-@@ -2326,6 +2337,9 @@ pub fn image_any(source: &str, width: f32, height: f32, radius: f32) -> Option<R
+@@ -2514,6 +2525,9 @@ pub fn image_any(source: &str, width: f32, height: f32, radius: f32) -> Option<R
  
  /// [`image_any`] taking encoded [`gpui_px`] or [`gpui_rems`] lengths.
  fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<RawAnyElement> {
@@ -315,7 +415,7 @@ index 7810c07..fd45cba 100644
     let sym = SYMBOLS.get()?;
     let img = IMG.get()?;
     let mut built = RawImg::zeroed();
-@@ -2357,6 +2371,11 @@ fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<Raw
+@@ -2545,6 +2559,11 @@ fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<Raw
           ptr: style,
           at:  &sym.layout.style,
        };
@@ -327,7 +427,7 @@ index 7810c07..fd45cba 100644
        s.length(s.at.size[0], width);
        s.length(s.at.size[1], height);
        s.lengths(&s.at.corner_radii, radius);
-@@ -2662,6 +2681,9 @@ pub fn render_sunbird_page(
+@@ -2850,6 +2869,9 @@ pub fn render_sunbird_page(
     window: *mut c_void,
     app: *mut c_void,
  ) -> bool {
@@ -337,7 +437,7 @@ index 7810c07..fd45cba 100644
     let Some(sym) = SYMBOLS.get() else {
        return false;
     };
-@@ -2783,3 +2805,14 @@ mod tests {
+@@ -2971,3 +2993,14 @@ mod tests {
        assert!(!matches_query("message-logger", desc, "typing"));
     }
  }
@@ -388,10 +488,10 @@ index 3c5203b..10381cf 100644
  /// filed by [`register`], or one of Discord's own `icons/<Name>.svg` Mana
  /// icons. URL icons have none.
 diff --git a/crates/runtime-desktop/src/js/ui.rs b/crates/runtime-desktop/src/js/ui.rs
-index e3a4d84..71ff15f 100644
+index ba31669..d03cad9 100644
 --- a/crates/runtime-desktop/src/js/ui.rs
 +++ b/crates/runtime-desktop/src/js/ui.rs
-@@ -2451,6 +2451,8 @@ fn notify<'js>(
+@@ -2428,6 +2428,8 @@ fn notify<'js>(
        accent,
        duration,
        pressable: on_press.is_some(),
@@ -401,10 +501,10 @@ index e3a4d84..71ff15f 100644
        actions: Vec::new(),
     }) else {
 diff --git a/crates/runtime-desktop/src/lib.rs b/crates/runtime-desktop/src/lib.rs
-index c41e24a..f5659d5 100644
+index 3da5ac1..ec0974a 100644
 --- a/crates/runtime-desktop/src/lib.rs
 +++ b/crates/runtime-desktop/src/lib.rs
-@@ -43,6 +43,7 @@ mod gif_menu;
+@@ -47,6 +47,7 @@ mod gif_menu;
  mod gif_paste;
  mod gif_picker;
  mod gpui;
@@ -412,7 +512,12 @@ index c41e24a..f5659d5 100644
  #[cfg(any(x86_desktop, target_os = "macos"))]
  mod gpui_shortcuts;
  mod gpui_font;
-@@ -65,6 +66,7 @@ mod message;
+@@ -65,10 +66,12 @@ mod managed;
+ mod markup;
+ mod members;
+ mod message;
++mod message_colors;
+ #[cfg(x86_desktop)]
  mod message_fade;
  mod modal;
  mod notices;
@@ -420,7 +525,7 @@ index c41e24a..f5659d5 100644
  mod observers;
  mod onboarding;
  mod os;
-@@ -1416,6 +1418,8 @@ impl Platform for Desktop {
+@@ -1445,6 +1448,8 @@ impl Platform for Desktop {
           accent:    None,
           duration:  (!sticky).then_some(notices::DURATION),
           pressable: false,
@@ -430,10 +535,10 @@ index c41e24a..f5659d5 100644
              notices::Picture {
                 url:   picture.url.to_owned(),
 diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
-index abd0506..edb391f 100644
+index 8015967..36f7378 100644
 --- a/crates/runtime-desktop/src/mana_theme.rs
 +++ b/crates/runtime-desktop/src/mana_theme.rs
-@@ -367,6 +367,23 @@ const fn layout_within_bounds(size: usize, colors_size: usize, layout: ManaTheme
+@@ -378,6 +378,23 @@ const fn layout_within_bounds(size: usize, colors_size: usize, layout: ManaTheme
        && layout.gradient_tag < size
  }
  
@@ -457,7 +562,7 @@ index abd0506..edb391f 100644
  /// Locates, self-tests, and hooks `App::set_global::<ManaTheme>` during
  /// `prepare()`.
  pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
-@@ -1162,6 +1179,16 @@ fn store_palette_cache(pal: SunbirdPalette) {
+@@ -1188,6 +1205,16 @@ fn store_palette_cache(pal: SunbirdPalette) {
     }
  }
  
@@ -474,7 +579,7 @@ index abd0506..edb391f 100644
  fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
     let fallback = SunbirdPalette::default();
     let mut table = colors.clone();
-@@ -1174,6 +1201,18 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
+@@ -1200,6 +1227,18 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
        }
        default
     };
@@ -493,7 +598,7 @@ index abd0506..edb391f 100644
     store_palette_cache(SunbirdPalette {
        bg_surface: pick(
           &["background-surface-high", "background-base-lower"],
-@@ -1422,6 +1461,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
+@@ -1452,6 +1491,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
        unsafe { orig_fn(app, incoming) };
        return;
     };
@@ -506,7 +611,7 @@ index abd0506..edb391f 100644
     if incoming.is_null() || IN_DETOUR.with(Cell::get) {
        // SAFETY: forwarding untouched arguments to original `set_global`.
        unsafe { (hooks.orig_set_global)(app, incoming) };
-@@ -1455,7 +1500,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
+@@ -1485,7 +1530,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
        && !theme.is_null()
        && !IN_DETOUR.with(Cell::get)
        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -515,11 +620,85 @@ index abd0506..edb391f 100644
        }))
        .is_err()
     {
+diff --git a/crates/runtime-desktop/src/message_colors.rs b/crates/runtime-desktop/src/message_colors.rs
+new file mode 100644
+index 0000000..d1123c9
+--- /dev/null
++++ b/crates/runtime-desktop/src/message_colors.rs
+@@ -0,0 +1,68 @@
++//! Scoped equivalents of MessageLogger's CSS custom properties.
++
++use std::{cell::Cell,ffi::c_void,sync::OnceLock};
++use phoenix_hook::image::Image;
++use crate::located::LazyIndex;
++
++// SemanticColors::get returns Option<u32> as tag in RAX and value in RDX.
++// Rust's native tuple ABI preserves that pair; a C struct would use an sret.
++type Get = unsafe fn(*const u8,*const u8,usize)->(usize,usize);
++static ORIGINAL:OnceLock<Get>=OnceLock::new();
++thread_local! {static ACTIVE:Cell<bool>=const{Cell::new(false)};}
++
++pub fn scoped<R>(enabled:bool,render:impl FnOnce()->R)->R {
++    struct Restore(bool);
++    impl Drop for Restore {fn drop(&mut self){ACTIVE.set(self.0);}}
++    let _restore=Restore(ACTIVE.replace(enabled));render()
++}
++fn role(name:&[u8])->u8 {
++    match name {
++        b"text-default"|b"text-normal"|b"text-muted"|b"text-subtle"|b"interactive-icon-default"|b"icon-default"=>1,
++        b"embed-title"|b"text-link"|b"text-strong"=>2,
++        _=>0,
++    }
++}
++unsafe fn get(colors:*const u8,name:*const u8,len:usize)->(usize,usize) {
++    let original=*ORIGINAL.wait();
++    let result=unsafe{original(colors,name,len)};
++    if result.0!=1 || !ACTIVE.get() || name.is_null() || len>128 {return result;}
++    let token=unsafe{std::slice::from_raw_parts(name,len)};
++    let (semantic, fallback): (&[u8], u32) = match role(token) {
++        1 => (b"status-danger", crate::mana_theme::sunbird_palette().danger.to_rgba_u32()),
++        2 => (b"red-460", 0xbe3535ff),
++        _ => return result,
++    };
++    let themed = unsafe { original(colors, semantic.as_ptr(), semantic.len()) };
++    (result.0, if themed.0 == 1 { themed.1 } else { fallback as usize })
++}
++pub fn install(image:&Image<'static>,ix:&LazyIndex<'_>) {
++    let result=crate::located::get("mana_theme::semantic_get",||phoenix_sigs::locate::mana_theme::semantic_get(ix));
++    let Ok(address)=result else {log::warn!("MessageLogger semantic text colors unavailable: {result:?}");return};
++    let original: Get=unsafe{std::mem::transmute(address)};
++    let mutable=match phoenix_sigs::locate::mana_theme::mana_theme(ix){Ok(found)=>found,Err(_)=>return};
++    let mut table=vec![0x5a5a5a5a5a5a5a5au64;mutable.colors_size.div_ceil(8)];
++    let get_mut:unsafe extern "C" fn(*mut u8,*const u8,usize)->*mut u32=unsafe{std::mem::transmute(mutable.get_mut)};
++    let token=b"text-default";
++    let slot=unsafe{get_mut(table.as_mut_ptr().cast(),token.as_ptr(),token.len())};
++    let offset=(slot as usize).checked_sub(table.as_ptr() as usize);
++    if !offset.is_some_and(|at|at+4<=mutable.colors_size && at%4==0){log::warn!("MessageLogger semantic color validation failed");return;}
++    unsafe{slot.write(0x12345678)};
++    let pair=unsafe{original(table.as_ptr().cast(),token.as_ptr(),token.len())};
++    if pair.0!=1 || pair.1 as u32!=0x12345678{log::warn!("MessageLogger semantic color return ABI failed: {pair:x?}");return;}
++    let Some(trampoline)=(unsafe{crate::hook::<Get>(image,address,get as *const c_void as usize,"MessageLogger semantic text colors")}) else{return};
++    let _=ORIGINAL.set(trampoline);
++    log::info!("MessageLogger: semantic text colors validated and hooked @ {address:#x}");
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn original_css_roles_never_recolor_backgrounds_or_hover(){
++        for token in [b"text-default".as_slice(),b"text-muted",b"interactive-icon-default"]{assert_eq!(role(token),1);}
++        for token in [b"embed-title".as_slice(),b"text-link",b"text-strong"]{assert_eq!(role(token),2);}
++        for token in [b"background-message-hover".as_slice(),b"background-base-low",b"border-subtle"]{assert_eq!(role(token),0);}
++        scoped(true,||{assert!(ACTIVE.get());scoped(false,||assert!(!ACTIVE.get()));assert!(ACTIVE.get());});
++        assert!(!ACTIVE.get());
++    }
++}
 diff --git a/crates/runtime-desktop/src/modal.rs b/crates/runtime-desktop/src/modal.rs
-index efdad45..46b74b1 100644
+index b11f369..52ce0b7 100644
 --- a/crates/runtime-desktop/src/modal.rs
 +++ b/crates/runtime-desktop/src/modal.rs
-@@ -179,6 +179,8 @@ pub type OnPress = Arc<dyn Fn() + Send + Sync>;
+@@ -181,6 +181,8 @@ pub type OnPress = Arc<dyn Fn() + Send + Sync>;
  /// A section inside a native GPUI page modal (`phoenix.ui.openPage`).
  #[derive(Clone)]
  pub enum ModalSection {
@@ -528,7 +707,7 @@ index efdad45..46b74b1 100644
     Buttons {
        title:   Option<String>,
        buttons: Vec<ModalButton>,
-@@ -3408,7 +3410,7 @@ fn build_page_body(
+@@ -3444,7 +3446,7 @@ fn build_page_body(
              block = gpui::push_div(block, row);
              body = gpui::push_div(body, block);
           },
@@ -537,7 +716,7 @@ index efdad45..46b74b1 100644
           ModalSection::Text { title, text } => {
              let mut block = titled_block(6.0, None, title.as_deref())?;
              for line in text.lines() {
-@@ -4096,6 +4098,12 @@ fn titled_block(gap: f32, label: Option<&str>, description: Option<&str>) -> Opt
+@@ -4217,6 +4219,12 @@ fn titled_block(gap: f32, label: Option<&str>, description: Option<&str>) -> Opt
     Some(block)
  }
  
@@ -550,7 +729,7 @@ index efdad45..46b74b1 100644
  /// A [`ModalSection::Field`]: its label, description, and text box.
  fn field_block(
     window: *mut c_void,
-@@ -4262,6 +4270,12 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+@@ -4383,6 +4391,12 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
        schedule_next_frame(window, app);
     }
  
@@ -563,7 +742,7 @@ index efdad45..46b74b1 100644
     MODAL_ACTIONS
        .lock()
        .unwrap_or_else(PoisonError::into_inner)
-@@ -4583,6 +4597,10 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+@@ -4704,6 +4718,10 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
        any.assume_init()
     };
  
@@ -574,13 +753,18 @@ index efdad45..46b74b1 100644
     let alpha = progress.clamp(0.0, 1.0);
     let mut scrim = gpui::raw_div()?;
     gpui::style_div(&mut scrim, |s| {
-@@ -4696,3 +4714,6 @@ mod tests {
+@@ -4817,3 +4835,11 @@ mod tests {
        assert_eq!(super::caret_indent("x", 1), 0);
     }
  }
 +
 +/// Dismiss the current embedded page through the existing modal lifecycle.
 +pub fn dismiss() { close_active(); }
++
++/// Whether the currently visible page uses the embedded Vencord dialog.
++pub fn embedded_open()->bool {
++   ACTIVE_MODAL.try_lock().is_ok_and(|state|matches!(state.active.as_ref(),Some(ActiveModal::Page{spec,..}) if spec.sections.iter().any(|section|matches!(section,ModalSection::Embedded(_)))))
++}
 diff --git a/crates/runtime-desktop/src/no_track.rs b/crates/runtime-desktop/src/no_track.rs
 new file mode 100644
 index 0000000..2318313
@@ -777,6 +961,49 @@ index a658dac..f9cc75a 100644
        s.length(s.at.size[0], gpui_px(width));
     });
     // A press on a banner stays on it: under Settings lies its backdrop, which
+diff --git a/crates/runtime-desktop/src/ready.rs b/crates/runtime-desktop/src/ready.rs
+index 2febb13..7652690 100644
+--- a/crates/runtime-desktop/src/ready.rs
++++ b/crates/runtime-desktop/src/ready.rs
+@@ -99,7 +99,8 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
+    let source = match found {
+       Ok(source) => source,
+       Err(err) => {
+-         log::warn!("ready: {err}, READY hooks stay off");
++         log::warn!("ready: {err}; checking immutable READY observer");
++         install_observer(image,ix);
+          return;
+       },
+    };
+@@ -255,3 +256,28 @@ extern "C" fn supplemental_parse(out: *mut u8, ptr: *const u8, len: usize) -> *m
+    // SAFETY: the trampoline runs the original parse with Phoenix's arguments.
+    unsafe { original(out, ptr, len) }
+ }
++
++// Canary inlines the text reader into this five-argument helper. This route
++// observes the original JSON only; arbitrary third-party READY rewrites remain unsupported.
++type ObserverFn=unsafe extern "C" fn(*mut u8,usize,*const u8,usize,usize)->*mut u8;
++static OBSERVER:OnceLock<ObserverFn>=OnceLock::new();
++fn install_observer(image:&Image<'static>,ix:&crate::located::LazyIndex<'_>){
++    let found=crate::located::get("ready::observer",||{
++        let handler=gateway::original_handler("READY").ok_or("READY handler missing")?;
++        let parse=ready::ready_parse(ix,handler)?;ready::ready_observer(ix,&parse)
++    });
++    let Ok(found)=found else {log::warn!("ready observer: {found:?}");return};
++    if let Some(original)=unsafe{crate::hook_sret::<ObserverFn>(image,found.func,observe_ready as *const () as usize,"READY immutable observer")} {
++        let _=OBSERVER.set(original);log::info!("ready: immutable READY observer hooked @ {:#x}",found.func);
++    }
++}
++unsafe extern "C" fn observe_ready(out:*mut u8,session:usize,text:*const u8,len:usize,state:usize)->*mut u8{
++    let _=std::panic::catch_unwind(||{
++        if text.is_null() || len==0 || len>TEXT_MAX{return;}
++        let bytes=unsafe{std::slice::from_raw_parts(text,len)};
++        let Ok(json)=std::str::from_utf8(bytes) else{return};
++        let Ok(data)=serde_json::from_str::<serde_json::Value>(json) else{return};
++        if data["user"]["id"].as_str().is_some() && data["guilds"].is_array(){let _=gateway::embedded("READY",json);}
++    });
++    unsafe{OBSERVER.wait()(out,session,text,len,state)}
++}
 diff --git a/crates/runtime-desktop/src/rows.rs b/crates/runtime-desktop/src/rows.rs
 index cd3e5cb..87ada44 100644
 --- a/crates/runtime-desktop/src/rows.rs
@@ -810,21 +1037,23 @@ index a28778c..74e7762 100644
        return returned;
     }
 diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
-index ac70d53..ccb06cb 100644
+index d1211f4..c933471 100644
 --- a/crates/runtime-desktop/src/settings.rs
 +++ b/crates/runtime-desktop/src/settings.rs
-@@ -239,8 +239,8 @@ struct Group {
+@@ -266,10 +266,8 @@ struct Group {
     after:     usize,
     kind:      usize,
     separator: u32,
 -   icons:     [u16; 5],
 -   clicks:    [RcFnVtbl; 5],
+-   /// The inlined push and the `Vec`'s offset from the category entry, where
+-   /// the sidebar has no push to hook.
 +   icons:     [u16; 7],
 +   clicks:    [RcFnVtbl; 7],
+    inline:    Option<(VecPusher, isize)>,
  }
  
- pub fn has_sidebar_pages() -> bool {
-@@ -307,7 +307,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
+@@ -337,7 +335,7 @@ pub fn install(image: &Image<'static>, ix: &crate::located::LazyIndex<'_>) {
           "desktop settings: Sunbird has its own entry, page {} stays Phoenix",
           phoenix_page()
        );
@@ -833,7 +1062,7 @@ index ac70d53..ccb06cb 100644
        relabel(image, ix);
     }
  }
-@@ -444,13 +444,15 @@ fn sidebar_group(
+@@ -511,13 +509,15 @@ fn sidebar_group(
        page_clicked::<2> as *const c_void,
        page_clicked::<3> as *const c_void,
        page_clicked::<4> as *const c_void,
@@ -848,9 +1077,9 @@ index ac70d53..ccb06cb 100644
 -      icons: group.icons,
 +      icons: [group.icons[0], group.icons[1], group.icons[2], group.icons[3], group.icons[4], locate::mana_icon(ix, "Cloud").unwrap_or(group.icons[3]), locate::mana_icon(ix, "ArrowsRotate").or_else(|_| locate::mana_icon(ix, "ArrowClockwise")).unwrap_or(group.icons[4])],
        clicks: callbacks.map(|callback| RcFnVtbl::sized(callback, size, align)),
-    })
- }
-@@ -975,10 +977,10 @@ fn push_sunbird(push: PushFn, list: *mut c_void, rows: &Rows) {
+       // SAFETY: the push the locator decoded in this image.
+       inline: group.list.map(|list| (unsafe { VecPusher::new(rows.push) }, list)),
+@@ -1062,10 +1062,10 @@ fn push_sunbird(push: VecPusher, list: *mut c_void, rows: &Rows) {
        let mut entry = Scratch::<MAX_ENTRY>::zeroed();
        let heading = Heading {
           kind:     group.kind,
@@ -901,10 +1130,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..eb85f21
+index 0000000..07c9aaf
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,347 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -1148,6 +1377,7 @@ index 0000000..eb85f21
 +   crate::ready::install(&image, &ix);
 +   crate::observers::install(&image, &ix);
 +   crate::message::install(&ix);
++   crate::message_colors::install(&image,&ix);
 +   crate::accessories::install(&image, &ix);
 +
 +   crate::accessories::install_optimistic_delete(&image, &ix);
@@ -1230,7 +1460,6 @@ index 0000000..eb85f21
 +   });
 +}
 +
-+pub use crate::accessories::with_message_text_color;
 +
 +pub fn embedded_filter_request(method: &str, url: &str, body: &[u8]) -> Option<NativeRequest> { (PLUGINS.get()?.filter_request)(method, url, body) }
 +pub fn embedded_command_visible(name: &str, channel: u64) -> bool { PLUGINS.get().is_some_and(|plugins| (plugins.command_visible)(name, channel)) }
@@ -1239,16 +1468,24 @@ index 0000000..eb85f21
 +pub fn embedded_rendering_enabled(context: &str) -> bool { PLUGINS.get().is_none_or(|plugins| (plugins.rendering_enabled)(context)) }
 +pub fn author_profile(id: &str) -> Result<Vec<u8>, String> {
 +   if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) { return Err("Invalid author ID".into()); }
-+   let response = crate::discord::send("GET", &format!("/users/{id}"), vec![], vec![]).map_err(|error| error.to_string())?;
-+   if response.status != 200 { return Err(format!("Author lookup returned {}", response.status)); }
++   let response = crate::discord::send("GET", &format!("/users/{id}/profile?with_mutual_guilds=false&with_mutual_friends=false"), vec![], vec![]).map_err(|error| error.to_string())?;
++   if response.status == 200 {
++      if let Ok(profile)=serde_json::from_slice::<serde_json::Value>(&response.body) {
++         if profile["user"]["id"].as_str()==Some(id) { return serde_json::to_vec(&profile["user"]).map_err(|error|error.to_string()); }
++      }
++   }
++   let response=crate::discord::send("GET",&format!("/users/{id}"),vec![],vec![]).map_err(|error|error.to_string())?;
++   if response.status!=200 {return Err(format!("Author lookup returned {}",response.status));}
 +   Ok(response.body)
 +}
 +pub fn modal_refresh() { crate::modal::force_redraw(); }
++
++pub fn embedded_modal_open()->bool {crate::modal::embedded_open()}
 diff --git a/crates/runtime/src/discord.rs b/crates/runtime/src/discord.rs
-index 2fe2599..c39c5f6 100644
+index f802069..ce9bcf3 100644
 --- a/crates/runtime/src/discord.rs
 +++ b/crates/runtime/src/discord.rs
-@@ -164,6 +164,8 @@ static REQUEST_HOOKS: LazyLock<Mutex<Vec<RequestHook>>> = LazyLock::new(Mutex::d
+@@ -148,6 +148,8 @@ static REQUEST_HOOKS: LazyLock<Mutex<Vec<RequestHook>>> = LazyLock::new(Mutex::d
  static REQUEST_HOOK_COUNT: AtomicUsize = AtomicUsize::new(0);
  static RESPONSE_HOOKS: LazyLock<Mutex<Vec<RequestHook>>> = LazyLock::new(Mutex::default);
  static RESPONSE_HOOK_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -1257,16 +1494,17 @@ index 2fe2599..c39c5f6 100644
  
  /// Outcome of running matching `phoenix.discord.onRequest` hooks.
  pub enum RequestAction {
-@@ -557,7 +559,7 @@ pub fn observe_request(
- pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
-    let path = api_path(url)?;
-    let hooks = matching_response_hooks(method, path);
--   (!hooks.is_empty()).then(|| {
-+   (!hooks.is_empty() || EMBEDDED_RESPONSE.get().is_some()).then(|| {
+@@ -576,7 +578,8 @@ pub fn watch_response(method: &str, url: &str) -> Option<InFlight> {
+       .into_iter()
+       .map(|awaited| awaited.status)
+       .collect::<Vec<_>>();
+-   (!hooks.is_empty() || !awaited.is_empty()).then(|| {
++   (!hooks.is_empty() || !awaited.is_empty() || EMBEDDED_RESPONSE.get().is_some()).then(|| {
++
        InFlight {
           method: method.to_owned(),
           path: path.to_owned(),
-@@ -637,6 +639,9 @@ pub fn take_response(id: u64) -> Option<InFlight> {
+@@ -659,6 +662,9 @@ pub fn take_response(id: u64) -> Option<InFlight> {
  /// body to deliver, the originals when they take longer than 4 seconds. Blocks.
  #[must_use]
  pub fn run_response_hooks(in_flight: InFlight, status: i32, body: Vec<u8>) -> (i32, Vec<u8>) {
@@ -1277,7 +1515,7 @@ index 2fe2599..c39c5f6 100644
        crate::traffic::finish(id, status, &body, in_flight.at.elapsed());
     }
 diff --git a/crates/runtime/src/gateway.rs b/crates/runtime/src/gateway.rs
-index 83f27fb..3496646 100644
+index 0666ffa..e415c31 100644
 --- a/crates/runtime/src/gateway.rs
 +++ b/crates/runtime/src/gateway.rs
 @@ -75,6 +75,14 @@ struct Gateway {
@@ -1295,7 +1533,7 @@ index 83f27fb..3496646 100644
  impl Gateway {
     fn original(&self, id: EventId) -> GatewayHandler {
        let addr = self.originals[id.index()].load(Ordering::Acquire);
-@@ -469,6 +477,8 @@ pub fn original_handler(name: &str) -> Option<usize> {
+@@ -501,6 +509,8 @@ pub fn original_handler(name: &str) -> Option<usize> {
  /// same-client optimistic delete. Returns `true` when a plugin requested
  /// dropping the deletion.
  pub fn check_optimistic_delete(channel_id: u64, message_id: u64) -> bool {
@@ -1304,7 +1542,7 @@ index 83f27fb..3496646 100644
     let Some(gateway) = GATEWAY.get() else {
        return false;
     };
-@@ -495,6 +505,11 @@ pub fn check_optimistic_delete(channel_id: u64, message_id: u64) -> bool {
+@@ -527,6 +537,11 @@ pub fn check_optimistic_delete(channel_id: u64, message_id: u64) -> bool {
  /// Its `after` hooks run before Phoenix applies it, and it cannot be dropped.
  pub fn intercept(event: EventId, data: &str) -> Option<String> {
     let gateway = GATEWAY.get()?;
@@ -1316,7 +1554,7 @@ index 83f27fb..3496646 100644
     let owners = gateway.owners(event);
     if owners == 0 || IN_JS.get() {
        return None;
-@@ -517,7 +532,7 @@ pub fn intercept(event: EventId, data: &str) -> Option<String> {
+@@ -566,7 +581,7 @@ pub fn observe(event: EventId, data: &str) {
  
  /// Whether a plugin hooks `event`.
  pub fn listened(event: EventId) -> bool {
@@ -1325,9 +1563,9 @@ index 83f27fb..3496646 100644
        .get()
        .is_some_and(|gateway| gateway.hooked[event.index()].load(Ordering::Acquire) != 0)
  }
-@@ -755,6 +770,22 @@ unsafe fn run_detour(
-    // SAFETY: forwarded to the hooked handler unchanged or with replaced data.
-    let call = |event: &GatewayEvent| unsafe { original(store, event, ctx) };
+@@ -910,6 +925,22 @@ unsafe fn run_detour(
+       _ => {},
+    }
  
 +   if let Some(json) = data() {
 +      match embedded(name, json) {
@@ -1349,10 +1587,10 @@ index 83f27fb..3496646 100644
     let (true, Some(state), false) = (owners != 0, STATE.get(), IN_JS.get()) else {
        return call(event);
 diff --git a/crates/sigs/src/locate.rs b/crates/sigs/src/locate.rs
-index 347a130..c99b6f7 100644
+index 6da648f..0e1538f 100644
 --- a/crates/sigs/src/locate.rs
 +++ b/crates/sigs/src/locate.rs
-@@ -2929,3 +2929,8 @@ mod tests {
+@@ -3388,3 +3388,8 @@ mod tests {
        assert_eq!(text(Frame::Stack, Register::R9), "lea r9,[rsp+8]");
     }
  }
@@ -1361,12 +1599,518 @@ index 347a130..c99b6f7 100644
 +
 +#[cfg(desktop_locators)]
 +pub mod no_track;
+diff --git a/crates/sigs/src/locate/commands.rs b/crates/sigs/src/locate/commands.rs
+index de01a33..03a078b 100644
+--- a/crates/sigs/src/locate/commands.rs
++++ b/crates/sigs/src/locate/commands.rs
+@@ -314,6 +314,8 @@ pub struct BuiltinCode {
+    /// Option<Matched>`, `Matched` being the command, the section's `String`,
+    /// a flag byte, then the `&str` after the name.
+    pub matcher:      Callee,
++   #[serde(default)]
++   pub matcher_context: bool,
+    /// `by_id(out, state, channel, id, len, intl, intl_vtable) ->
+    /// Option<Command>` for a `-{kind}` id.
+    pub by_id:        Callee,
+@@ -356,14 +358,16 @@ pub fn builtin_code(ix: &Index<'_>, table: &BuiltinTable) -> Found<BuiltinCode>
+    for (func, most, what) in [
+       (collect.start, 2, "collect"),
+       (convert.start, 5, "convert"),
+-      (matcher.func, 7, "matcher"),
++      (matcher.func, 9, "matcher"),
+       (by_id.start, 7, "lookup by id"),
+    ] {
+       at_most(ix, func, most, what)?;
+    }
++   let matcher_context = matcher_context(reached_arity(ix, &ix.func(matcher.func)?))?;
+    Ok(BuiltinCode {
+       collect: Callee::of(ix, &collect),
+       convert: Callee::of(ix, &convert),
++      matcher_context,
+       matcher,
+       by_id: Callee::of(ix, &by_id),
+       command_size,
+@@ -371,6 +375,15 @@ pub fn builtin_code(ix: &Index<'_>, table: &BuiltinTable) -> Found<BuiltinCode>
+    })
+ }
+ 
++// The old adapter reads intl at 5/6; the reviewed contextual adapter reads it at 7/8.
++fn matcher_context(arity: Option<usize>) -> Found<bool> {
++   match arity {
++      Some(7) => Ok(false),
++      Some(9) => Ok(true),
++      _ => Err(format!("the built-in command matcher has an unreviewed argument layout: {arity:?}")),
++   }
++}
++
+ /// `getBuiltInCommands`, the loader of the table whose last call is `collect`,
+ /// which converts entries through `builtin_commands.rs`. 2498's listing carries
+ /// no `getBuiltInCommands` name.
+@@ -2157,3 +2170,26 @@ fn niche_variants(ix: &Index<'_>, func: &Func<'_>) -> Option<u64> {
+       })
+       .max()
+ }
++
++#[cfg(test)]
++mod matcher_tests {
++   use super::*;
++   use crate::index::test_image;
++   use phoenix_hook::image::{Format, FunctionStarts};
++
++   #[test]
++   fn matcher_stack_arguments_choose_only_reviewed_adapters() {
++      for (stack_slot, expected) in [(0x38, Ok(false)), (0x48, Ok(true)), (0x40, Err(())), (0x50, Err(()))] {
++         // mov rax,[rsp+last-argument]; ret. Function starts are encoded independently
++         // so this exercises the real flow/argument decoder, not a version fixture.
++         let mut bytes = vec![0x48, 0x8b, 0x44, 0x24, stack_slot, 0xc3];
++         bytes.push(1);
++         let mut image = test_image::image(Format::MachO, bytes);
++         image.function_starts = Some(FunctionStarts::new(test_image::BASE + 6, 1, test_image::BASE - 1));
++         let ix = Index::new(&image, Isa::X86_64 { win64: true });
++         let func = ix.func(test_image::BASE).unwrap();
++         assert_eq!(matcher_context(reached_arity(&ix, &func)).map_err(|_| ()), expected);
++      }
++      assert!(matcher_context(None).is_err());
++   }
++}
+diff --git a/crates/sigs/src/locate/mana_theme.rs b/crates/sigs/src/locate/mana_theme.rs
+index f8b080f..2e4ce07 100644
+--- a/crates/sigs/src/locate/mana_theme.rs
++++ b/crates/sigs/src/locate/mana_theme.rs
+@@ -373,44 +373,7 @@ fn locate_set_global(ix: &Index<'_>, type_ids: &[TypeIdAt]) -> Found<(usize, usi
+ /// a 4-byte `u32` color from `self` on its return path, whereas `get_mut`
+ /// computes `&mut u32` via pointer arithmetic without a 4-byte load.
+ fn locate_get_mut(ix: &Index<'_>) -> Found<usize> {
+-   // Three non-prefix canonical Mana tokens so substring hits cannot alias
+-   // another token literal in Rust's non-NUL-terminated rodata pool.
+-   const TOKENS: [&[u8]; 3] = [
+-      b"background-mod-muted",
+-      b"badge-premium-background-gradient-start",
+-      b"control-critical-primary-text-default",
+-   ];
+-
+-   let exact_loaders = |needle: &[u8]| -> Vec<usize> {
+-      let mut starts = Vec::new();
+-      for hit in ix.text(needle) {
+-         starts.extend(ix.loaders(hit..hit + 1).into_iter().map(|func| func.start));
+-      }
+-      starts.sort_unstable();
+-      starts.dedup();
+-      starts
+-   };
+-
+-   // Builds that compare a longer run of the token pool at once load the
+-   // literal holding each token.
+-   let literal_loaders = |needle: &[u8]| -> Vec<usize> {
+-      let mut starts = ix.literal(needle).iter().map(|func| func.start).collect::<Vec<_>>();
+-      starts.sort_unstable();
+-      starts.dedup();
+-      starts
+-   };
+-   let common_to = |loaders: &dyn Fn(&[u8]) -> Vec<usize>| {
+-      let mut common = loaders(TOKENS[0]);
+-      for token in &TOKENS[1..] {
+-         let next = loaders(token);
+-         common.retain(|start| next.binary_search(start).is_ok());
+-      }
+-      common
+-   };
+-   let mut common = common_to(&exact_loaders);
+-   if common.is_empty() {
+-      common = common_to(&literal_loaders);
+-   }
++   let common = semantic_candidates(ix);
+ 
+    let arg0 = ix
+       .isa
+@@ -456,6 +419,59 @@ fn locate_get_mut(ix: &Index<'_>) -> Found<usize> {
+    }
+ }
+ 
++fn semantic_candidates(ix:&Index<'_>) -> Vec<usize> {
++   // Three non-prefix canonical Mana tokens so substring hits cannot alias
++   // another token literal in Rust's non-NUL-terminated rodata pool.
++   const TOKENS: [&[u8]; 3] = [
++      b"background-mod-muted",
++      b"badge-premium-background-gradient-start",
++      b"control-critical-primary-text-default",
++   ];
++
++   let exact_loaders = |needle: &[u8]| -> Vec<usize> {
++      let mut starts = Vec::new();
++      for hit in ix.text(needle) {
++         starts.extend(ix.loaders(hit..hit + 1).into_iter().map(|func| func.start));
++      }
++      starts.sort_unstable();
++      starts.dedup();
++      starts
++   };
++
++   // Builds that compare a longer run of the token pool at once load the
++   // literal holding each token.
++   let literal_loaders = |needle: &[u8]| -> Vec<usize> {
++      let mut starts = ix.literal(needle).iter().map(|func| func.start).collect::<Vec<_>>();
++      starts.sort_unstable();
++      starts.dedup();
++      starts
++   };
++   let common_to = |loaders: &dyn Fn(&[u8]) -> Vec<usize>| {
++      let mut common = loaders(TOKENS[0]);
++      for token in &TOKENS[1..] {
++         let next = loaders(token);
++         common.retain(|start| next.binary_search(start).is_ok());
++      }
++      common
++   };
++   let mut common = common_to(&exact_loaders);
++   if common.is_empty() {
++      common = common_to(&literal_loaders);
++   }
++
++   common
++}
++
++/// Read-only companion of the validated mutable semantic token lookup.
++pub fn semantic_get(ix:&Index<'_>) -> Found<usize> {
++   let mutable=locate_get_mut(ix)?;
++   let arg=ix.isa.arg(0).ok_or("no semantic colors argument")?;
++   let found=semantic_candidates(ix).into_iter().filter(|&start| start!=mutable && ix.func(start).is_ok_and(|func|reads_color(&func.flat_steps(),arg))).collect::<Vec<_>>();
++   let get=crate::only(found,"SemanticColors::get")?;
++   crate::locate::abi::Abi::plain(&[crate::locate::abi::Arg::Ptr,crate::locate::abi::Arg::Ptr,crate::locate::abi::Arg::Scalar]).check(ix,"semantic color read",get)?;
++   Ok(get)
++}
++
+ /// Whether a 4-byte load reads a token's colour at `self + offset`, either
+ /// directly or through a register holding that address in the same straight
+ /// run, since another arm may reuse the register.
+@@ -675,6 +691,18 @@ fn locate_sync_theme(ix: &Index<'_>, set_global: usize) -> Found<usize> {
+    }
+    next_callees.sort_unstable();
+    next_callees.dedup();
++   if next_callees.is_empty() {
++      for caller in func.callers() {
++         for pair in caller.calls().windows(2) {
++            if pair[0] == set_global && ix.func(pair[1]).is_ok_and(|candidate| candidate.calls().iter().any(|child| shadow_loaders.binary_search(child).is_ok())) {
++               crate::locate::abi::Abi::plain(&[crate::locate::abi::Arg::Ptr]).check(ix, "ManaTheme sync wrapper", pair[1])?;
++               next_callees.push(pair[1]);
++            }
++         }
++      }
++      next_callees.sort_unstable();
++      next_callees.dedup();
++   }
+    one("ManaTheme sync_theme", &next_callees)
+ }
+ 
+diff --git a/crates/sigs/src/locate/menu.rs b/crates/sigs/src/locate/menu.rs
+index dd6f8a4..9713ff6 100644
+--- a/crates/sigs/src/locate/menu.rs
++++ b/crates/sigs/src/locate/menu.rs
+@@ -1142,8 +1142,14 @@ const MENU_HEAD: usize = 64;
+ /// argument, which is what tells a snowflake from a pointer.
+ #[cfg(desktop_locators)]
+ fn target_menu(ix: &Index<'_>, what: &str, ids: &[&[u8]]) -> Found<usize> {
+-   let id = ix.isa.slot_arg(0).ok_or("ISA has no first argument register")?;
+    let build = builder_of(ix, what, ids)?;
++   target_menu_abi(ix, what, build)?;
++   Ok(build)
++}
++
++#[cfg(desktop_locators)]
++fn target_menu_abi(ix: &Index<'_>, what: &str, build: usize) -> Found<()> {
++   let id = ix.isa.slot_arg(0).ok_or("ISA has no first argument register")?;
+    crate::locate::hookable(ix, build)?;
+    let func = ix.func(build)?;
+    if crate::locate::stack_arity(ix, &func).is_some_and(|args| args > 8) {
+@@ -1159,12 +1165,168 @@ fn target_menu(ix: &Index<'_>, what: &str, ids: &[&[u8]]) -> Found<usize> {
+       }
+    });
+    if by_value {
+-      Ok(build)
++      Ok(())
+    } else {
+       Err(format!("the {what} menu takes a pointer, not an id"))
+    }
+ }
+ 
++// Canary builds a compact person-menu plan first. Its immediate caller converts
++// that plan back to the same MenuItems as the message menu before formatting it.
++#[cfg(desktop_locators)]
++fn converted_user_menu(ix: &Index<'_>, build: usize, item_size: usize) -> Found<TargetMenu> {
++   if ix.isa != (crate::index::Isa::X86_64 { win64: true }) {
++      return Err("no reviewed person-menu conversion for this ABI".into());
++   }
++   let id = ix.isa.slot_arg(0).ok_or("ISA has no first argument register")?;
++   let mut found = Vec::new();
++   for caller in ix.func(build)?.callers().iter() {
++      if target_menu_abi(ix, "user", caller.start).is_err()
++         || Abi::sret(&[Scalar, Ptr, Ptr, Ptr, Ptr, Ptr, Ptr])
++            .check(ix, "person-menu conversion builder", caller.start).is_err()
++      {
++         continue;
++      }
++      let steps = caller.flat_steps();
++      let mut calls = 0;
++      let mut same_id = true;
++      flow::follow(ix.isa, &steps, id, |step, holds| {
++         if matches!(step.op, Op::Call(target) if target == build) {
++            calls += 1;
++            same_id &= holds(id);
++         }
++      });
++      if calls == 0 || !same_id {
++         continue;
++      }
++      for rows in caller.calls() {
++         if vec_row_mapper(ix, rows, item_size) {
++            found.push((caller.start, rows));
++         }
++      }
++   }
++   found.sort_unstable();
++   found.dedup();
++   let (build, rows) = only(found, "the person-menu MenuItem conversion")?;
++   Ok(TargetMenu { build, rows, id_arg: 0, items: None })
++}
++
++// Prove the three-word Vec input by its conversion to IntoIter's four words:
++// [pointer, pointer, capacity, pointer + length * item_size]. The mapper behind
++// this wrapper takes an iterator, not a Vec, and must never be hooked as one.
++#[cfg(desktop_locators)]
++fn vec_row_mapper(ix: &Index<'_>, start: usize, item_size: usize) -> bool {
++   use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
++   #[derive(Clone, Copy, Default, PartialEq, Eq)]
++   enum Part {
++      #[default]
++      Other,
++      Capacity,
++      Pointer,
++      Bytes,
++      End,
++      Iterator(usize),
++   }
++   let Ok(func) = ix.func(start) else { return false };
++   if func.size() > 0x180
++      || crate::locate::stack_arity(ix, &func).is_some_and(|arity| arity > 2)
++      || crate::locate::hookable(ix, start).is_err()
++      || Abi::sret(&[Ptr]).check(ix, "person menu Vec mapper", start).is_err()
++   {
++      return false;
++   }
++   let Some(input) = ix.isa.slot_arg(0) else { return false };
++   let steps = func.flat_steps();
++   let mut forwarded = HashSet::new();
++   flow::follow(ix.isa, &steps, ix.isa.sret(), |step, holds| {
++      if matches!(step.op, Op::Call(_)) && holds(ix.isa.sret()) {
++         forwarded.insert(step.at);
++      }
++   });
++   let mut parts = [Part::Other; 32];
++   let mut iterators = HashMap::<usize, Option<u8>>::new();
++   let mut valid = false;
++   let mut altered = false;
++   flow::follow(ix.isa, &steps, input, |step, holds| {
++      let before = parts;
++      if matches!(step.op,
++         Op::Store { base, .. } | Op::StorePair { base, .. }
++         | Op::VecStore { base, .. } | Op::VecStorePair { base, .. } if holds(base))
++      {
++         altered = true;
++      }
++      if matches!(step.op, Op::Call(_)) {
++         if forwarded.contains(&step.at)
++            && let Part::Iterator(at) = before[usize::from(input)]
++            && iterators.get(&at) == Some(&Some(15))
++         {
++            valid = true;
++         }
++         for (reg, part) in parts.iter_mut().enumerate() {
++            if ix.isa.caller_saved() & (1 << reg) != 0 { *part = Part::Other; }
++         }
++      }
++      for (reg, part) in parts.iter_mut().enumerate() {
++         if step.writes & (1 << reg) != 0 { *part = Part::Other; }
++      }
++      match step.op {
++         Op::Load { reg, base, offset, size: 8 } if holds(base) => {
++            parts[usize::from(reg)] = match offset {
++               0 => Part::Capacity,
++               8 => Part::Pointer,
++               _ => { altered = true; Part::Other },
++            };
++         },
++         Op::Move { dst, src } => parts[usize::from(dst)] = before[usize::from(src)],
++         Op::Offset { reg, .. } => {
++            parts[usize::from(reg)] = Part::Iterator(step.at);
++            iterators.insert(step.at, Some(0));
++         },
++         Op::Store { value: Value::Reg(value), base, offset, size: 8 } => {
++            if let Part::Iterator(at) = before[usize::from(base)] {
++               let bit = match (offset, before[usize::from(value)]) {
++                  (0, Part::Pointer) => 1,
++                  (8, Part::Pointer) => 2,
++                  (16, Part::Capacity) => 4,
++                  (24, Part::End) => 8,
++                  (32, _) => 0,
++                  _ => { iterators.insert(at, None); 0 },
++               };
++               if let Some(Some(bits)) = iterators.get_mut(&at) { *bits |= bit; }
++            }
++         },
++         Op::Store { base, .. } | Op::StorePair { base, .. }
++         | Op::VecStore { base, .. } | Op::VecStorePair { base, .. } => {
++            if let Part::Iterator(at) = before[usize::from(base)] {
++               iterators.insert(at, None);
++            }
++         },
++         _ => {},
++      }
++      let Some(code) = ix.image.read(step.at, usize::from(step.len)) else { return };
++      let insn = Decoder::new(64, code, DecoderOptions::NONE).decode();
++      let reg = |r: Register| r.is_gpr64().then(|| usize::from(r.number()));
++      if insn.mnemonic() == Mnemonic::Imul
++         && insn.op_count() == 3
++         && insn.op1_kind() == OpKind::Memory
++         && insn.memory_index() == Register::None
++         && insn.memory_displacement64() == 16
++         && insn.try_immediate(2).ok() == u64::try_from(item_size).ok()
++         && reg(insn.memory_base()).is_some_and(|base| holds(base as Reg))
++         && let Some(dst) = reg(insn.op0_register())
++      {
++         parts[dst] = Part::Bytes;
++      }
++      if insn.mnemonic() == Mnemonic::Add
++         && let (Some(dst), Some(src)) = (reg(insn.op0_register()), reg(insn.op1_register()))
++         && matches!((before[dst], before[src]), (Part::Bytes, Part::Pointer) | (Part::Pointer, Part::Bytes))
++      {
++         parts[dst] = Part::End;
++      }
++   });
++   valid && !altered
++}
++
+ /// The step `build` ends on, reading the `Vec<MenuItem>` it filled: its
+ /// length at `+0x10`, over the pointer and capacity, and walking items
+ /// `item_size` apart. The `Vec`'s push reads the length too, and Windows on
+@@ -1263,7 +1425,16 @@ pub fn target_menus(ix: &Index<'_>, item_size: usize) -> Found<TargetMenus> {
+                items: None,
+             })
+          },
+-         Err(err) => item_menu(ix, build).map_err(|other| format!("{what} menu: {err}; {other}")),
++         Err(err) => item_menu(ix, build)
++            .or_else(|other| {
++               if what == "user" {
++                  converted_user_menu(ix, build, item_size)
++                     .map_err(|converted| format!("{other}; {converted}"))
++               } else {
++                  Err(other)
++               }
++            })
++            .map_err(|other| format!("{what} menu: {err}; {other}")),
+       }
+    };
+    let menus = TargetMenus {
+@@ -1700,3 +1871,94 @@ pub fn icon_names(image: &Image<'_>) -> Found<Vec<String>> {
+    }
+    Ok(names)
+ }
++
++#[cfg(all(test, desktop_locators))]
++mod converted_user_tests {
++   use super::*;
++   use crate::index::{Isa, test_image};
++   use phoenix_hook::image::{Format, FunctionStarts};
++
++   // 101590's Vec-to-IntoIter wrapper, including its spill/reload and calls.
++   fn wrapper() -> Vec<u8> {
++      "55 56 48 81 ec 98 00 00 00 48 8d ac 24 80 00 00 00
++       48 c7 45 10 fe ff ff ff 48 89 55 00 48 89 ce c6 45 0f 01
++       48 8d 0d 72 12 98 12 e8 8d 5c 6d 0c 90
++       0f 10 05 05 e5 97 12 48 8d 4d d0 0f 29 41 10
++       0f 10 05 e6 e4 97 12 0f 29 01 48 89 41 20 48 89 51 28
++       48 8b 55 00 48 8b 02 4c 69 42 10 20 02 00 00
++       4c 8b 4a 08 4d 01 c8 48 8d 55 a8 4c 89 0a
++       4c 89 4a 08 48 89 42 10 4c 89 42 18 48 89 4a 20
++       48 89 f1 e8 95 2e ea ff 90 c6 45 0f 00
++       48 8d 4d d0 e8 28 ab b9 06 90 48 89 f0
++       48 81 c4 98 00 00 00 5e 5d c3"
++         .split_ascii_whitespace()
++         .map(|byte| u8::from_str_radix(byte, 16).unwrap())
++         .collect()
++   }
++
++   fn accepted(mut bytes: Vec<u8>, stride: usize) -> bool {
++      use iced_x86::{Decoder, DecoderOptions, Mnemonic};
++      // Rebase calls to a second fixture function so the index resolves them
++      // as calls, just as it does against the complete client's executable.
++      let stub = bytes.len();
++      let mut decoder = Decoder::new(64, &bytes, DecoderOptions::NONE);
++      let mut calls = Vec::new();
++      while decoder.can_decode() {
++         let at = decoder.position();
++         let insn = decoder.decode();
++         if insn.mnemonic() == Mnemonic::Call { calls.push(at); }
++      }
++      for at in calls {
++         let delta = i32::try_from(stub).unwrap() - i32::try_from(at + 5).unwrap();
++         bytes[at + 1..at + 5].copy_from_slice(&delta.to_le_bytes());
++      }
++      bytes.push(0xc3);
++      let starts = bytes.len();
++      bytes.push(1);
++      let mut delta = stub;
++      loop {
++         let next = (delta & 127) as u8;
++         delta >>= 7;
++         bytes.push(next | if delta == 0 { 0 } else { 128 });
++         if delta == 0 { break; }
++      }
++      let size = bytes.len() - starts;
++      let mut image = test_image::image(Format::MachO, bytes);
++      image.function_starts = Some(FunctionStarts::new(test_image::BASE + starts, size, test_image::BASE - 1));
++      let ix = Index::new(&image, Isa::X86_64 { win64: true });
++      vec_row_mapper(&ix, test_image::BASE, stride)
++   }
++
++   fn changed(from: &[u8], to: &[u8]) -> Vec<u8> {
++      let mut bytes = wrapper();
++      let at = bytes.windows(from.len()).position(|part| part == from).unwrap();
++      bytes.splice(at..at + from.len(), to.iter().copied());
++      bytes
++   }
++
++   #[test]
++   fn person_vec_wrapper_uses_the_actual_instruction_decoder() {
++      assert!(accepted(wrapper(), 544));
++      assert!(!accepted(wrapper(), 32));
++      // A different stack location preserves the same proven field layout.
++      assert!(accepted(changed(&[0x48, 0x8d, 0x55, 0xa8], &[0x48, 0x8d, 0x55, 0xa0]), 544));
++   }
++
++   #[test]
++   fn person_vec_wrapper_rejects_stride_field_order_and_iterator_inputs() {
++      assert!(!accepted(changed(&[0x20, 0x02, 0, 0], &[0x20, 0, 0, 0]), 544));
++      assert!(!accepted(changed(&[0x4c, 0x8b, 0x4a, 8], &[0x4c, 0x8b, 0x4a, 0]), 544));
++      assert!(!accepted(changed(&[0x48, 0x89, 0x42, 16], &[0x48, 0x89, 0x42, 8]), 544));
++      // IntoIter's pointer is at +0 and end at +24, not Vec's +8/+16.
++      assert!(!accepted(changed(&[0x4c, 0x69, 0x42, 16], &[0x4c, 0x69, 0x42, 24]), 544));
++   }
++
++   #[test]
++   fn person_vec_wrapper_rejects_input_writes_and_swapped_arguments() {
++      assert!(!accepted(changed(&[0x48, 0x8b, 0x02], &[0x48, 0x8b, 0x02, 0x48, 0x89, 0x42, 16]), 544));
++      assert!(!accepted(changed(&[0x48, 0x8b, 0x02], &[0x48, 0x8b, 0x02, 0x48, 0xc7, 0x42, 16, 0, 0, 0, 0]), 544));
++      assert!(!accepted(changed(&[0x48, 0x8b, 0x02], &[0x48, 0x8b, 0x02, 0xc6, 0x42, 16, 0]), 544));
++      assert!(!accepted(changed(&[0x48, 0x89, 0x55, 0, 0x48, 0x89, 0xce], &[0x48, 0x89, 0x4d, 0, 0x48, 0x89, 0xd6]), 544));
++      assert!(!accepted(changed(&[0x48, 0x89, 0xf1], &[0x48, 0x89, 0xd1]), 544));
++   }
++}
 diff --git a/crates/sigs/src/locate/no_track.rs b/crates/sigs/src/locate/no_track.rs
 new file mode 100644
-index 0000000..b250da8
+index 0000000..d1ac512
 --- /dev/null
 +++ b/crates/sigs/src/locate/no_track.rs
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,42 @@
 +//! The native Sentry transport's shutdown flag, before its worker can send.
 +
 +use crate::{Found, index::Index};
@@ -1376,18 +2120,115 @@ index 0000000..b250da8
 +pub fn sentry_shutdown(ix: &Index<'_>) -> Found<usize> {
 +   let constructor = ix.literal(b"sentry-transport").one("Sentry transport constructor")?;
 +   let code = ix.image.read(constructor.start, constructor.size()).ok_or("unreadable Sentry constructor")?;
++   sentry_payload(code, constructor.start)
++}
++
++pub fn sentry_payload(code: &[u8], start: usize) -> Found<usize> {
 +   let pattern = [0x6a, 0x01, 0x58, 0x48, 0x89, 0x07, 0x48, 0x89, 0x47, 0x08, 0xc6, 0x47, 0x10, 0x00];
-+   let matches = code.windows(pattern.len()).enumerate().filter_map(|(at, bytes)| (bytes == pattern).then_some(at)).collect::<Vec<_>>();
++   let newer = [0xb9,0x01,0x00,0x00,0x00,0x48,0x89,0x08,0x48,0x89,0x48,0x08,0xc6,0x40,0x10,0x00];
++   let mut matches = Vec::new();
++   for form in [&pattern[..], &newer[..]] {
++      matches.extend(code.windows(form.len()).enumerate().filter_map(|(at, bytes)| (bytes == form).then_some(at + form.len() - 1)));
++   }
++   matches.sort_unstable();
++   matches.dedup();
 +   match matches.as_slice() {
-+      [offset] => Ok(constructor.start + offset + pattern.len() - 1),
++      [offset] => Ok(start + offset),
 +      _ => Err(format!("Sentry shutdown initializer matched {} times", matches.len())),
 +   }
 +}
++
++#[cfg(test)]
++mod tests {
++   use super::*;
++   #[test]
++   fn sentry_constructor_variants_require_one_payload() {
++      let stable = [0x6a,0x01,0x58,0x48,0x89,0x07,0x48,0x89,0x47,0x08,0xc6,0x47,0x10,0x00];
++      let newer = [0xb9,0x01,0x00,0x00,0x00,0x48,0x89,0x08,0x48,0x89,0x48,0x08,0xc6,0x40,0x10,0x00];
++      assert_eq!(sentry_payload(&stable,0x1000),Ok(0x100d));
++      assert_eq!(sentry_payload(&newer,0x2000),Ok(0x200f));
++      assert!(sentry_payload(&[stable.as_slice(),newer.as_slice()].concat(),0).is_err());
++      assert!(sentry_payload(&stable[..13],0).is_err());
++      let mut wrong = newer; wrong[8]=0x02;
++      assert!(sentry_payload(&wrong,0).is_err());
++   }
++}
+diff --git a/crates/sigs/src/locate/pending.rs b/crates/sigs/src/locate/pending.rs
+index 235d15e..df90068 100644
+--- a/crates/sigs/src/locate/pending.rs
++++ b/crates/sigs/src/locate/pending.rs
+@@ -68,9 +68,19 @@ pub fn pending_delete(ix: &Index<'_>) -> Found<PendingDelete> {
+       .filter(|func| func.start != save.start)
+       .copied()
+       .collect::<Vec<_>>();
+-   let [load] = load[..] else {
+-      return Err(format!("pending actions load matched {} times", load.len()));
+-   };
++   let mut candidates = Vec::new();
++   let mut failures = Vec::new();
++   for load in load {
++      match pending_from_load(ix, load, save) {
++         Ok(found) if !candidates.contains(&found) => candidates.push(found),
++         Ok(_) => {},
++         Err(error) => failures.push(format!("{:#x}: {error}", load.start)),
++      }
++   }
++   crate::one("validated pending-delete layout", &candidates).map_err(|error| format!("{error}; {}", failures.join("; ")))
++}
++
++fn pending_from_load(ix: &Index<'_>, load: Func<'_>, save: Func<'_>) -> Found<PendingDelete> {
+    // Linux arm64 calls through outlined stubs.
+    let both = load.flat_callers().and(&save.flat_callers());
+    let starts = both.iter().map(|func| func.start).collect::<Vec<_>>();
+diff --git a/crates/sigs/src/locate/ready.rs b/crates/sigs/src/locate/ready.rs
+index ac54f5a..2a5d329 100644
+--- a/crates/sigs/src/locate/ready.rs
++++ b/crates/sigs/src/locate/ready.rs
+@@ -148,3 +148,39 @@ fn stores_text(func: &Func<'_>, ptr: Reg, len: Reg) -> bool {
+       .iter()
+       .any(|&(value, base, offset)| value == ptr && stored.contains(&(len, base, offset + 8)))
+ }
++
++/// A READY helper with the original JSON pointer and length as arguments.
++/// The embedding observes this immutable text without altering the native parse.
++#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
++pub struct ReadyObserver {pub func:usize,pub pointer_arg:usize,pub length_arg:usize}
++
++pub fn ready_observer(ix:&Index<'_>,parse:&Func<'_>)->Found<ReadyObserver>{
++    let mut found=Vec::new();
++    for caller in parse.callers().iter(){
++        let steps=caller.steps();
++        let head=caller.head(32);
++        let pointer=ix.isa.arg(2).ok_or("READY pointer argument unavailable")?;
++        let length=ix.isa.arg(3).ok_or("READY length argument unavailable")?;
++        let pointer_copies=std::iter::once(pointer).chain(head.iter().filter_map(|step|match step.op{Op::Move{dst,src} if src==pointer=>Some(dst),_=>None})).collect::<Vec<_>>();
++        let length_copies=std::iter::once(length).chain(head.iter().filter_map(|step|match step.op{Op::Move{dst,src} if src==length=>Some(dst),_=>None})).collect::<Vec<_>>();
++        let mut stores=Vec::new();
++        for step in &steps {
++            if let Op::Store{value:Value::Reg(reg),base,offset,size:8}=step.op {
++                if pointer_copies.contains(&reg){stores.push((2,base,offset));}
++                if length_copies.contains(&reg){stores.push((3,base,offset));}
++            }
++        }
++        for &(arg,base,offset) in &stores {
++            if arg!=2 || !stores.contains(&(3,base,offset+8)){continue;}
++            let zero=steps.iter().any(|step|matches!(step.op,Op::Store{value:Value::Imm(0),base:b,offset:o,size:8} if b==base && o==offset+16));
++            let tag=steps.iter().any(|step|matches!(step.op,Op::Store{value:Value::Imm(9),base:b,offset:o,size:1} if b==base && o==offset+26));
++            if zero && tag {
++                crate::locate::hookable(ix,caller.start)?;
++                crate::locate::abi::Abi::sret(&[crate::locate::abi::Arg::Ptr,crate::locate::abi::Arg::Ptr,crate::locate::abi::Arg::Scalar,crate::locate::abi::Arg::Ptr]).check(ix,"READY observer",caller.start)?;
++                found.push(caller.start);
++            }
++        }
++    }
++    found.sort_unstable();found.dedup();
++    Ok(ReadyObserver{func:crate::only(found,"READY text observer")?,pointer_arg:2,length_arg:3})
++}
 diff --git a/crates/sigs/src/locate/settings.rs b/crates/sigs/src/locate/settings.rs
-index 20e2a5c..3d66929 100644
+index e235259..b8fdac8 100644
 --- a/crates/sigs/src/locate/settings.rs
 +++ b/crates/sigs/src/locate/settings.rs
-@@ -745,7 +745,7 @@ fn title_helper<'ix>(
+@@ -950,7 +950,7 @@ fn title_helper<'ix>(
  /// pointer to each); Linux has an array of records that start with the name's
  /// pointer and length. Names may share bytes with other strings, so Log Out's
  /// `DoorExit` finds the table by a pointer to it that sits in one.
@@ -1396,3 +2237,109 @@ index 20e2a5c..3d66929 100644
     const ANCHOR: &[u8] = b"DoorExit";
     const LONGEST: usize = 64;
     const RECORD: usize = 0x100;
+@@ -1093,13 +1093,14 @@ pub fn settings_page_changed(ix: &Index<'_>, page_offset: usize) -> Found<usize>
+       .filter(|handler| {
+          let setters = handler.callers().into_iter().filter(|setter| {
+             let steps = setter.steps();
++            let outlined_store = setter.calls().iter().any(|&child| ix.func(child).is_ok_and(|child| child.steps().iter().any(stores)));
+             setter
+                .calls_at()
+                .into_iter()
+                .filter(|&(_, callee)| callee == handler.start)
+                .any(|(site, _)| {
+                   let call = steps.partition_point(|step| step.at < site);
+-                  steps[call.saturating_sub(REACH)..call].iter().any(stores)
++                  steps[call.saturating_sub(REACH)..call].iter().any(stores) || outlined_store
+                })
+          });
+          setters.count() >= SETTERS
+@@ -1154,6 +1155,25 @@ pub fn settings_page_select(
+       })
+       .map(|func| func.start)
+       .collect::<Vec<_>>();
++   if setters.is_empty() {
++      for wrapper in ix.func(changed)?.callers().iter() {
++         let writes_page = wrapper.calls().iter().any(|&child| ix.func(child).is_ok_and(|child| {
++            let mut state_regs = vec![state];
++            let mut page_regs = vec![page];
++            child.steps().iter().any(|step| {
++               if let Op::Move {dst, src} = step.op {
++                  if state_regs.contains(&src) { state_regs.push(dst); }
++                  if page_regs.contains(&src) { page_regs.push(dst); }
++               }
++               matches!(step.op, Op::Store {value: Value::Reg(value), base, offset: at, size: 1} if state_regs.contains(&base) && page_regs.contains(&value) && at == offset)
++            })
++         }));
++         if writes_page && !page_selects(ix, wrapper.start, REACH)?.is_empty() {
++            crate::locate::abi::Abi::plain(&[crate::locate::abi::Arg::Ptr, crate::locate::abi::Arg::Scalar, crate::locate::abi::Arg::Ptr]).check(ix, "settings page setter wrapper", wrapper.start)?;
++            setters.push(wrapper.start);
++         }
++      }
++   }
+    setters.sort_unstable();
+    setters.dedup();
+    // 2498 has a second setter, which stores the page and runs the handler
+diff --git a/crates/sigs/src/locate/svg.rs b/crates/sigs/src/locate/svg.rs
+index 4653600..44db431 100644
+--- a/crates/sigs/src/locate/svg.rs
++++ b/crates/sigs/src/locate/svg.rs
+@@ -34,7 +34,7 @@ use crate::{
+ const BUNDLED_SVG: &[u8] = b"features_ui/platform-spotify.svg";
+ 
+ /// GPUI's `Svg` element builders.
+-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
++#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+ pub struct SvgBuilders {
+    /// `svg()`: `(sret, &caller_location) -> Svg`.
+    pub new:       usize,
+@@ -54,13 +54,6 @@ pub struct SvgBuilders {
+ /// and `into_any` the last call writing the function's own return slot. A
+ /// style setter on the way loads the style box from the `Svg` it takes.
+ pub fn svg_builders(ix: &Index<'_>) -> Found<SvgBuilders> {
+-   /// How many calls after `path` a style setter comes.
+-   const SETTERS: usize = 6;
+-   const HEAD: usize = 16;
+-   let isa = ix.isa;
+-   let (Some(first), Some(second), Some(size_arg)) = (isa.arg(0), isa.arg(1), isa.arg(2)) else {
+-      return Err("no argument registers".to_owned());
+-   };
+    let mut draws = ix
+       .text(BUNDLED_SVG)
+       .into_iter()
+@@ -68,7 +61,26 @@ pub fn svg_builders(ix: &Index<'_>) -> Found<SvgBuilders> {
+       .filter_map(|(site, _)| Some((ix.function(site)?, site)))
+       .collect::<Vec<_>>();
+    draws.dedup_by_key(|(func, _)| func.start);
+-   let (func, load) = one("bundled SVG draw", &draws)?;
++   let mut candidates = Vec::new();
++   let mut failures = Vec::new();
++   for (func, load) in draws {
++      match svg_from_draw(ix, func, load) {
++         Ok(found) if !candidates.contains(&found) => candidates.push(found),
++         Ok(_) => {},
++         Err(error) => failures.push(format!("{:#x}: {error}", func.start)),
++      }
++   }
++   one("validated SVG builders", &candidates).map_err(|error| format!("{error}; {}", failures.join("; ")))
++}
++
++fn svg_from_draw(ix: &Index<'_>, func: crate::index::Func<'_>, load: usize) -> Found<SvgBuilders> {
++   /// How many calls after `path` a style setter comes.
++   const SETTERS: usize = 6;
++   const HEAD: usize = 16;
++   let isa = ix.isa;
++   let (Some(first), Some(second), Some(size_arg)) = (isa.arg(0), isa.arg(1), isa.arg(2)) else {
++      return Err("no argument registers".to_owned());
++   };
+    // macOS arm64 sets up a call's return slot and arguments in outlined stubs,
+    // so a stub can be the first call after the path load.
+    let steps = func.flat_steps();
+@@ -171,7 +183,7 @@ pub fn asset_load(ix: &Index<'_>) -> Found<usize> {
+          .filter(|_| (3..=200).contains(&len) && index < 100_000)?;
+       path
+          .iter()
+-         .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(byte))
++         .all(|byte| byte.is_ascii_alphanumeric() || b"/._-:".contains(byte))
+          .then_some(())
+    };
+    let mut slots = ix
