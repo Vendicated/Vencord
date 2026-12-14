@@ -48,12 +48,29 @@ fn seed_runtime_locators(home: &std::path::Path, report: &Value) -> Result<usize
     if results.values().any(|result| result.get("Ok").is_none()) {
         return Err("Runtime seed contains an unvalidated result".into());
     }
+    let mut entries = results.clone();
+    if let Some(unavailable) = seed.get("unavailable") {
+        let unavailable = unavailable
+            .as_object()
+            .ok_or("Invalid optional locator results")?;
+        for (name, reason) in unavailable {
+            if !matches!(name.as_str(), "hosted::slider" | "ready::ready_source")
+                || reason.as_str().is_none_or(|reason| reason.is_empty())
+                || entries.contains_key(name)
+                || (name == "ready::ready_source" && !entries.contains_key("ready::observer"))
+            {
+                return Err("Unreviewed optional locator result".into());
+            }
+            entries.insert(name.clone(), json!({"Err":reason}));
+        }
+    }
     let path = home.join("locators.json");
     let existing = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     let mut merged = seed.clone();
-    let mut count = results.len();
+    merged["results"] = json!(entries);
+    let mut count = entries.len();
     if let Some(mut saved) = existing.filter(|saved| saved["key"] == key) {
         let saved_base = saved["base"].as_u64().ok_or("Invalid saved locator base")?;
         let from = seed["base"].as_u64().unwrap();
@@ -62,7 +79,7 @@ fn seed_runtime_locators(home: &std::path::Path, report: &Value) -> Result<usize
             .as_object_mut()
             .ok_or("Invalid saved locator results")?;
         count = 0;
-        for (name, value) in results {
+        for (name, value) in &entries {
             if saved_results.contains_key(name) {
                 continue;
             }
@@ -476,6 +493,28 @@ mod tests {
             json!([14192, 15192])
         );
         assert_eq!(seed_runtime_locators(&home, &expanded).unwrap(), 0);
+        expanded["runtimeLocators"]["unavailable"] =
+            json!({"hosted::slider":"fixture: optional slider absent"});
+        assert_eq!(seed_runtime_locators(&home, &expanded).unwrap(), 1);
+        let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            saved["results"]["hosted::slider"],
+            json!({"Err":"fixture: optional slider absent"})
+        );
+        let mut unreviewed = expanded.clone();
+        unreviewed["runtimeLocators"]["unavailable"]["locate::access_gate"] =
+            json!("critical failure");
+        assert!(seed_runtime_locators(&home, &unreviewed).is_err());
+        unreviewed = expanded.clone();
+        unreviewed["runtimeLocators"]["unavailable"]["hosted::slider"] = json!(false);
+        assert!(seed_runtime_locators(&home, &unreviewed).is_err());
+        unreviewed = expanded.clone();
+        unreviewed["runtimeLocators"]["unavailable"]["ready::ready_source"] =
+            json!("rewrite unavailable");
+        assert!(
+            seed_runtime_locators(&home, &unreviewed).is_err(),
+            "negative READY results need a validated observer fallback"
+        );
         let mut invalid = report.clone();
         invalid["runtimeLocators"]["results"]["bad"] = json!({"Err":"failed"});
         assert!(seed_runtime_locators(&home, &invalid).is_err());

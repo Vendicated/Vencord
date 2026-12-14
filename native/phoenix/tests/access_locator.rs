@@ -720,9 +720,14 @@ fn runtime_seed(
             .or_else(|_| locate::settings::mana_icon(index, "ArrowClockwise"))
     );
     if !seeded.contains_key("settings::backup_icon") {
-        if let Some(icon) = results.get("settings_sidebar_group")
-            .and_then(|result| result["detail"]["Ok"]["icons"][4].as_u64()) {
-            seeded.insert("settings::backup_icon".into(), serde_json::json!({"Ok":icon}));
+        if let Some(icon) = results
+            .get("settings_sidebar_group")
+            .and_then(|result| result["detail"]["Ok"]["icons"][4].as_u64())
+        {
+            seeded.insert(
+                "settings::backup_icon".into(),
+                serde_json::json!({"Ok":icon}),
+            );
         }
     }
     seed!(
@@ -739,7 +744,15 @@ fn runtime_seed(
         locate::hosted::checkbox::checkbox(index)
     );
     seed!("hosted::badge", locate::hosted::badge::text_badge(index));
-    seed!("hosted::slider", locate::hosted::slider::slider(index));
+    let mut unavailable = serde_json::Map::new();
+    match locate::hosted::slider::slider(index) {
+        Ok(slider) => {
+            seeded.insert("hosted::slider".into(), serde_json::json!({"Ok":slider}));
+        }
+        Err(error) => {
+            unavailable.insert("hosted::slider".into(), serde_json::json!(error));
+        }
+    }
     if let Some(layout) = results
         .get("gpui_layout")
         .and_then(|result| result["detail"].get("Ok"))
@@ -792,6 +805,21 @@ fn runtime_seed(
         };
         if let Some(key) = key {
             seeded.insert(key.into(), serde_json::json!({"Ok":source["source"]}));
+            if key == "ready::observer" {
+                if let Ok(registry) = index.registry() {
+                    if let Some((_, event)) =
+                        registry.iter().find(|(_, event)| event.name == "READY")
+                    {
+                        if let Err(error) = locate::ready::ready_parse(index, event.handler)
+                            .and_then(|parse| locate::ready::ready_text(index, &parse))
+                            .and_then(|text| locate::ready::ready_source(index, text))
+                        {
+                            unavailable
+                                .insert("ready::ready_source".into(), serde_json::json!(error));
+                        }
+                    }
+                }
+            }
         }
     }
     let image = index.image;
@@ -807,5 +835,5 @@ fn runtime_seed(
         .map(|segment| segment.addr + segment.bytes.len())
         .max()
         .unwrap_or(0);
-    serde_json::json!({"key":phoenix_sigs::cache_key::key(image),"base":base,"end":end,"results":seeded})
+    serde_json::json!({"key":phoenix_sigs::cache_key::key(image),"base":base,"end":end,"results":seeded,"unavailable":unavailable})
 }
