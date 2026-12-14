@@ -28,6 +28,40 @@ fn hash(path: &std::path::Path) -> Result<String, String> {
         .map(|byte| format!("{byte:02x}"))
         .collect())
 }
+fn seed_runtime_locators(home: &std::path::Path, report: &Value) -> Result<usize, String> {
+    let seed = &report["runtimeLocators"];
+    let Some(key) = seed["key"].as_str() else {
+        return Ok(0);
+    };
+    let source = report["locatorSource"]
+        .as_str()
+        .ok_or("Missing locator source")?;
+    if !key.starts_with(&format!("{source}:"))
+        || seed["base"].as_u64().is_none()
+        || seed["end"].as_u64().is_none()
+    {
+        return Err("Invalid runtime locator seed".into());
+    }
+    let results = seed["results"]
+        .as_object()
+        .ok_or("Invalid seeded results")?;
+    if results.values().any(|result| result.get("Ok").is_none()) {
+        return Err("Runtime seed contains an unvalidated result".into());
+    }
+    let path = home.join("locators.json");
+    let existing = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    if existing.as_ref().is_some_and(|saved| saved["key"] == key) {
+        return Ok(0);
+    }
+    let tmp = path.with_extension("seed.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(seed).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    Ok(results.len())
+}
+
 fn keys(report: &Value) -> BTreeSet<String> {
     report["failures"]
         .as_array()
@@ -208,6 +242,15 @@ pub fn check(config: &Value, executable_hash: &str) -> Result<Decision, String> 
             file.display()
         ));
         if !critical && (present.is_empty() || present.is_subset(&suppressed)) {
+            match seed_runtime_locators(&home, &report) {
+                Ok(count) if count > 0 => super::bootstrap_log(&format!(
+                    "Reused {count} validated compatibility locator results for native startup"
+                )),
+                Err(error) => super::bootstrap_log(&format!(
+                    "Native locator seed unavailable; scanning normally: {error}"
+                )),
+                _ => {}
+            }
             return Ok(Decision::Load);
         }
         let mut details = format!(
@@ -350,6 +393,31 @@ fn read_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_seed_preserves_a_warm_cache_and_rejects_failed_results() {
+        let home = std::env::temp_dir().join(format!("vencord-seed-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let report = json!({"locatorSource":"tested","runtimeLocators":{"key":"tested:1:2:3","base":4096,"end":8192,"results":{"http::http_transport":{"Ok":{"send_fn":5000}}}}});
+        assert_eq!(seed_runtime_locators(&home, &report).unwrap(), 1);
+        let file = home.join("locators.json");
+        let mut warm: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        warm["results"]["extra"] = json!({"Ok":6000});
+        std::fs::write(&file, serde_json::to_vec(&warm).unwrap()).unwrap();
+        assert_eq!(seed_runtime_locators(&home, &report).unwrap(), 0);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap(),
+            warm
+        );
+        let mut invalid = report.clone();
+        invalid["runtimeLocators"]["results"]["bad"] = json!({"Err":"failed"});
+        assert!(seed_runtime_locators(&home, &invalid).is_err());
+        invalid = report.clone();
+        invalid["locatorSource"] = json!("different");
+        assert!(seed_runtime_locators(&home, &invalid).is_err());
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(home).unwrap();
+    }
+
     #[test]
     fn legacy_migration_only_runs_the_owned_checksum_verified_helper() {
         let home = std::env::temp_dir().join(format!("vencord-migration-{}", std::process::id()));

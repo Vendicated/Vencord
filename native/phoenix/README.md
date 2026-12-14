@@ -209,3 +209,12 @@ The installer copies the matching installed channel's `app.ico` into the resourc
 Automatic setup writes stage/failure diagnostics to `%APPDATA%/Vencord/phoenix/setup/setup-<channel>.log`. Its loader invocation requires a native launch rather than silently accepting an official classic-client fallback. Existing Phoenix installations can be selected without requiring permission to download a new copy. An older public installer does not contain these fixes; use the paired release when available.
 
 PhoenixSwitcher also verifies the saved channel distribution after an explicit forward switch and repairs it only when needed. Switching back to classic remains Discord’s original flow; no background preference enforcement is added.
+
+
+### Startup cache and restart validation
+
+The installer and loader reuse a compatibility report only for the same executable SHA-256 and checker SHA-256. Successful typed locator results seed the native cache; the native runtime independently requires the same locator source hash, file metadata and image unwind signature before using them, and rebases addresses for ASLR. Missing or mismatched results run the original locators. Failed checks are never promoted into successful results.
+
+A managed restart accepts a previous `phoenix-<version>` executable only within the same canonical Discord channel root and with the same channel executable name. This permits Discord to stage a newer native version while the previous version is running. Classic executables, other channels and unrelated paths are rejected. The newly selected executable still passes compatibility validation before native hooks are loaded.
+
+MessageLogger's text mode uses the native foreground option and header text-color setter. Embedded MessageLogger does not patch the row-background color table. The virtual-call adapter validates its call site, option copy and argument layout, and preserves all nine original arguments. Deleted-message dismissal removes the local retained copy through the same clear-history path as its context menu; it does not send a server deletion request.

@@ -432,6 +432,37 @@ fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
     value.encode_wide().chain(Some(0)).collect()
 }
 
+fn restart_target_matches(actual: &std::path::Path, expected: &std::path::Path) -> bool {
+    if actual == expected {
+        return true;
+    }
+    let Some(name) = expected.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !matches!(name, "Discord.exe" | "DiscordPTB.exe" | "DiscordCanary.exe")
+        || actual.file_name() != expected.file_name()
+    {
+        return false;
+    }
+    let (Some(actual_dir), Some(expected_dir)) = (actual.parent(), expected.parent()) else {
+        return false;
+    };
+    let version_dir = |path: &std::path::Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("phoenix-"))
+            .is_some_and(|version| {
+                !version.is_empty()
+                    && version
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            })
+    };
+    actual_dir.parent() == expected_dir.parent()
+        && version_dir(actual_dir)
+        && version_dir(expected_dir)
+}
+
 fn wait_for_restart(pid: u32, expected: &std::path::Path, timeout: u32) -> Result<(), String> {
     let process = unsafe { OpenProcess(0x00101000, 0, pid) };
     if process.is_null() {
@@ -448,12 +479,17 @@ fn wait_for_restart(pid: u32, expected: &std::path::Path, timeout: u32) -> Resul
     let mut path = vec![0u16; 32768];
     let mut len = path.len() as u32;
     if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) } == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        let error = std::io::Error::last_os_error();
+        if unsafe { WaitForSingleObject(process.0, 0) } == 0 {
+            return Ok(());
+        }
+        return Err(error.to_string());
     }
     let actual = PathBuf::from(String::from_utf16_lossy(&path[..len as usize]))
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    if actual != expected.canonicalize().map_err(|e| e.to_string())? {
+    let expected = expected.canonicalize().map_err(|e| e.to_string())?;
+    if !restart_target_matches(&actual, &expected) {
         return Err("Restart process does not match the configured Phoenix executable.".into());
     }
     match unsafe { WaitForSingleObject(process.0, timeout) } {
@@ -646,7 +682,11 @@ fn run() -> Result<(), String> {
     let mut path = vec![0u16; 32768];
     let mut len = path.len() as u32;
     if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) } == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        let error = std::io::Error::last_os_error();
+        if unsafe { WaitForSingleObject(process.0, 0) } == 0 {
+            return Ok(());
+        }
+        return Err(error.to_string());
     }
     let actual = PathBuf::from(String::from_utf16_lossy(&path[..len as usize]))
         .canonicalize()
@@ -825,6 +865,25 @@ mod managed_tests {
         assert!(result.unwrap_err().contains("still running"));
         assert!(still_running);
         assert!(rejected.unwrap_err().contains("does not match"));
+    }
+
+    #[test]
+    fn restart_accepts_staged_version_only_within_the_same_channel_root() {
+        let old = PathBuf::from(r"C:\DiscordCanary\phoenix-2.0.101590\DiscordCanary.exe");
+        let next = PathBuf::from(r"C:\DiscordCanary\phoenix-2.0.101591\DiscordCanary.exe");
+        assert!(restart_target_matches(&old, &next));
+        assert!(!restart_target_matches(
+            &PathBuf::from(r"C:\DiscordPTB\phoenix-2.0.101590\DiscordCanary.exe"),
+            &next
+        ));
+        assert!(!restart_target_matches(
+            &PathBuf::from(r"C:\DiscordCanarypp-1.0.0\DiscordCanary.exe"),
+            &next
+        ));
+        assert!(!restart_target_matches(
+            &PathBuf::from(r"C:\DiscordCanary\phoenix-2.0.101590\DiscordPTB.exe"),
+            &next
+        ));
     }
 
     #[test]

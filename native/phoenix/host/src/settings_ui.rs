@@ -172,7 +172,16 @@ pub(super) fn switch_disabled(
     let Some(mut row) = ui::h_row(16.0, true) else {
         return page;
     };
+    ui::style_div(&mut row, |s| s.length(s.at.size[0], ui::fraction(1.0)));
     if let Some(mut words) = ui::v_stack(6.0) {
+        ui::style_div(&mut words, |s| {
+            s.length(s.at.size[0], ui::gpui_px(0.0));
+            s.length(s.at.min_size[0], ui::gpui_px(0.0));
+            s.float(s.at.flex_shrink, 1.0);
+            if let Some(grow) = s.at.flex_grow {
+                s.float(grow, 1.0);
+            }
+        });
         if let Some(title) = ui::settings_text(title, 16.0, None, true) {
             words = ui::push_div(words, title);
         }

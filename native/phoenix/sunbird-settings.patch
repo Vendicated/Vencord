@@ -1,5 +1,5 @@
 diff --git a/crates/runtime-desktop/src/accessories.rs b/crates/runtime-desktop/src/accessories.rs
-index 12cb0c9..2e125f7 100644
+index 12cb0c9..eb654d4 100644
 --- a/crates/runtime-desktop/src/accessories.rs
 +++ b/crates/runtime-desktop/src/accessories.rs
 @@ -262,7 +262,7 @@ static ACTIVE_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -11,7 +11,16 @@ index 12cb0c9..2e125f7 100644
  }
  
  /// The places wasm decorators draw on a message.
-@@ -803,10 +803,11 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
+@@ -737,6 +737,8 @@ fn install_body_tint(
+    ix: &crate::located::LazyIndex<'_>,
+    render_row: usize,
+ ) {
++   if crate::vencord_bridge::embedded_messages() { return; }
++
+    let body = match crate::located::get("message::message_body", || {
+       message::message_body(ix, render_row)
+    }) {
+@@ -803,10 +805,11 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
        return build();
     }
  
@@ -27,7 +36,7 @@ index 12cb0c9..2e125f7 100644
     let Some(color) = (message_id != 0)
        .then(|| cached_body_color(message_id))
        .flatten()
-@@ -814,7 +815,6 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
+@@ -814,7 +817,6 @@ unsafe fn tinting_body<R>(msg: *const c_void, config: *mut c_void, build: impl F
        return build();
     };
  
@@ -35,7 +44,7 @@ index 12cb0c9..2e125f7 100644
     // SAFETY: `config` lives on `MessageRow::render`'s thread-local stack frame;
     // we temporarily override the two POD `u32` `0xRRGGBBAA` body text color
     // slots (`row_colors + 0x00` default and `+ 0x34` pending/muted) and restore
-@@ -890,7 +890,7 @@ unsafe extern "C" fn render_row_detour(
+@@ -890,7 +892,7 @@ unsafe extern "C" fn render_row_detour(
     // SAFETY: forwards all arguments verbatim to the original
     // `MessageRow::render`.
     let out = unsafe {
@@ -44,7 +53,7 @@ index 12cb0c9..2e125f7 100644
     };
     RENDERING.with(|slot| slot.set(prev));
  
-@@ -907,7 +907,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
+@@ -907,7 +909,8 @@ fn decorate(sret: *mut RawAnyElement, message_id: u64, render: RenderContext) {
        return;
     }
     double_click::wrap_row(sret, message_id);
@@ -535,7 +544,7 @@ index 3da5ac1..ec0974a 100644
              notices::Picture {
                 url:   picture.url.to_owned(),
 diff --git a/crates/runtime-desktop/src/located.rs b/crates/runtime-desktop/src/located.rs
-index ead4eaf..027467e 100644
+index ead4eaf..a8487e0 100644
 --- a/crates/runtime-desktop/src/located.rs
 +++ b/crates/runtime-desktop/src/located.rs
 @@ -439,6 +439,30 @@ pub static FOLDER_GRID: Locator<locate::folder_icon::FolderGrid> =
@@ -569,6 +578,46 @@ index ead4eaf..027467e 100644
  /// Runs the slowest locators this build has no saved result for on every
  /// core, before any hook changes the code they read, so their call sites find
  /// them saved. Run serially they took most of a 3.3 s cold start on Linux.
+@@ -613,7 +637,9 @@ pub fn get<T: Serialize + DeserializeOwned>(
+       }
+       return found;
+    }
++   let started = std::time::Instant::now();
+    let found = locate();
++   log::info!("locator {name}: {} ms ({})", started.elapsed().as_millis(), if found.is_ok() { "found" } else { "unavailable" });
+    if let Some(cache) = cache().as_mut()
+       && let Ok(value) = serde_json::to_value(&found)
+    {
+@@ -646,28 +672,5 @@ pub fn save() {
+ /// This Discord file and these locators: the file's size and modification
+ /// time, its unwind table or build ID, and the locators' source hash.
+ fn key(image: &Image<'_>) -> String {
+-   let file = fs::metadata(&image.path).ok();
+-   let size = file.as_ref().map_or(0, fs::Metadata::len);
+-   let modified = file
+-      .and_then(|file| file.modified().ok())
+-      .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+-      .map_or(0, |time| time.as_nanos());
+-   let build = image.build_id.as_ref().map_or_else(
+-      || {
+-         // PE images have no build ID; their unwind table changes with every
+-         // build.
+-         image
+-            .pdata
+-            .and_then(|pdata| image.read(pdata.addr, pdata.len))
+-            .map_or(0, fnv)
+-      },
+-      |id| fnv(id.as_bytes()),
+-   );
+-   format!("{}:{size}:{modified}:{build}", phoenix_sigs::SOURCE)
+-}
+-
+-fn fnv(bytes: &[u8]) -> u64 {
+-   bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
+-      (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
+-   })
++   phoenix_sigs::cache_key::key(image)
+ }
 diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
 index 8015967..36f7378 100644
 --- a/crates/runtime-desktop/src/mana_theme.rs
@@ -657,78 +706,151 @@ index 8015967..36f7378 100644
     {
 diff --git a/crates/runtime-desktop/src/message_colors.rs b/crates/runtime-desktop/src/message_colors.rs
 new file mode 100644
-index 0000000..c08dc54
+index 0000000..197fa16
 --- /dev/null
 +++ b/crates/runtime-desktop/src/message_colors.rs
-@@ -0,0 +1,68 @@
-+//! Scoped equivalents of MessageLogger's CSS custom properties.
-+
-+use std::{cell::Cell,ffi::c_void,sync::OnceLock};
+@@ -0,0 +1,141 @@
++//! MessageLogger foreground overrides; row background tables are never modified.
++use std::{cell::Cell, ffi::c_void, sync::{OnceLock,atomic::{AtomicBool,Ordering}}};
 +use phoenix_hook::image::Image;
 +use crate::located::LazyIndex;
 +
-+// SemanticColors::get returns Option<u32> as tag in RAX and value in RDX.
-+// Rust's native tuple ABI preserves that pair; a C struct would use an sret.
-+type Get = unsafe fn(*const u8,*const u8,usize)->(usize,usize);
-+static ORIGINAL:OnceLock<Get>=OnceLock::new();
-+thread_local! {static ACTIVE:Cell<bool>=const{Cell::new(false)};}
++type Text = unsafe extern "C" fn(usize,usize,usize,usize,usize,usize,usize,*mut u8,usize)->usize;
++type NodeColor = unsafe extern "C" fn(*mut c_void,u32)->*mut c_void;
++static TEXT: OnceLock<(Text,usize)> = OnceLock::new();
++static NODE: OnceLock<NodeColor> = OnceLock::new();
++static ROW_APPLIED:AtomicBool=AtomicBool::new(false);
++static TEXT_APPLIED:AtomicBool=AtomicBool::new(false);
++static METADATA_APPLIED:AtomicBool=AtomicBool::new(false);
++thread_local! {static ACTIVE: Cell<bool> = const {Cell::new(false)};}
 +
-+pub fn scoped<R>(enabled:bool,render:impl FnOnce()->R)->R {
-+    struct Restore(bool);
-+    impl Drop for Restore {fn drop(&mut self){ACTIVE.set(self.0);}}
-+    let _restore=Restore(ACTIVE.replace(enabled));render()
++pub fn scoped<R>(enabled: bool, render: impl FnOnce()->R)->R {
++   struct Restore(bool);
++   impl Drop for Restore { fn drop(&mut self) { ACTIVE.set(self.0); } }
++   let _restore = Restore(ACTIVE.replace(enabled));
++   if enabled && !ROW_APPLIED.swap(true,Ordering::Relaxed) {log::info!("MessageLogger: deleted-row foreground scope activated");}
++   render()
 +}
-+fn role(name:&[u8])->u8 {
-+    match name {
-+        b"text-default"|b"text-normal"|b"text-muted"|b"text-subtle"|b"interactive-icon-default"|b"icon-default"=>1,
-+        b"embed-title"|b"text-link"|b"text-strong"=>2,
-+        _=>0,
-+    }
++fn color()->Option<u32> {
++   ACTIVE.get().then(|| crate::mana_theme::color_to_argb(crate::mana_theme::sunbird_palette().danger))
 +}
-+unsafe fn get(colors:*const u8,name:*const u8,len:usize)->(usize,usize) {
-+    let original=*ORIGINAL.wait();
-+    let result=unsafe{original(colors,name,len)};
-+    if result.0!=1 || !ACTIVE.get() || name.is_null() || len>128 {return result;}
-+    let token=unsafe{std::slice::from_raw_parts(name,len)};
-+    let (semantic, fallback): (&[u8], u32) = match role(token) {
-+        1 => (b"status-danger", crate::mana_theme::sunbird_palette().danger.to_rgba_u32()),
-+        2 => (b"red-460", 0xbe3535ff),
-+        _ => return result,
-+    };
-+    let themed = unsafe { original(colors, semantic.as_ptr(), semantic.len()) };
-+    (result.0, if themed.0 == 1 { themed.1 } else { fallback as usize })
++unsafe extern "C" fn text(a0:usize,a1:usize,a2:usize,a3:usize,a4:usize,a5:usize,a6:usize,options:*mut u8,a8:usize)->usize {
++   let &(original, offset) = TEXT.wait();
++   let Some(color) = color().filter(|_| !options.is_null()) else { return unsafe {original(a0,a1,a2,a3,a4,a5,a6,options,a8)}; };
++   unsafe {
++      if !TEXT_APPLIED.swap(true,Ordering::Relaxed) {log::info!("MessageLogger: deleted-message foreground applied; background unchanged");}
++      let slot = options.add(offset);
++      let saved = slot.cast::<[u8;20]>().read_unaligned();
++      slot.cast::<u32>().write_unaligned(1);
++      slot.add(4).cast::<[f32;4]>().write_unaligned(crate::gpui::argb_to_hsla(color));
++      let result = original(a0,a1,a2,a3,a4,a5,a6,options,a8);
++      slot.cast::<[u8;20]>().write_unaligned(saved);
++      result
++   }
++}
++unsafe extern "C" fn node(node:*mut c_void, own:u32)->*mut c_void {
++   let color = color().map_or(own, |color| {
++      if !METADATA_APPLIED.swap(true,Ordering::Relaxed) {log::info!("MessageLogger: deleted-message metadata foreground applied");}
++      crate::accessories::argb_to_rgba(color)
++   });
++   unsafe { NODE.wait()(node,color) }
 +}
 +pub fn install(image:&Image<'static>,ix:&LazyIndex<'_>) {
-+    let result=crate::located::get("mana_theme::semantic_get",||phoenix_sigs::locate::mana_theme::semantic_get(ix));
-+    let Ok(address)=result else {log::warn!("MessageLogger semantic text colors unavailable: {result:?}");return};
-+    let original: Get=unsafe{std::mem::transmute(address)};
-+    let mutable=match crate::located::MANA_THEME.get(ix){Ok(found)=>found,Err(_)=>return};
-+    let mut table=vec![0x5a5a5a5a5a5a5a5au64;mutable.colors_size.div_ceil(8)];
-+    let get_mut:unsafe extern "C" fn(*mut u8,*const u8,usize)->*mut u32=unsafe{std::mem::transmute(mutable.get_mut)};
-+    let token=b"text-default";
-+    let slot=unsafe{get_mut(table.as_mut_ptr().cast(),token.as_ptr(),token.len())};
-+    let offset=(slot as usize).checked_sub(table.as_ptr() as usize);
-+    if !offset.is_some_and(|at|at+4<=mutable.colors_size && at%4==0){log::warn!("MessageLogger semantic color validation failed");return;}
-+    unsafe{slot.write(0x12345678)};
-+    let pair=unsafe{original(table.as_ptr().cast(),token.as_ptr(),token.len())};
-+    if pair.0!=1 || pair.1 as u32!=0x12345678{log::warn!("MessageLogger semantic color return ABI failed: {pair:x?}");return;}
-+    let Some(trampoline)=(unsafe{crate::hook::<Get>(image,address,get as *const c_void as usize,"MessageLogger semantic text colors")}) else{return};
-+    let _=ORIGINAL.set(trampoline);
-+    log::info!("MessageLogger: semantic text colors validated and hooked @ {address:#x}");
++   let result = crate::located::MESSAGE_ROW.get(ix).and_then(|row| crate::located::get("message::message_foreground", || phoenix_sigs::locate::message::message_foreground(ix,row.func)));
++   if let Ok(found) = result {
++      if found.call_site {
++         #[cfg(all(windows,target_arch="x86_64"))]
++         match unsafe {image.hook_call(found.func,&[],dynamic_enter as *const () as usize)} {
++            Ok(_) => log::info!("MessageLogger foreground: validated native virtual text call hooked @ {:#x}",found.func),
++            Err(error) => log::warn!("MessageLogger virtual text hook failed: {error}"),
++         }
++      } else if let Some(original) = unsafe {crate::hook::<Text>(image,found.func,text as *const c_void as usize,"MessageLogger foreground") } {
++         let _ = TEXT.set((original,found.color));
++         log::info!("MessageLogger foreground: native text options decoded at +{:#x}",found.color);
++      }
++   } else { log::warn!("MessageLogger foreground unavailable: {result:?}"); }
++   let result = crate::located::HEADER_TEXT.get(ix);
++   if let Ok(found) = result {
++      if let Some(original) = unsafe {crate::hook::<NodeColor>(image,found.color,node as *const c_void as usize,"MessageLogger metadata foreground") } {
++         let _ = NODE.set(original);
++         log::info!("MessageLogger metadata foreground: native node color hooked");
++      }
++   } else {log::warn!("MessageLogger metadata foreground unavailable: {result:?}");}
 +}
-+
 +#[cfg(test)]
 +mod tests {
-+    use super::*;
-+    #[test]
-+    fn original_css_roles_never_recolor_backgrounds_or_hover(){
-+        for token in [b"text-default".as_slice(),b"text-muted",b"interactive-icon-default"]{assert_eq!(role(token),1);}
-+        for token in [b"embed-title".as_slice(),b"text-link",b"text-strong"]{assert_eq!(role(token),2);}
-+        for token in [b"background-message-hover".as_slice(),b"background-base-low",b"border-subtle"]{assert_eq!(role(token),0);}
-+        scoped(true,||{assert!(ACTIVE.get());scoped(false,||assert!(!ACTIVE.get()));assert!(ACTIVE.get());});
-+        assert!(!ACTIVE.get());
-+    }
++   use super::*;
++   unsafe extern "C" fn fixture(a0:usize,a1:usize,a2:usize,a3:usize,a4:usize,a5:usize,a6:usize,options:*mut u8,a8:usize)->usize {
++      assert_eq!([a0,a1,a2,a3,a4,a5,a6,a8],[10,11,12,13,14,15,16,18]);
++      if ACTIVE.get() {
++         assert_eq!(unsafe {options.add(64).cast::<u32>().read_unaligned()},1);
++         assert_eq!(unsafe {options.add(68).cast::<[f32;4]>().read_unaligned()},crate::gpui::argb_to_hsla(color().unwrap()));
++      } else {assert_eq!(unsafe {options.add(64).read()},0xa5);}
++      1234
++   }
++   #[test] fn foreground_detour_changes_only_the_decoded_text_option_and_restores_it() {
++      assert!(TEXT.set((fixture,64)).is_ok());
++      let mut bytes=[0xa5;128];let saved=bytes;
++      scoped(true,||assert_eq!(unsafe{text(10,11,12,13,14,15,16,bytes.as_mut_ptr(),18)},1234));
++      assert_eq!(bytes,saved);
++      assert_eq!(unsafe{text(10,11,12,13,14,15,16,bytes.as_mut_ptr(),18)},1234);
++      assert_eq!(bytes,saved);
++   }
++   #[cfg(all(windows,target_arch="x86_64"))]
++   #[unsafe(no_mangle)]
++   unsafe extern "C" fn vencord_foreground_fixture_target(a0:usize,a1:usize,a2:usize,a3:usize,a4:usize,a5:usize,a6:usize,options:*mut u8,a8:usize)->usize {
++      unsafe {fixture(a0,a1,a2,a3,a4,a5,a6,options,a8)}
++   }
++   #[cfg(all(windows,target_arch="x86_64"))]
++   unsafe extern "C" { fn vencord_foreground_fixture_entry(a0:usize,a1:usize,a2:usize,a3:usize,a4:usize,a5:usize,a6:usize,options:*mut u8,a8:usize)->usize; }
++   #[cfg(all(windows,target_arch="x86_64"))]
++   std::arch::global_asm!(".text", ".globl vencord_foreground_fixture_entry", ".def vencord_foreground_fixture_entry; .scl 2; .type 32; .endef", "vencord_foreground_fixture_entry:", "lea rax,[rip+vencord_foreground_fixture_target]", "jmp dynamic_enter");
++   #[cfg(all(windows,target_arch="x86_64"))]
++   #[test] fn virtual_call_adapter_preserves_all_nine_arguments_and_restores_colors() {
++      let mut bytes=[0xa5;128];let saved=bytes;
++      scoped(true,||assert_eq!(unsafe{vencord_foreground_fixture_entry(10,11,12,13,14,15,16,bytes.as_mut_ptr(),18)},1234));
++      assert_eq!(bytes,saved);
++      assert_eq!(unsafe{vencord_foreground_fixture_entry(10,11,12,13,14,15,16,bytes.as_mut_ptr(),18)},1234);
++      assert_eq!(bytes,saved);
++   }
++   #[test] fn scopes_restore_without_recoloring_the_next_message() {
++      assert!(color().is_none());
++      scoped(true,||{assert!(color().is_some());scoped(false,||assert!(color().is_none()));assert!(color().is_some());});
++      assert!(color().is_none());
++   }
 +}
++
++#[cfg(all(windows,target_arch="x86_64"))]
++unsafe extern "C" {fn dynamic_enter();}
++#[cfg(all(windows,target_arch="x86_64"))]
++#[unsafe(no_mangle)]
++unsafe extern "C" fn vencord_foreground_dynamic(a0:usize,a1:usize,a2:usize,a3:usize,a4:usize,a5:usize,a6:usize,options:*mut u8,a8:usize,target:usize)->usize {
++   let original:Text=unsafe{std::mem::transmute(target)};
++   let Some(color)=color().filter(|_|!options.is_null()) else {return unsafe{original(a0,a1,a2,a3,a4,a5,a6,options,a8)};};
++   unsafe {
++      if !TEXT_APPLIED.swap(true,Ordering::Relaxed) {log::info!("MessageLogger: deleted-message virtual foreground applied; background unchanged");}
++      let slot=options.add(0x40);
++      let saved=slot.cast::<[u8;20]>().read_unaligned();
++      slot.cast::<u32>().write_unaligned(1);
++      slot.add(4).cast::<[f32;4]>().write_unaligned(crate::gpui::argb_to_hsla(color));
++      let result=original(a0,a1,a2,a3,a4,a5,a6,options,a8);
++      slot.cast::<[u8;20]>().write_unaligned(saved);
++      result
++   }
++}
++#[cfg(all(windows,target_arch="x86_64"))]
++std::arch::global_asm!(
++   ".text", ".globl dynamic_enter", ".def dynamic_enter; .scl 2; .type 32; .endef",
++   ".p2align 4", ".seh_proc dynamic_enter", "dynamic_enter:",
++   "sub rsp, 0x58", ".seh_stackalloc 0x58", ".seh_endprologue",
++   "mov [rsp + 0x48], rax",
++   "mov r10, [rsp + 0x80]", "mov [rsp + 0x20], r10",
++   "mov r10, [rsp + 0x88]", "mov [rsp + 0x28], r10",
++   "mov r10, [rsp + 0x90]", "mov [rsp + 0x30], r10",
++   "mov r10, [rsp + 0x98]", "mov [rsp + 0x38], r10",
++   "mov r10, [rsp + 0xa0]", "mov [rsp + 0x40], r10",
++   "call vencord_foreground_dynamic", "add rsp, 0x58", "ret", ".seh_endproc",
++);
 diff --git a/crates/runtime-desktop/src/modal.rs b/crates/runtime-desktop/src/modal.rs
 index b11f369..52ce0b7 100644
 --- a/crates/runtime-desktop/src/modal.rs
@@ -1165,10 +1287,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..be1b7e7
+index 0000000..aef1411
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,351 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -1348,7 +1470,7 @@ index 0000000..be1b7e7
 +   if role == "secondary-hover" { return crate::mana_theme::control_color(2); }
 +   crate::mana_theme::color_to_argb(match role {
 +      "surface" => pal.bg_surface, "muted" => pal.text_muted, "accent" => pal.accent,
-+      "border" => pal.border, "icon" => pal.icon, _ => pal.text,
++      "border" => pal.border, "icon" => pal.icon, "danger" => pal.danger, _ => pal.text,
 +   })
 +}
 +
@@ -1388,6 +1510,7 @@ index 0000000..be1b7e7
 +   pub message_row: fn(u64, *mut c_void, *mut c_void) -> Option<RawDiv>,
 +   pub message_color: fn(u64) -> Option<u32>,
 +   pub message_style: fn(u64) -> u8,
++   pub message_clear_control: fn(u64) -> Option<RawDiv>,
 +   pub server_tooltip: fn(u64) -> Option<String>,
 +   pub menu_visible: fn(u64, NativeMenuTarget) -> bool,
 +   pub menu_press: fn(u64, NativeMenuTarget),
@@ -1458,7 +1581,8 @@ index 0000000..be1b7e7
 +   let _ = std::panic::catch_unwind(|| with_app(app, || {
 +      let details = if embedded_rendering_enabled("message") { (plugins.message_row)(id, window, app) } else { None };
 +      let style = (plugins.message_style)(id);
-+      if details.is_none() && style == 0 { return; }
++      let clear = (plugins.message_clear_control)(id);
++      if details.is_none() && style == 0 && clear.is_none() { return; }
 +      let Some(mut wrapper) = v_stack(4.0) else { return; };
 +      // SAFETY: the caller owns the initialized row AnyElement during its render.
 +      let mut original = unsafe { std::ptr::read(out) };
@@ -1471,6 +1595,7 @@ index 0000000..be1b7e7
 +      } else { push_any(&mut wrapper, &mut original); }
 +      if style & 2 != 0 { style_div(&mut wrapper, |s| s.solid_background(argb_to_hsla(0x28f04747))); }
 +      if let Some(details) = details { wrapper = push_div(wrapper, details); }
++      if let Some(clear) = clear { wrapper = push_div(wrapper, clear); }
 +      write_any(wrapper, out);
 +   })).inspect_err(|_| embedded_render_fault("message"));
 +}
@@ -1622,6 +1747,53 @@ index 0666ffa..e415c31 100644
     let owners = gateway.owners(id);
     let (true, Some(state), false) = (owners != 0, STATE.get(), IN_JS.get()) else {
        return call(event);
+diff --git a/crates/sigs/src/cache_key.rs b/crates/sigs/src/cache_key.rs
+new file mode 100644
+index 0000000..ee3f329
+--- /dev/null
++++ b/crates/sigs/src/cache_key.rs
+@@ -0,0 +1,29 @@
++use std::fs;
++use phoenix_hook::image::Image;
++
++pub fn key(image: &Image<'_>) -> String {
++   let file = fs::metadata(&image.path).ok();
++   let size = file.as_ref().map_or(0, fs::Metadata::len);
++   let modified = file
++      .and_then(|file| file.modified().ok())
++      .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
++      .map_or(0, |time| time.as_nanos());
++   let build = image.build_id.as_ref().map_or_else(
++      || {
++         // PE images have no build ID; their unwind table changes with every
++         // build.
++         image
++            .pdata
++            .and_then(|pdata| image.read(pdata.addr, pdata.len))
++            .map_or(0, fnv)
++      },
++      |id| fnv(id.as_bytes()),
++   );
++   format!("{}:{size}:{modified}:{build}", crate::SOURCE)
++}
++
++fn fnv(bytes: &[u8]) -> u64 {
++   bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
++      (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
++   })
++}
+diff --git a/crates/sigs/src/lib.rs b/crates/sigs/src/lib.rs
+index f2e12ae..d48e28b 100644
+--- a/crates/sigs/src/lib.rs
++++ b/crates/sigs/src/lib.rs
+@@ -10,6 +10,7 @@ use std::ffi::c_void;
+ 
+ #[cfg(feature = "file")] pub mod file;
+ pub mod index;
++pub mod cache_key;
+ #[cfg(desktop_locators)]
+ pub mod layout;
+ pub mod ios;
 diff --git a/crates/sigs/src/locate.rs b/crates/sigs/src/locate.rs
 index 6da648f..0e1538f 100644
 --- a/crates/sigs/src/locate.rs
@@ -2140,6 +2312,202 @@ index dd6f8a4..9713ff6 100644
 +      assert!(!accepted(changed(&[0x48, 0x89, 0x55, 0, 0x48, 0x89, 0xce], &[0x48, 0x89, 0x4d, 0, 0x48, 0x89, 0xd6]), 544));
 +      assert!(!accepted(changed(&[0x48, 0x89, 0xf1], &[0x48, 0x89, 0xd1]), 544));
 +   }
++}
+diff --git a/crates/sigs/src/locate/message.rs b/crates/sigs/src/locate/message.rs
+index 9a60471..05a4408 100644
+--- a/crates/sigs/src/locate/message.rs
++++ b/crates/sigs/src/locate/message.rs
+@@ -645,3 +645,191 @@ fn message_base(ix: &Index<'_>, code: &[Step]) -> Option<(usize, Reg)> {
+       }
+    })
+ }
++
++#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
++pub struct MessageForeground {
++   pub func: usize,
++   pub color: usize,
++   pub call_site: bool,
++}
++
++pub fn message_foreground(ix: &Index<'_>, render_row: usize) -> Found<MessageForeground> {
++   if !matches!(ix.isa, Isa::X86_64 { win64: true }) { return Err("message foreground ABI is only reviewed on Windows x64".into()); }
++   let body = message_body(ix, render_row)?;
++   let mut found = Vec::new();
++   let mut targets = foreground_calls(ix, &ix.func(body.func)?);
++   let direct = targets.clone();
++   for target in direct { if let Ok(func) = ix.func(target) { targets.extend(foreground_calls(ix, &func)); } }
++   targets.extend(ix.literal(b"\x10message-content-").iter().map(|func|func.start));
++   targets.sort_unstable(); targets.dedup();
++   for target in targets {
++      let Ok(func) = ix.func(target) else { continue; };
++      if super::stack_arity(ix, &func) != Some(9) { continue; }
++      let steps = super::framed_steps(&func);
++      let mut tags = Vec::new();
++      let mut payloads = Vec::new();
++      let mut tails = Vec::new();
++      flow::walk(ix.isa, &steps, |_, step, regs| {
++         if let Op::CmpMem { base, offset, size: 4, value: 1 } = step.op
++            && let flow::Val::Spilled { slot: 0x40, bias } = regs[usize::from(base)]
++            && (0..0x100).contains(&(bias + offset)) {
++            tags.push((bias + offset) as usize);
++         }
++         if let Op::Load { base, offset, size: 4, .. } = step.op
++            && let flow::Val::Spilled { slot: 0x40, bias } = regs[usize::from(base)] { tails.push(bias + offset); }
++         if matches!(step.native, Native::X86(iced_x86::Mnemonic::Movups | iced_x86::Mnemonic::Movaps | iced_x86::Mnemonic::Movdqu))
++            && let Some(code) = ix.image.read(step.at, usize::from(step.len)) {
++            let insn = iced_x86::Decoder::new(64, code, iced_x86::DecoderOptions::NONE).decode();
++            if let Some((base, offset, _)) = super::memory_operand(&insn)
++               && let flow::Val::Spilled { slot: 0x40, bias } = regs[usize::from(base)] {
++               payloads.push(bias + offset);
++            }
++         }
++      });
++      tags.extend(payloads.iter().filter(|offset| (0..0x100).contains(*offset) && tails.contains(&(**offset + 16))).map(|offset| *offset as usize));
++      let copied = tags.clone();
++      for color in tags.into_iter().filter(|color| payloads.contains(&(*color as isize + 4)) || (copied.contains(color) && payloads.contains(&(*color as isize)) && tails.contains(&(*color as isize + 16)))) {
++         found.push(MessageForeground { func: target, color, call_site: false });
++      }
++   }
++   if found.is_empty() {
++      let body_func = ix.func(body.func)?;
++      let mut bodies=vec![body_func.start];
++      bodies.extend(foreground_calls(ix,&body_func));
++      for body in bodies {
++         if let Ok(body)=ix.func(body) { found.extend(foreground_virtual_site(ix,&body)); }
++      }
++   }
++   found.sort_unstable_by_key(|found| (found.func, found.color));
++   found.dedup_by_key(|found| (found.func, found.color));
++   match found.as_slice() { [one] => Ok(*one), _ => Err(format!("message foreground options matched {} times: {found:x?}", found.len())) }
++}
++
++fn foreground_calls(ix: &Index<'_>, func: &Func<'_>) -> Vec<usize> {
++   let mut calls = Vec::new();
++   let mut spills = std::collections::HashMap::new();
++   flow::walk(ix.isa, &super::framed_steps(func), |_,step,regs| {
++      if let Op::Store { base, offset, value, size: 8 } = step.op
++         && let flow::Val::Stack(at) = regs[usize::from(base)] {
++         let slot = at + offset;
++         match value {
++            Value::Reg(reg) if matches!(regs[usize::from(reg)],flow::Val::Addr(_)) => { spills.insert(slot,regs[usize::from(reg)]); },
++            _ => { spills.remove(&slot); },
++         }
++      }
++      let called = match regs[usize::from(ix.isa.ret())] {
++         flow::Val::Spilled { slot, bias: 0 } => spills.get(&slot).copied().unwrap_or(flow::Val::Unknown),
++         value => value,
++      };
++      if let Op::Call(target) = step.op {
++         if ix.image.read(target,2) == Some(&[0xff,0xe0][..]) {
++            if let flow::Val::Addr(actual) = called {
++               if ix.image.is_code(actual) { calls.push(actual); }
++            }
++         } else { calls.push(target); }
++      } else if flow::calls(step)
++         && let Some(code) = ix.image.read(step.at,usize::from(step.len)) {
++         let insn=iced_x86::Decoder::with_ip(64,code,step.at as u64,iced_x86::DecoderOptions::NONE).decode();
++         if insn.is_ip_rel_memory_operand() && ix.image.guard_dispatch == Some(insn.ip_rel_memory_address() as usize)
++            && let flow::Val::Addr(actual) = called {
++            if ix.image.is_code(actual) { calls.push(actual); }
++         }
++      }
++   });
++   calls
++}
++
++#[cfg(test)]
++mod foreground_tests {
++   use super::*;
++   use crate::index::test_image;
++   use phoenix_hook::image::{Format,FunctionStarts};
++   #[test]
++   fn virtual_foreground_site_requires_nine_args_and_the_complete_color_option() {
++      for variant in 0..3 {
++         let mut code=vec![0x48,0x81,0xec,0x28,1,0,0,0x48,0x8b,0x40,0x70,0x48,0x89,0x84,0x24,0x80,0,0,0];
++         code.extend_from_slice(&[0x48,0x8d,0x84,0x24,0x90,0,0,0,0x48,0x89,0x44,0x24,0x38]);
++         code.extend_from_slice(&[0xf3,0x0f,0x7f,0x40,0x40,0x89,0x50,if variant==1 {0x54}else{0x50}]);
++         for offset in [0x20,0x28,0x30,0x40] {
++            if variant==2 && offset==0x40 {continue;}
++            code.extend_from_slice(&[0x48,0xc7,0x44,0x24,offset,0,0,0,0]);
++         }
++         code.extend_from_slice(&[0x48,0x8b,0x84,0x24,0x80,0,0,0]);
++         let call=code.len();code.extend_from_slice(&[0xff,0x15,0,0,0,0,0x48,0x81,0xc4,0x28,1,0,0,0xc3]);
++         let guard=code.len();code.extend_from_slice(&[0xff,0xe0]);
++         let slot=code.len();code.extend_from_slice(&((test_image::BASE+guard) as u64).to_le_bytes());
++         code[call+2..call+6].copy_from_slice(&((slot-call-6) as i32).to_le_bytes());
++         let starts=code.len();code.extend_from_slice(&[1,guard as u8,0]);
++         let mut image=test_image::image(Format::MachO,code);
++         image.function_starts=Some(FunctionStarts::new(test_image::BASE+starts,3,test_image::BASE-1));
++         image.guard_dispatch=Some(test_image::BASE+slot);
++         let ix=Index::new(&image,Isa::X86_64{win64:true});
++         let found=foreground_virtual_site(&ix,&ix.func(test_image::BASE).unwrap());
++         assert_eq!(found.len(),usize::from(variant==0),"variant {variant}: {found:x?}");
++         if variant==0 {assert_eq!(found[0].func,test_image::BASE+call);}
++      }
++   }
++
++   #[test]
++   fn cfg_target_is_recovered_only_from_an_unchanged_code_pointer_spill() {
++      for overwrite in [false,true] {
++         let mut code=vec![0x48,0x8d,0x05,0,0,0,0,0x48,0x89,0x44,0x24,0xf8];
++         if overwrite {code.extend_from_slice(&[0x48,0xc7,0x44,0x24,0xf8,0,0,0,0]);}
++         code.extend_from_slice(&[0x31,0xc0,0x48,0x8b,0x44,0x24,0xf8]);
++         let call=code.len();code.extend_from_slice(&[0xe8,0,0,0,0,0xc3]);
++         let guard=code.len();code.extend_from_slice(&[0xff,0xe0]);
++         let target=code.len();code.push(0xc3);
++         code[3..7].copy_from_slice(&((target-7) as i32).to_le_bytes());
++         code[call+1..call+5].copy_from_slice(&((guard-call-5) as i32).to_le_bytes());
++         let starts=code.len();code.extend_from_slice(&[1,guard as u8,2]);
++         let mut image=test_image::image(Format::MachO,code);
++         image.function_starts=Some(FunctionStarts::new(test_image::BASE+starts,3,test_image::BASE-1));
++         let ix=Index::new(&image,Isa::X86_64{win64:true});
++         let found=foreground_calls(&ix,&ix.func(test_image::BASE).unwrap());
++         if overwrite { assert!(found.is_empty(),"overwritten spill must not be used: {found:x?}"); }
++         else { assert_eq!(found,vec![test_image::BASE+target]); }
++      }
++   }
++}
++
++fn foreground_virtual_site(ix: &Index<'_>, func: &Func<'_>) -> Vec<MessageForeground> {
++   use iced_x86::{Decoder,DecoderOptions,OpKind};
++   let steps=super::framed_steps(func);
++   let mut writes=std::collections::HashMap::<isize,(usize,Option<isize>)>::new();
++   let mut found=Vec::new();
++   flow::walk(ix.isa,&steps,|at,step,regs| {
++      let Some(bytes)=ix.image.read(step.at,usize::from(step.len)) else {return;};
++      let insn=Decoder::with_ip(64,bytes,step.at as u64,DecoderOptions::NONE).decode();
++      if insn.op0_kind()==OpKind::Memory
++         && let Some((base,offset,size))=super::memory_operand(&insn)
++         && let flow::Val::Stack(stack)=regs[usize::from(base)] {
++         let value=match step.op {
++            Op::Store {value:Value::Reg(reg),..}=>match regs[usize::from(reg)] {flow::Val::Stack(slot)=>Some(slot),_=>None},
++            _=>None,
++         };
++         writes.insert(stack+offset,(size,value));
++      }
++      if !flow::calls(step) || !insn.is_ip_rel_memory_operand() || ix.image.guard_dispatch!=Some(insn.ip_rel_memory_address() as usize) {return;}
++      let flow::Val::Stack(sp)=regs[usize::from(ix.isa.sp())] else {return;};
++      let Some((8,Some(options)))=writes.get(&(sp+0x38)).copied() else {return;};
++      if writes.get(&(options+0x40)).map(|v|v.0)!=Some(16) || writes.get(&(options+0x50)).map(|v|v.0)!=Some(4) {return;}
++      if ![0x20,0x28,0x30,0x40].into_iter().all(|offset|writes.contains_key(&(sp+offset))) {return;}
++      if virtual_method_at(ix,&steps,at) {found.push(MessageForeground {func:step.at,color:0x40,call_site:true});}
++   });
++   found
++}
++
++fn virtual_method_at(ix: &Index<'_>, steps: &[Step], call: usize) -> bool {
++   let Some(previous)=call.checked_sub(1).and_then(|at|steps.get(at)) else {return false;};
++   let Op::Load {reg,base,offset,size:8}=previous.op else {return false;};
++   if reg!=ix.isa.ret() {return false;}
++   for (at,step) in steps[..call-1].iter().enumerate().rev() {
++      if step.writes & (1 << base)!=0 {return false;}
++      if let Op::Store {base:to,offset:field,value,size:8}=step.op {
++         if to!=base || field!=offset {continue;}
++         let Value::Reg(source)=value else {return false;};
++         return at.checked_sub(1).and_then(|at|steps.get(at)).is_some_and(|load|matches!(load.op,Op::Load {reg,offset:0x70,size:8,..} if reg==source));
++      }
++   }
++   false
 +}
 diff --git a/crates/sigs/src/locate/no_track.rs b/crates/sigs/src/locate/no_track.rs
 new file mode 100644

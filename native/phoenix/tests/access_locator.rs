@@ -406,12 +406,22 @@ fn compatibility(index: &Index<'_>) {
             );
         }
     }
-    let _ = probe!("http", locate::http::http_transport(index));
+    if let Ok(http) = probe!("http", locate::http::http_transport(index)) {
+        let _ = probe!(
+            "plugin_requests",
+            locate::http::plugin_requests(index, &http)
+        );
+    }
+    let _ = probe!("submenu", locate::menu::submenu(index));
     let _ = probe!("emoji", locate::emoji_check(index));
     let _ = probe!("sticker_gates", locate::sticker::locked_gates(index));
     let _ = probe!("sticker_send", locate::sticker::sticker_send(index));
     let _ = probe!("stream_quality", locate::stream::stream_quality(index));
     if let Ok(row) = probe!("message_row", locate::message::message_row(index)) {
+        let _ = probe!(
+            "message_foreground",
+            locate::message::message_foreground(index, row.func)
+        );
         let _ = probe!(
             "message_body",
             locate::message::message_body(index, row.func)
@@ -426,7 +436,10 @@ fn compatibility(index: &Index<'_>) {
         "message_context_menu",
         locate::menu::message_context_menu(index)
     ) {
-        match locate::menu::target_menus(index, menu.layout.size) {
+        match probe!(
+            "target_menus",
+            locate::menu::target_menus(index, menu.layout.size)
+        ) {
             Ok(menus) => {
                 let _ = probe!("user_context_menu", menus.user);
                 let _ = probe!("channel_context_menu", menus.channel);
@@ -438,6 +451,9 @@ fn compatibility(index: &Index<'_>) {
                 let _ = probe!("guild_context_menu", Err::<usize, _>(error));
             }
         }
+    }
+    if let Ok(header) = locate::header::message_header(index) {
+        let _ = probe!("header_text", locate::header::node_text(index, &header));
     }
     let _ = probe!("server_tooltip", locate::server_tooltip::tooltip(index));
 
@@ -476,6 +492,11 @@ fn compatibility(index: &Index<'_>) {
         }
     }
     let expected = [
+        "message_foreground",
+        "header_text",
+        "plugin_requests",
+        "submenu",
+        "target_menus",
         "icon_assets",
         "semantic_color_read",
         "ready_source",
@@ -562,7 +583,7 @@ fn compatibility(index: &Index<'_>) {
         })
         .copied()
         .collect::<Vec<_>>();
-    let report = serde_json::json!({"schemaVersion":1,"locatorSource":phoenix_sigs::SOURCE,"total":results.len(),"checked":checked,"skipped":results.len()-checked,"passed":results.values().filter(|result|result["ok"] == true).count(),"failed":results.values().filter(|result|result["ok"] != true && result["skipped"] != true).count(),"unavailable":failures.len(),"criticalFailures":critical,"supported":critical.is_empty(),"failures":failures,"checks":results});
+    let report = serde_json::json!({"schemaVersion":1,"locatorSource":phoenix_sigs::SOURCE,"total":results.len(),"checked":checked,"skipped":results.len()-checked,"passed":results.values().filter(|result|result["ok"] == true).count(),"failed":results.values().filter(|result|result["ok"] != true && result["skipped"] != true).count(),"unavailable":failures.len(),"criticalFailures":critical,"supported":critical.is_empty(),"failures":failures,"runtimeLocators":runtime_seed(index, &results),"checks":results});
     if let Some(path) = std::env::args()
         .position(|arg| arg == "--report")
         .and_then(|at| std::env::args().nth(at + 1))
@@ -578,6 +599,9 @@ fn feature(check: &str) -> &'static str {
         | "app_borrow" | "view_notify" => "Settings controls and styling",
         "mana_theme" => "Theme colors",
         "http" | "sentry_shutdown" => "NoTrack and HTTP integration",
+        "message_foreground" | "header_text" => "MessageLogger foreground styling",
+        "plugin_requests" => "Cloud sync and author profile requests",
+        "submenu" | "target_menus" => "Native context menus",
         "pending_delete"
         | "optimistic_delete"
         | "message_row"
@@ -601,4 +625,83 @@ fn feature(check: &str) -> &'static str {
         "gateway_registry" | "gateway_handlers" => "Gateway events and message plugins",
         _ => "Native runtime",
     }
+}
+
+fn runtime_seed(
+    index: &Index<'_>,
+    results: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Value {
+    let pairs = [
+        ("message_foreground", "message::message_foreground"),
+        ("header_text", "header::node_text"),
+        ("plugin_requests", "http::plugin_requests"),
+        ("submenu", "menu::submenu"),
+        ("target_menus", "menu::target_menus"),
+        ("access_gate", "locate::access_gate"),
+        ("mana_theme", "mana_theme::mana_theme"),
+        ("semantic_color_read", "mana_theme::semantic_get"),
+        ("gpui", "locate::gpui::gpui"),
+        ("gpui_layout", "gpui_layout::gpui_layouts"),
+        ("hover_style", "gpui::hover_style"),
+        ("modal", "modal::modal"),
+        ("view_notify", "gpui::view_notify"),
+        ("app_borrow", "gpui::app_borrow"),
+        ("window_validation", "gpui::window_validation"),
+        ("composer_input", "gpui::composer_input"),
+        ("svg", "svg::svg_builders"),
+        ("icon_assets", "svg::asset_load"),
+        ("select", "select::select"),
+        ("text_fields", "fields::text_fields"),
+        ("animation_frame", "modal::animation_frame"),
+        ("settings_visibility", "locate::settings_visibility"),
+        ("settings_section", "locate::settings_section"),
+        ("settings_sidebar_rows", "locate::settings_sidebar_rows"),
+        ("settings_sidebar_group", "locate::settings_sidebar_group"),
+        ("settings_title", "locate::settings_title"),
+        ("settings_page_changed", "locate::settings_page_changed"),
+        ("settings_page_select", "locate::settings_page_select"),
+        ("http", "http::http_transport"),
+        ("emoji", "locate::emoji_check"),
+        ("sticker_gates", "sticker::locked_gates"),
+        ("sticker_send", "sticker::sticker_send"),
+        ("stream_quality", "stream::stream_quality"),
+        ("message_row", "message::message_row"),
+        ("message_body", "message::message_body"),
+        ("pending_delete", "pending::pending_delete"),
+        ("optimistic_delete", "settings::optimistic_delete"),
+        ("message_context_menu", "menu::message_context_menu"),
+        ("server_tooltip", "server_tooltip::tooltip"),
+        ("builtin_table", "commands::builtin_table"),
+        ("builtin_code", "commands::builtin_code"),
+        ("builtin_sections", "commands::builtin_sections"),
+        ("builtin_choices", "commands::builtin_choices"),
+        ("builtin_options", "commands::builtin_option_layout"),
+        ("builtin_run", "commands::builtin_run"),
+        ("submit", "commands::submit"),
+        ("builtin_lookup", "commands::builtin_lookup"),
+        ("builtin_analytics", "commands::builtin_analytics"),
+        ("sentry_shutdown", "no_track::sentry_shutdown"),
+    ];
+    let seeded = pairs
+        .into_iter()
+        .filter_map(|(check, key)| {
+            let result = results.get(check)?;
+            (result["ok"] == true && result["detail"].get("Ok").is_some())
+                .then(|| (key.to_owned(), result["detail"].clone()))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    let image = index.image;
+    let base = image
+        .segments
+        .iter()
+        .map(|segment| segment.addr)
+        .min()
+        .unwrap_or(0);
+    let end = image
+        .segments
+        .iter()
+        .map(|segment| segment.addr + segment.bytes.len())
+        .max()
+        .unwrap_or(0);
+    serde_json::json!({"key":phoenix_sigs::cache_key::key(image),"base":base,"end":end,"results":seeded})
 }

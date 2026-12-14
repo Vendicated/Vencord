@@ -190,6 +190,7 @@ pub fn prepare() {
             message_row,
             message_color,
             message_style,
+            message_clear_control,
             server_tooltip,
             menu_visible,
             menu_press,
@@ -590,7 +591,28 @@ fn message_color(id: u64) -> Option<u32> {
     (entry.deleted
         && entry.highlight
         && options::<logger::Settings>("MessageLogger").delete_style == "text")
-        .then_some(0xfff04747)
+        .then(|| ui::color("danger"))
+}
+fn message_clear_control(id: u64) -> Option<ui::RawDiv> {
+    if !enabled("MessageLogger") || !STATE.lock().ok()?.log.get(&id.to_string())?.deleted {
+        return None;
+    }
+    let mut button = super::settings_ui::action_control(
+        id | (3u64 << 62),
+        "",
+        Some(super::artwork::CLOSE),
+        3,
+        Some(28.0),
+        false,
+    )?;
+    ui::style_div(&mut button, |s| {
+        s.set(s.at.position, 1);
+        s.length(s.at.inset[0], ui::gpui_px(4.0));
+        s.length(s.at.inset[1], ui::gpui_px(12.0));
+        s.lengths(&s.at.corner_radii, ui::gpui_px(4.0));
+    });
+    ui::action_hover(&mut button, &format!("{}", id | (3u64 << 62)));
+    Some(button)
 }
 fn message_row(
     id: u64,
@@ -822,6 +844,16 @@ pub fn settings_ui(
     page
 }
 pub fn message_action(action: u64) {
+    if action >> 62 == 3 {
+        menu_press(
+            2,
+            ui::NativeMenuTarget::Message {
+                id: action & ((1u64 << 62) - 1),
+                channel: 0,
+            },
+        );
+        return;
+    }
     let history = action & (1u64 << 63) != 0;
     let id = action & !((1u64 << 63) | (1u64 << 62));
     let Ok(state) = STATE.lock() else {
