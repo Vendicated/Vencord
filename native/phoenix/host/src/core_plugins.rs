@@ -161,6 +161,14 @@ fn recover(context: &str) {
     }
 }
 
+fn support_build_notice(repository: &str) -> &'static str {
+    if repository == "Vendicated/Vencord" {
+        ""
+    } else {
+        "\n⚠️ Unofficial native fork; contact the fork maintainer for support."
+    }
+}
+
 pub fn debug_info() -> String {
     let version = super::updater::installed_revision().unwrap_or_else(|| "unknown".into());
     let plugins = super::plugins::CATALOG
@@ -169,8 +177,19 @@ pub fn debug_info() -> String {
         .map(|plugin| plugin.name)
         .collect::<Vec<_>>()
         .join(", ");
+    let client = std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.parent()?
+                .file_name()?
+                .to_str()?
+                .strip_prefix("phoenix-")
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "unknown".into());
+    let notice = support_build_notice(super::settings_ui::remote());
     format!(
-        ">>> **Vencord**: Phoenix beta • {version}\n**Client**: Discord Phoenix 2.0.101321\n**Platform**: Windows x64\n**Enabled Plugins**: {plugins}\n⚠️ Unofficial native fork; contact the fork maintainer for support."
+        ">>> **Vencord**: Phoenix beta • {version}\n**Client**: Discord Phoenix {client}\n**Platform**: Windows x64\n**Enabled Plugins**: {plugins}{notice}"
     )
 }
 pub fn plugin_list() -> String {
@@ -257,5 +276,10 @@ mod tests {
         assert!(recovery.disabled.contains("message"));
         assert!(!recovery.disabled.contains("settings"));
         assert!(recovery.attempt("settings", now + Duration::from_secs(2)));
+    }
+    #[test]
+    fn unofficial_support_notice_stays_on_forks_and_not_official_builds() {
+        assert_eq!(support_build_notice("Vendicated/Vencord"), "");
+        assert!(support_build_notice("example/Vencord-Phoenix").contains("Unofficial native fork"));
     }
 }

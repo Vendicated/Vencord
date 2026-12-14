@@ -728,7 +728,7 @@ index 3da5ac1..ec0974a 100644
              notices::Picture {
                 url:   picture.url.to_owned(),
 diff --git a/crates/runtime-desktop/src/located.rs b/crates/runtime-desktop/src/located.rs
-index ead4eaf..a8487e0 100644
+index ead4eaf..80132aa 100644
 --- a/crates/runtime-desktop/src/located.rs
 +++ b/crates/runtime-desktop/src/located.rs
 @@ -439,6 +439,30 @@ pub static FOLDER_GRID: Locator<locate::folder_icon::FolderGrid> =
@@ -772,7 +772,7 @@ index ead4eaf..a8487e0 100644
     if let Some(cache) = cache().as_mut()
        && let Ok(value) = serde_json::to_value(&found)
     {
-@@ -646,28 +672,5 @@ pub fn save() {
+@@ -646,28 +672,31 @@ pub fn save() {
  /// This Discord file and these locators: the file's size and modification
  /// time, its unwind table or build ID, and the locators' source hash.
  fn key(image: &Image<'_>) -> String {
@@ -794,13 +794,37 @@ index ead4eaf..a8487e0 100644
 -      |id| fnv(id.as_bytes()),
 -   );
 -   format!("{}:{size}:{modified}:{build}", phoenix_sigs::SOURCE)
--}
--
++   phoenix_sigs::cache_key::key(image)
+ }
+ 
 -fn fnv(bytes: &[u8]) -> u64 {
 -   bytes.iter().fold(0xCBF2_9CE4_8422_2325, |hash, &byte| {
 -      (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3)
 -   })
-+   phoenix_sigs::cache_key::key(image)
++#[cfg(test)]
++mod embedded_cache_tests {
++   use super::*;
++   use phoenix_sigs::registry::{GatewayEntry, GatewayRegistry};
++
++   #[test]
++   fn cached_gateway_entries_keep_every_copy_and_rebase_before_swapping() {
++      let entries = vec![GatewayEntry {
++         name: "MESSAGE_DELETE".into(), slots: vec![0x1800, 0x1900], handler: 0x1400,
++      }, GatewayEntry {
++         name: "READY".into(), slots: vec![0x1a00], handler: 0x1500,
++      }];
++      let mut saved = serde_json::to_value(Ok::<_, String>(&entries)).unwrap();
++      rebase(&mut saved, 0x1000..0x2000, 0x5000);
++      let entries = serde_json::from_value::<Result<Vec<GatewayEntry>, String>>(saved).unwrap().unwrap();
++      let registry = GatewayRegistry::from_entries(entries);
++      let delete = registry.iter().find(|(_, entry)| entry.name == "MESSAGE_DELETE").unwrap().1;
++      assert_eq!(delete.slots, [0x6800, 0x6900]);
++      assert_eq!(delete.handler, 0x6400);
++      let ready = registry.iter().find(|(_, entry)| entry.name == "READY").unwrap().1;
++      assert_eq!(ready.slots, [0x6a00]);
++      assert_eq!(ready.handler, 0x6500);
++      assert_eq!(registry.iter().count(), 2);
++   }
  }
 diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
 index 8015967..64b499c 100644
@@ -1398,7 +1422,7 @@ index a28778c..74e7762 100644
        return returned;
     }
 diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
-index d1211f4..c933471 100644
+index d1211f4..d6432b5 100644
 --- a/crates/runtime-desktop/src/settings.rs
 +++ b/crates/runtime-desktop/src/settings.rs
 @@ -266,10 +266,8 @@ struct Group {
@@ -1423,7 +1447,7 @@ index d1211f4..c933471 100644
        relabel(image, ix);
     }
  }
-@@ -511,13 +509,15 @@ fn sidebar_group(
+@@ -511,13 +509,18 @@ fn sidebar_group(
        page_clicked::<2> as *const c_void,
        page_clicked::<3> as *const c_void,
        page_clicked::<4> as *const c_void,
@@ -1436,11 +1460,14 @@ index d1211f4..c933471 100644
        kind: group.kind,
        separator: group.separator,
 -      icons: group.icons,
-+      icons: [group.icons[0], group.icons[1], group.icons[2], group.icons[3], group.icons[4], locate::mana_icon(ix, "Cloud").unwrap_or(group.icons[3]), locate::mana_icon(ix, "ArrowsRotate").or_else(|_| locate::mana_icon(ix, "ArrowClockwise")).unwrap_or(group.icons[4])],
++      icons: [group.icons[0], group.icons[1], group.icons[2], group.icons[3], group.icons[4],
++         crate::located::get("settings::cloud_icon", || locate::mana_icon(ix, "Cloud")).unwrap_or(group.icons[3]),
++         crate::located::get("settings::backup_icon", || locate::mana_icon(ix, "ArrowsRotate")
++            .or_else(|_| locate::mana_icon(ix, "ArrowClockwise"))).unwrap_or(group.icons[4])],
        clicks: callbacks.map(|callback| RcFnVtbl::sized(callback, size, align)),
        // SAFETY: the push the locator decoded in this image.
        inline: group.list.map(|list| (unsafe { VecPusher::new(rows.push) }, list)),
-@@ -1062,10 +1062,10 @@ fn push_sunbird(push: VecPusher, list: *mut c_void, rows: &Rows) {
+@@ -1062,10 +1065,10 @@ fn push_sunbird(push: VecPusher, list: *mut c_void, rows: &Rows) {
        let mut entry = Scratch::<MAX_ENTRY>::zeroed();
        let heading = Heading {
           kind:     group.kind,
@@ -1491,10 +1518,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..b6e2075
+index 0000000..2d81a47
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,360 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -1729,7 +1756,12 @@ index 0000000..b6e2075
 +   let ix = crate::located::LazyIndex::new(&image);
 +   phoenix_runtime::gateway::set_embedded(PLUGINS.get().unwrap().gateway);
 +   phoenix_runtime::discord::set_embedded_response(PLUGINS.get().unwrap().response);
-+   phoenix_runtime::hook(&image).map_err(|e| e.to_string())?;
++   let entries = crate::located::get("gateway::registry_entries", || {
++      phoenix_sigs::registry::GatewayRegistry::locate(&image)
++         .map(|registry| registry.entries().to_vec()).map_err(|error| error.to_string())
++   })?;
++   phoenix_runtime::hook_walked(&image, phoenix_sigs::registry::GatewayRegistry::from_entries(entries))
++      .map_err(|e| e.to_string())?;
 +   crate::emoji::install(&image, &ix);
 +   crate::sticker::install(&image, &ix);
 +   crate::stream::install(&image, &ix);

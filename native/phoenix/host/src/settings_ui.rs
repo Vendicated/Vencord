@@ -24,7 +24,7 @@ static STATUS: Mutex<String> = Mutex::new(String::new());
 const TIMEOUTS: [u64; 6] = [0, 1000, 2500, 5000, 10000, 20000];
 const LIMITS: [u64; 7] = [0, 25, 50, 75, 100, 150, 200];
 
-fn remote() -> &'static str {
+pub(super) fn remote() -> &'static str {
     option_env!("VENCORD_REMOTE").unwrap_or("Vendicated/Vencord")
 }
 fn source() -> String {

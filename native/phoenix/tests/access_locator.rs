@@ -693,7 +693,7 @@ fn runtime_seed(
         ("builtin_analytics", "commands::builtin_analytics"),
         ("sentry_shutdown", "no_track::sentry_shutdown"),
     ];
-    let seeded = pairs
+    let mut seeded = pairs
         .into_iter()
         .filter_map(|(check, key)| {
             let result = results.get(check)?;
@@ -701,6 +701,99 @@ fn runtime_seed(
                 .then(|| (key.to_owned(), result["detail"].clone()))
         })
         .collect::<serde_json::Map<_, _>>();
+    macro_rules! seed {
+        ($key:expr, $expression:expr) => {
+            if let Ok(value) = $expression {
+                seeded.insert($key.into(), serde_json::json!({"Ok": value}));
+            }
+        };
+    }
+    // Resolve startup-only facilities using this already validated, unmodified
+    // image. Missing optional facilities retain their normal runtime fallback.
+    seed!(
+        "settings::cloud_icon",
+        locate::settings::mana_icon(index, "Cloud")
+    );
+    seed!(
+        "settings::backup_icon",
+        locate::settings::mana_icon(index, "ArrowsRotate")
+            .or_else(|_| locate::settings::mana_icon(index, "ArrowClockwise"))
+    );
+    if !seeded.contains_key("settings::backup_icon") {
+        if let Some(icon) = results.get("settings_sidebar_group")
+            .and_then(|result| result["detail"]["Ok"]["icons"][4].as_u64()) {
+            seeded.insert("settings::backup_icon".into(), serde_json::json!({"Ok":icon}));
+        }
+    }
+    seed!(
+        "hosted::segmented",
+        locate::hosted::segmented::segmented(index)
+    );
+    seed!(
+        "hosted::progress",
+        locate::hosted::progress::progress(index)
+    );
+    seed!("hosted::radio", locate::hosted::radio::radio(index));
+    seed!(
+        "hosted::checkbox",
+        locate::hosted::checkbox::checkbox(index)
+    );
+    seed!("hosted::badge", locate::hosted::badge::text_badge(index));
+    seed!("hosted::slider", locate::hosted::slider::slider(index));
+    if let Some(layout) = results
+        .get("gpui_layout")
+        .and_then(|result| result["detail"].get("Ok"))
+        .and_then(|value| {
+            serde_json::from_value::<locate::gpui_layout::GpuiLayout>(value.clone()).ok()
+        })
+    {
+        seed!(
+            "image::img_builders",
+            locate::image::img_builders(index, &layout.div)
+        );
+    }
+    seed!(
+        "settings::settings_layer",
+        locate::settings::settings_layer(index)
+    );
+    seed!(
+        "gateway::dispatch_observers",
+        locate::gateway::dispatch_observers(index)
+    );
+    seed!(
+        "message::message_writer",
+        locate::message::message_writer(index)
+    );
+    seed!("menu::icon_names", locate::menu::icon_names(index.image));
+    if let Ok(registry) = index.registry() {
+        seeded.insert(
+            "gateway::registry_entries".into(),
+            serde_json::json!({"Ok":registry.entries()}),
+        );
+        if let Some((_, event)) = registry
+            .iter()
+            .find(|(_, event)| event.name == "READY_SUPPLEMENTAL")
+        {
+            seed!(
+                "ready::supplemental_text",
+                locate::ready::supplemental_text(index, event.handler)
+            );
+        }
+    }
+    if let Some(source) = results
+        .get("ready_source")
+        .filter(|result| result["ok"] == true)
+        .and_then(|result| result["detail"].get("Ok"))
+    {
+        let key = match source["mode"].as_str() {
+            Some("rewrite") => Some("ready::ready_source"),
+            Some("observe") => Some("ready::observer"),
+            _ => None,
+        };
+        if let Some(key) = key {
+            seeded.insert(key.into(), serde_json::json!({"Ok":source["source"]}));
+        }
+    }
     let image = index.image;
     let base = image
         .segments
