@@ -53,6 +53,32 @@ fn restored_checks(before: &Value, after: &Value) -> Vec<String> {
         .collect()
 }
 
+fn migration_helper(config: &Value, home: &std::path::Path) -> Result<PathBuf, String> {
+    let helper = PathBuf::from(
+        config["installerPath"]
+            .as_str()
+            .ok_or("Missing migration helper")?,
+    )
+    .canonicalize()
+    .map_err(|e| e.to_string())?;
+    let root = home
+        .join("installers")
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if !helper.starts_with(root)
+        || helper.file_name().and_then(|name| name.to_str()) != Some("VencordInstallerCli.exe")
+    {
+        return Err("Migration helper is outside this channel's managed installers".into());
+    }
+    let expected = config["files"]["VencordInstallerCli.exe"]
+        .as_str()
+        .ok_or("Missing migration helper checksum")?;
+    if hash(&helper)? != expected {
+        return Err("Migration helper checksum mismatch".into());
+    }
+    Ok(helper)
+}
+
 pub fn check(config: &Value, executable_hash: &str) -> Result<Decision, String> {
     let bootstrap = std::env::current_exe()
         .map_err(|e| e.to_string())?
@@ -61,6 +87,51 @@ pub fn check(config: &Value, executable_hash: &str) -> Result<Decision, String> 
         .to_path_buf();
     let home = bootstrap.parent().ok_or("Missing channel home")?;
     let scanner = bootstrap.join("phoenix_compatibility.exe");
+    // Older installers copied the paired helper but did not copy the new checker.
+    // Complete that one-time migration with the verified helper before attempting injection.
+    if !scanner.is_file() {
+        if let Some(expected) = config["files"]["phoenix_compatibility.exe"]
+            .as_str()
+            .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            let marker = home.join(format!("compatibility-migration-{expected}.attempted"));
+            if !marker.exists() {
+                let migration = (|| -> Result<(), String> {
+                    let helper = migration_helper(config, home)?;
+                    std::fs::write(&marker, b"one-time managed migration")
+                        .map_err(|e| e.to_string())?;
+                    super::bootstrap_log(
+                        "Completing legacy bootstrap migration with the checksum-verified paired installer",
+                    );
+                    let output = Command::new(helper)
+                        .env_remove("VENCORD_DEV_INSTALL")
+                        .env_remove("VENCORD_USER_DATA_DIR")
+                        .args(["--repair", "--location"])
+                        .arg(
+                            super::target_executable(Some(config))?
+                                .parent()
+                                .ok_or("Missing Phoenix directory")?,
+                        )
+                        .creation_flags(0x08000000)
+                        .output()
+                        .map_err(|e| e.to_string())?;
+                    if !output.status.success() {
+                        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+                    }
+                    if !scanner.is_file() {
+                        return Err("Migration did not install the compatibility checker".into());
+                    }
+                    Ok(())
+                })();
+                match migration {
+                    Ok(()) => return Ok(Decision::Relaunch),
+                    Err(error) => super::bootstrap_log(&format!(
+                        "Legacy bootstrap migration needs repair: {error}"
+                    )),
+                }
+            }
+        }
+    }
     let scanner_hash = hash(&scanner).unwrap_or_default();
     let scanner_valid = !scanner_hash.is_empty()
         && config["files"]["phoenix_compatibility.exe"].as_str() == Some(&scanner_hash);
@@ -279,6 +350,22 @@ fn read_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_migration_only_runs_the_owned_checksum_verified_helper() {
+        let home = std::env::temp_dir().join(format!("vencord-migration-{}", std::process::id()));
+        let folder = home.join("installers/test");
+        std::fs::create_dir_all(&folder).unwrap();
+        let helper = folder.join("VencordInstallerCli.exe");
+        std::fs::write(&helper, b"owned helper fixture").unwrap();
+        let mut config = json!({"installerPath":helper,"files":{"VencordInstallerCli.exe":hash(&helper).unwrap()}});
+        assert!(migration_helper(&config, &home).is_ok());
+        config["files"]["VencordInstallerCli.exe"] = json!("00");
+        assert!(migration_helper(&config, &home).is_err());
+        config["installerPath"] = json!(std::env::current_exe().unwrap());
+        assert!(migration_helper(&config, &home).is_err());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn failure_dismissal_is_exact_and_clears_on_repair() {
         let old = json!({"failures":[{"check":"svg","reason":"ambiguous"}]});

@@ -73,3 +73,5 @@ The reusable code retains official Vencord repositories as source defaults. Fork
 The port uses pinned Sunbird components; see [third-party notices](native/phoenix/THIRD_PARTY_NOTICES.md). Codex assisted with implementation, analysis, tests and documentation; the commits disclose that assistance.
 
 Revisions use the normal short Git commit hash, which may contain only digits by chance. The release title ends with that revision for compatibility with Vencord's existing updater.
+
+When upgrading a legacy bootstrap that omitted the compatibility checker, the new launcher performs a one-time repair through the checksum-verified paired helper already supplied in the release. It validates compatibility before loading the client; a failed repair opens recovery instead of bypassing checks.
