@@ -586,6 +586,9 @@ fn run() -> Result<(), String> {
         match managed_supported(&config)? {
             compatibility::Decision::Official => {
                 bootstrap_log("native mod inactive; using official launcher");
+                if args.iter().any(|arg| arg == "--require-native") {
+                    return Err("Phoenix was not selected or its installed executable is missing. Unlock Phoenix did not complete; see bootstrap.log and the channel launcher settings.".into());
+                }
                 return official_launch(&config);
             }
             compatibility::Decision::Relaunch => {

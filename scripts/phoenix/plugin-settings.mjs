@@ -51,7 +51,7 @@ for (const [name, path, dependencies] of [
         throw new Error(`Cannot find original settings for ${name}`);
     const code =
         dependencies
-            .map(key => {
+            .map((key) => {
                 if (!declarations.has(key))
                     throw new Error(`Missing ${name} setting dependency: ${key}`);
                 return `const ${key} = ${declarations.get(key).getText(ast)};`;
@@ -73,7 +73,7 @@ for (const [name, path, dependencies] of [
             setting.displayName ??
             key
                 .split(/(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])/)
-                .map(word =>
+                .map((word) =>
                     /^[A-Z]{2,}$/.test(word)
                         ? word
                         : word[0].toUpperCase() + word.slice(1).toLowerCase(),
@@ -83,8 +83,12 @@ for (const [name, path, dependencies] of [
     }));
 }
 definitions.MessageLogger.push({
-    key: "persistLogs", title: "Retain Logs Between Restarts", type: "boolean", default: true,
-    description: "Keep observed message history in a local file between restarts. Disabling this deletes the file; current in-memory history lasts until Discord fully restarts."
+    key: "persistLogs",
+    title: "Retain Logs Between Restarts",
+    type: "boolean",
+    default: true,
+    description:
+        "Keep observed message history in a local file between restarts. Disabling this deletes the file; current in-memory history lasts until Discord fully restarts.",
 });
 const destination = resolve(root, "native/phoenix/host/src/plugin-settings.json");
 const generated = JSON.stringify(definitions, null, 4) + "\n";
@@ -105,8 +109,8 @@ const constants = ts.createSourceFile(
 );
 const devsDeclaration = constants.statements
     .filter(ts.isVariableStatement)
-    .flatMap(statement => statement.declarationList.declarations)
-    .find(declaration => declaration.name.getText(constants) === "Devs");
+    .flatMap((statement) => statement.declarationList.declarations)
+    .find((declaration) => declaration.name.getText(constants) === "Devs");
 let devsObject = devsDeclaration.initializer.arguments[0];
 while (ts.isSatisfiesExpression(devsObject) || ts.isAsExpression(devsObject))
     devsObject = devsObject.expression;
@@ -115,10 +119,10 @@ for (const property of devsObject.properties) {
     if (!ts.isPropertyAssignment(property) || !ts.isObjectLiteralExpression(property.initializer))
         continue;
     const values = property.initializer.properties.filter(
-        prop =>
+        (prop) =>
             ts.isPropertyAssignment(prop) && ["name", "id"].includes(prop.name.getText(constants)),
     );
-    const expression = `({${values.map(prop => prop.getText(constants)).join(",")}})`;
+    const expression = `({${values.map((prop) => prop.getText(constants)).join(",")}})`;
     devs[property.name.getText(constants)] = JSON.parse(
         runInNewContext(
             `JSON.stringify(${expression}, (_, value) => typeof value === "bigint" ? String(value) : value)`,
@@ -146,18 +150,18 @@ for (const path of [
     );
     const exported = ast.statements.find(ts.isExportAssignment).expression.arguments[0];
     const fields = exported.properties.filter(
-        prop =>
+        (prop) =>
             ts.isPropertyAssignment(prop) &&
             ["name", "description", "tags", "authors", "required", "enabledByDefault"].includes(
                 prop.name.getText(ast),
             ),
     );
-    const expression = `({${fields.map(prop => prop.getText(ast)).join(",")}})`;
+    const expression = `({${fields.map((prop) => prop.getText(ast)).join(",")}})`;
     const plugin = JSON.parse(runInNewContext(`JSON.stringify(${expression})`, { Devs: devs }));
     metadata[plugin.name] = plugin;
 }
 metadata._developers = Object.values(devs)
-    .map(author => author.id)
+    .map((author) => author.id)
     .filter(Boolean);
 const metadataPath = resolve(root, "native/phoenix/host/src/plugin-metadata.json");
 const formatted = await format(metadataPath, JSON.stringify(metadata), { tabWidth: 4 });

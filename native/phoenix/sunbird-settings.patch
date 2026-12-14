@@ -534,6 +534,41 @@ index 3da5ac1..ec0974a 100644
           picture:   picture.map(|picture| {
              notices::Picture {
                 url:   picture.url.to_owned(),
+diff --git a/crates/runtime-desktop/src/located.rs b/crates/runtime-desktop/src/located.rs
+index ead4eaf..027467e 100644
+--- a/crates/runtime-desktop/src/located.rs
++++ b/crates/runtime-desktop/src/located.rs
+@@ -439,6 +439,30 @@ pub static FOLDER_GRID: Locator<locate::folder_icon::FolderGrid> =
+       locate::folder_icon::folder_grid(ix, img.new)
+    });
+ 
++/// Resolve the expensive facilities used by the embedded host together, before hooks
++/// change any instructions. Unrelated Sunbird catalogue facilities are excluded.
++pub fn prefetch_embedded(ix: &LazyIndex<'_>) {
++   let locators: &[&dyn Prefetch] = &[
++      &ACCESS_GATE, &GPUI, &GPUI_LAYOUTS, &MODAL, &TEXT_FIELDS, &ANIMATION_FRAME,
++      &MANA_THEME, &MESSAGE_CONTEXT_MENU, &TARGET_MENUS, &SUBMENU,
++      &BUILTIN_TABLE, &BUILTIN_CODE, &SUBMIT, &BUILTIN_RUN, &BUILTIN_LOOKUP,
++      &BUILTIN_ANALYTICS, &BUILTIN_CHOICES, &BUILTIN_OPTIONS, &BUILTIN_SECTIONS,
++      &STREAM_QUALITY, &SERVER_TOOLTIP, &MESSAGE_ROW,
++   ];
++   let missing = cache().as_ref().map(|cache| locators.iter()
++      .filter(|locator| !cache.saved.results.contains_key(locator.name())).collect::<Vec<_>>())
++      .unwrap_or_default();
++   let next = AtomicUsize::new(0);
++   thread::scope(|scope| {
++      for _ in 0..missing.len().min(thread::available_parallelism().map_or(2, NonZero::get).min(4)) {
++         let missing = &missing; let next = &next;
++         scope.spawn(move || {
++            while let Some(locator) = missing.get(next.fetch_add(1, Ordering::Relaxed)) { locator.run(ix); }
++         });
++      }
++   });
++}
++
+ /// Runs the slowest locators this build has no saved result for on every
+ /// core, before any hook changes the code they read, so their call sites find
+ /// them saved. Run serially they took most of a 3.3 s cold start on Linux.
 diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
 index 8015967..36f7378 100644
 --- a/crates/runtime-desktop/src/mana_theme.rs
@@ -622,7 +657,7 @@ index 8015967..36f7378 100644
     {
 diff --git a/crates/runtime-desktop/src/message_colors.rs b/crates/runtime-desktop/src/message_colors.rs
 new file mode 100644
-index 0000000..d1123c9
+index 0000000..c08dc54
 --- /dev/null
 +++ b/crates/runtime-desktop/src/message_colors.rs
 @@ -0,0 +1,68 @@
@@ -667,7 +702,7 @@ index 0000000..d1123c9
 +    let result=crate::located::get("mana_theme::semantic_get",||phoenix_sigs::locate::mana_theme::semantic_get(ix));
 +    let Ok(address)=result else {log::warn!("MessageLogger semantic text colors unavailable: {result:?}");return};
 +    let original: Get=unsafe{std::mem::transmute(address)};
-+    let mutable=match phoenix_sigs::locate::mana_theme::mana_theme(ix){Ok(found)=>found,Err(_)=>return};
++    let mutable=match crate::located::MANA_THEME.get(ix){Ok(found)=>found,Err(_)=>return};
 +    let mut table=vec![0x5a5a5a5a5a5a5a5au64;mutable.colors_size.div_ceil(8)];
 +    let get_mut:unsafe extern "C" fn(*mut u8,*const u8,usize)->*mut u32=unsafe{std::mem::transmute(mutable.get_mut)};
 +    let token=b"text-default";
@@ -1130,10 +1165,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..07c9aaf
+index 0000000..be1b7e7
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,348 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -1173,6 +1208,7 @@ index 0000000..07c9aaf
 +   let image = phoenix_runtime::target().map_err(|_| "Phoenix image not found")?;
 +   crate::located::load(&image, home);
 +   let ix = crate::located::LazyIndex::new(&image);
++   crate::located::prefetch_embedded(&ix);
 +   crate::modal::install_redraw(&ix);
 +   #[cfg(any(x86_desktop, target_os = "macos"))]
 +   crate::redraw::install(&image, &ix);

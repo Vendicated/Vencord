@@ -20,12 +20,12 @@ export interface PhoenixSetupSession {
 
 export async function runPhoenixSetup(bridge: PhoenixSetupBridge, session: PhoenixSetupSession) {
     const ensureActive = async () => {
-        if (!await session.active()) throw new Error("Phoenix setup was cancelled or expired.");
+        if (!(await session.active())) throw new Error("Phoenix setup was cancelled or expired.");
     };
     await ensureActive();
-    if (!await bridge.canInstallPhoenix()) throw new Error("This Discord host cannot install Phoenix. Update Discord and retry.");
-
-    if (!await bridge.isPhoenixInstalled()) {
+    if (!(await bridge.isPhoenixInstalled())) {
+        if (!(await bridge.canInstallPhoenix()))
+            throw new Error("This Discord host cannot install Phoenix. Update Discord and retry.");
         await session.report("installing", "Downloading Phoenix through Discord's updater...");
         let installed = false;
         for (let attempt = 0; attempt < 20; attempt++) {
@@ -38,15 +38,23 @@ export async function runPhoenixSetup(bridge: PhoenixSetupBridge, session: Phoen
             if (!["busy", "retry-later", "preempted"].includes(String(result))) {
                 throw new Error(`Discord's Phoenix updater returned ${String(result)}.`);
             }
-            await session.report("installing", "Waiting for Discord's updater to become available...");
+            await session.report(
+                "installing",
+                "Waiting for Discord's updater to become available...",
+            );
             await session.wait(3000);
         }
-        if (!installed) throw new Error("Discord's updater is still busy. Close other installers and retry.");
+        if (!installed)
+            throw new Error("Discord's updater is still busy. Close other installers and retry.");
     }
     await ensureActive();
-    if (!await bridge.isPhoenixInstalled()) throw new Error("Discord did not finish installing Phoenix.");
+    if (!(await bridge.isPhoenixInstalled()))
+        throw new Error("Discord did not finish installing Phoenix.");
     await bridge.flushStorageData();
     await ensureActive();
     await bridge.selectLauncherDistribution("phoenix");
-    await session.report("ready", "Phoenix is installed and selected. Waiting for the native patch...");
+    await session.report(
+        "ready",
+        "Phoenix is installed and selected. Waiting for the native patch...",
+    );
 }

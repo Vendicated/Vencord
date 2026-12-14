@@ -199,3 +199,11 @@ Each channel stores observed history in its own `%APPDATA%/Vencord/phoenix[-ptb/
 ### Reusable compatibility investigation
 
 Use `phoenix_compatibility.exe <client.exe> --compatibility --report <report.json>` for an offline scan. `scripts/phoenix/debug-client.ps1` provides an optional, non-invasive CDB diagnostic route against a selected installed channel; using it is a separate manual diagnostic action. For focused static IDA analysis, `native/phoenix/tests/slice_pe.py` creates a non-runnable PE slice with original addresses, selected code, unwind records and referenced read-only data. It requires Python and Capstone. Never launch the generated analysis image. These developer tools are not part of the client launch path.
+
+### Startup and channel icons
+
+Installation seeds the first-launch compatibility cache from its completed scan, keyed to the exact client and checker hashes. Cold startup resolves the embedded host's expensive locators concurrently before hooks change the code; subsequent starts reuse the existing locator cache. Startup still requires real validation when either executable changes, so first-launch times can vary.
+
+The installer copies the matching installed channel's `app.ico` into the resources of its own staged `phoenix_mod_loader.exe`, then records the resulting installed loader hash separately from the downloaded manifest. Existing managed Start Menu/Desktop/taskbar shortcut icons are repaired on update. Discord's executable is never rewritten for this operation.
+
+Automatic setup writes stage/failure diagnostics to `%APPDATA%/Vencord/phoenix/setup/setup-<channel>.log`. Its loader invocation requires a native launch rather than silently accepting an official classic-client fallback. Existing Phoenix installations can be selected without requiring permission to download a new copy. An older public installer does not contain these fixes; use the paired release when available.
