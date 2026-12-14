@@ -1038,7 +1038,7 @@ index 0000000..197fa16
 +   "call vencord_foreground_dynamic", "add rsp, 0x58", "ret", ".seh_endproc",
 +);
 diff --git a/crates/runtime-desktop/src/modal.rs b/crates/runtime-desktop/src/modal.rs
-index b11f369..52ce0b7 100644
+index b11f369..da48b81 100644
 --- a/crates/runtime-desktop/src/modal.rs
 +++ b/crates/runtime-desktop/src/modal.rs
 @@ -181,6 +181,8 @@ pub type OnPress = Arc<dyn Fn() + Send + Sync>;
@@ -1050,7 +1050,25 @@ index b11f369..52ce0b7 100644
     Buttons {
        title:   Option<String>,
        buttons: Vec<ModalButton>,
-@@ -3444,7 +3446,7 @@ fn build_page_body(
+@@ -2827,7 +2829,6 @@ unsafe extern "C" fn overlay_render_detour(
+    };
+    // SAFETY: always render Discord's own overlay stack first.
+    let out = unsafe { orig(sret, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) };
+-   WINDOW_SEEN.store(true, Ordering::Release);
+    if !holds_vec(sret) {
+       if !NOT_A_VEC.swap(true, Ordering::AcqRel) {
+          log::warn!(
+@@ -2837,6 +2838,9 @@ unsafe extern "C" fn overlay_render_detour(
+       }
+       return out;
+    }
++   if !WINDOW_SEEN.swap(true, Ordering::AcqRel) {
++      log::info!("desktop modal: main-window overlay frame observed");
++   }
+    gpui::with_app(app, || {
+       push_modal(sret, window, cx);
+       // Banners go here even while Settings is open and draws its own copy over
+@@ -3444,7 +3448,7 @@ fn build_page_body(
              block = gpui::push_div(block, row);
              body = gpui::push_div(body, block);
           },
@@ -1059,7 +1077,7 @@ index b11f369..52ce0b7 100644
           ModalSection::Text { title, text } => {
              let mut block = titled_block(6.0, None, title.as_deref())?;
              for line in text.lines() {
-@@ -4217,6 +4219,12 @@ fn titled_block(gap: f32, label: Option<&str>, description: Option<&str>) -> Opt
+@@ -4217,6 +4221,12 @@ fn titled_block(gap: f32, label: Option<&str>, description: Option<&str>) -> Opt
     Some(block)
  }
  
@@ -1072,7 +1090,7 @@ index b11f369..52ce0b7 100644
  /// A [`ModalSection::Field`]: its label, description, and text box.
  fn field_block(
     window: *mut c_void,
-@@ -4383,6 +4391,12 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+@@ -4383,6 +4393,12 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
        schedule_next_frame(window, app);
     }
  
@@ -1085,7 +1103,7 @@ index b11f369..52ce0b7 100644
     MODAL_ACTIONS
        .lock()
        .unwrap_or_else(PoisonError::into_inner)
-@@ -4704,6 +4718,10 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
+@@ -4704,6 +4720,10 @@ fn build_overlay(window: *mut c_void, app: *mut c_void) -> Option<RawDiv> {
        any.assume_init()
     };
  
@@ -1096,7 +1114,7 @@ index b11f369..52ce0b7 100644
     let alpha = progress.clamp(0.0, 1.0);
     let mut scrim = gpui::raw_div()?;
     gpui::style_div(&mut scrim, |s| {
-@@ -4817,3 +4835,11 @@ mod tests {
+@@ -4817,3 +4837,11 @@ mod tests {
        assert_eq!(super::caret_indent("x", 1), 0);
     }
  }
@@ -2699,6 +2717,87 @@ index 9a60471..05a4408 100644
 +   }
 +   false
 +}
+diff --git a/crates/sigs/src/locate/modal.rs b/crates/sigs/src/locate/modal.rs
+index 23ce5d3..a0936ed 100644
+--- a/crates/sigs/src/locate/modal.rs
++++ b/crates/sigs/src/locate/modal.rs
+@@ -56,7 +56,7 @@ const BUTTON_TYPE: &[u8] = b"mana_gpui::components::button::Button";
+ pub struct Modal {
+    pub overlay_render:      usize,
+    /// How many arguments the overlay render takes, the window and its
+-   /// context last: five, four from build 2383.
++   /// context last, including an optional scope argument.
+    pub overlay_args:        usize,
+    /// Set when the hooked render is the overlay list itself, which other
+    /// windows call too, and only calls with this scope are the main window's.
+@@ -306,10 +306,9 @@ const OVERLAY_ARGS: std::ops::RangeInclusive<usize> = 4..=12;
+ /// the scope that picks out the main window's calls when that render is shared.
+ /// Before 2383 that is [`overlay_draw`], which drew every overlay. From 2383 a
+ /// list render calls it per open overlay that is not a profile and returns the
+-/// `Vec<AnyElement>`, and the main window reaches the list through a thunk that
+-/// sets the scope argument, so the thunk takes one argument fewer. From 101321
+-/// the arm64 thunk is a 16-byte tail call too short for sunhook's jump, so the
+-/// list is hooked and told the main window's calls by the scope the thunk sets.
++/// `Vec<AnyElement>`. The main-window thunk supplies a scope argument, but
++/// newer Win64 builds inline it at other call sites. Hook the shared list and
++/// filter by that decoded scope so direct calls are covered too.
+ fn overlay_render<'ix>(ix: &'ix Index<'ix>) -> Found<(Func<'ix>, usize, Option<Scope>)> {
+    const THUNK: usize = 0x40;
+    let draw = overlay_draw(ix)?;
+@@ -329,14 +328,50 @@ fn overlay_render<'ix>(ix: &'ix Index<'ix>) -> Found<(Func<'ix>, usize, Option<S
+    let args = stack_arity(ix, &list)
+       .map_or_else(|| shifted_args(ix, &thunk), |arity| arity.checked_sub(1))
+       .ok_or("overlay list render's arguments did not decode")?;
+-   if entry_hookable(ix, thunk.start).is_ok() {
+-      return Ok((thunk, args, None));
+-   }
++   overlay_list_entry(ix, list, thunk, args)
++}
++
++fn overlay_list_entry<'ix>(
++   ix: &'ix Index<'ix>, list: Func<'ix>, thunk: Func<'ix>, args: usize,
++) -> Found<(Func<'ix>, usize, Option<Scope>)> {
+    let scope = thunk_scope(ix, &thunk).ok_or("the main window overlay thunk sets no scope")?;
+    entry_hookable(ix, list.start)?;
+    Ok((list, args + 1, Some(scope)))
+ }
+ 
++#[cfg(test)]
++mod overlay_tests {
++   use super::*;
++   use crate::index::test_image;
++   use phoenix_hook::image::{Format, FunctionStarts};
++
++   #[test]
++   fn shared_overlay_entry_covers_inlined_wrappers_and_keeps_main_window_scope() {
++      // The reviewed Win64 wrapper forwards Window/Context on the stack and
++      // inserts the main-window scope in r9b. Newer renderers inline this call.
++      let mut bytes = vec![
++         0x56, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xce,
++         0x48, 0x8b, 0x44, 0x24, 0x60, 0x48, 0x89, 0x44, 0x24, 0x28,
++         0x4c, 0x89, 0x4c, 0x24, 0x20, 0x41, 0xb1, 0xff,
++         0xe8, 0x21, 0, 0, 0, 0x48, 0x89, 0xf0, 0x48, 0x83, 0xc4, 0x30, 0x5e, 0xc3,
++      ];
++      bytes.resize(0x40, 0xcc);
++      bytes.extend_from_slice(&[0x48, 0x8b, 0x44, 0x24, 0x30, 0xc3]);
++      let starts = bytes.len();
++      bytes.extend_from_slice(&[1, 0x40, 0]);
++      let mut image = test_image::image(Format::MachO, bytes);
++      image.function_starts = Some(FunctionStarts::new(test_image::BASE + starts, 3, test_image::BASE - 1));
++      let ix = Index::new(&image, Isa::X86_64 { win64: true });
++      let list = ix.func(test_image::BASE + 0x40).unwrap();
++      let thunk = ix.func(test_image::BASE).unwrap();
++      let (selected, args, scope) = overlay_list_entry(&ix, list, thunk, 5).unwrap();
++      assert_eq!(selected.start, list.start, "hook the shared body even when its wrapper is hookable");
++      assert_eq!(args, 6);
++      let scope = scope.expect("main-window filter");
++      assert_eq!((scope.arg, scope.value), (3, 255));
++   }
++}
++
+ /// The constant a thunk passes in an argument register before it tails into
+ /// the list, as the list's argument counting `sret`.
+ fn thunk_scope(ix: &Index<'_>, thunk: &Func<'_>) -> Option<Scope> {
 diff --git a/crates/sigs/src/locate/no_track.rs b/crates/sigs/src/locate/no_track.rs
 new file mode 100644
 index 0000000..d1ac512
