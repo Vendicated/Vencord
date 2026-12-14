@@ -565,6 +565,9 @@ fn message_style(id: u64) -> u8 {
         return 0;
     }
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if state.log.is_cleared(&id.to_string()) {
+        return 1;
+    }
     let Some(entry) = state.log.get(&id.to_string()).filter(|entry| entry.deleted) else {
         return 0;
     };
@@ -597,21 +600,22 @@ fn message_clear_control(id: u64) -> Option<ui::RawDiv> {
     if !enabled("MessageLogger") || !STATE.lock().ok()?.log.get(&id.to_string())?.deleted {
         return None;
     }
-    let mut button = super::settings_ui::action_control(
-        id | (3u64 << 62),
-        "",
-        Some(super::artwork::CLOSE),
-        3,
-        Some(28.0),
-        false,
-    )?;
+    let action = id | (3u64 << 62);
+    let mut button = ui::h_row(0.0, false)?;
     ui::style_div(&mut button, |s| {
+        s.lengths(&s.at.size, ui::gpui_px(32.0));
+        s.lengths(&s.at.min_size, ui::gpui_px(32.0));
+        s.float(s.at.flex_shrink, 0.0);
+        s.pad_xy(6.0, 6.0);
         s.set(s.at.position, 1);
-        s.length(s.at.inset[0], ui::gpui_px(4.0));
-        s.length(s.at.inset[1], ui::gpui_px(12.0));
+        s.length(s.at.inset[0], ui::gpui_px(0.0));
+        s.length(s.at.inset[1], ui::gpui_px(16.0));
         s.lengths(&s.at.corner_radii, ui::gpui_px(4.0));
     });
-    ui::action_hover(&mut button, &format!("{}", id | (3u64 << 62)));
+    let mut icon = ui::svg(super::artwork::CLOSE, 20.0, ui::color("icon"))?;
+    ui::push_any(&mut button, &mut icon);
+    button = ui::clickable_named(button, action, &format!("clear-message-{id}"));
+    ui::action_hover(&mut button, &format!("clear-message-{id}"));
     Some(button)
 }
 fn message_row(
@@ -845,6 +849,7 @@ pub fn settings_ui(
 }
 pub fn message_action(action: u64) {
     if action >> 62 == 3 {
+        super::log("MessageLogger: user requested local deleted-message dismissal");
         menu_press(
             2,
             ui::NativeMenuTarget::Message {

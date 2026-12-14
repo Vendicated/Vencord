@@ -357,6 +357,112 @@ index b579fd2..29889af 100644
  static ACTIVE: AtomicBool = AtomicBool::new(false);
  static WASM_ACTIVE: AtomicBool = AtomicBool::new(false);
  /// The message whose menu a double click pressed, and when: Discord builds a
+diff --git a/crates/runtime-desktop/src/elements/message_logger.rs b/crates/runtime-desktop/src/elements/message_logger.rs
+new file mode 100644
+index 0000000..e705fe1
+--- /dev/null
++++ b/crates/runtime-desktop/src/elements/message_logger.rs
+@@ -0,0 +1,87 @@
++//! MessageLogger paint overrides confined to a named deleted-message subtree.
++use std::{cell::Cell,sync::{OnceLock,atomic::{AtomicBool,Ordering}}};
++use phoenix_hook::image::Image;
++use phoenix_sigs::{layout,locate::{elements::ElementLayout,paint::Paints}};
++use super::{Call,Hook,path::{Names,Stack}};
++use crate::located::LazyIndex;
++
++struct Found { layout:ElementLayout, paints:Paints, names:Names }
++static FOUND:OnceLock<Found>=OnceLock::new();
++static GLYPH:Hook=hook!("MessageLogger glyph",glyph);
++static QUAD:Hook=hook!("MessageLogger hover",quad);
++static TEXT_APPLIED:AtomicBool=AtomicBool::new(false);
++static HOVER_APPLIED:AtomicBool=AtomicBool::new(false);
++thread_local! {
++ static COLOR:Cell<[f32;4]>=const {Cell::new([0.0;4])};
++ static BOX:Cell<[u8;layout::PAINT_QUAD_CAP]>=const {Cell::new([0;layout::PAINT_QUAD_CAP])};
++}
++fn message_name(name:&[u8])->bool {
++ name.strip_prefix(b"vencord-logger-deleted-text-").is_some_and(|id|!id.is_empty() && id.iter().all(u8::is_ascii_digit))
++}
++unsafe fn deleted(window:usize,found:&Found)->bool {
++ if window==0 {return false;}
++ let stack=unsafe {Stack::of(window as *const u8,&found.layout.id_stack,&found.names)};
++ stack.is_some_and(|stack|stack.names(0).any(message_name))
++}
++pub fn install(image:&Image<'static>,ix:&LazyIndex<'_>) {
++ let result=(|| {
++  let layout=crate::located::ELEMENT_LAYOUT.get(ix)?;
++  let paints=crate::located::ELEMENT_PAINTS.get(ix)?;
++  if !image.is_code(paints.glyph) || !image.is_code(paints.quad) || paints.subject.iter().any(|&arg|arg>=8) {return Err("MessageLogger paint ABI invalid".to_owned());}
++  if FOUND.set(Found{layout,paints,names:Names::new(layout.names,image)}).is_err(){return Err("MessageLogger paints already installed".into());}
++  GLYPH.set(paints.glyph,true)?;QUAD.set(paints.quad,true)?;
++  Ok::<_,String>(())
++ })();
++ match result {Ok(())=>log::info!("MessageLogger: message-scoped glyph and hover paint hooks installed"),Err(error)=>log::warn!("MessageLogger paint unavailable: {error}")}
++}
++unsafe fn glyph(mut call:Call)->usize {
++ if let Some(found)=FOUND.get() {
++  if unsafe {deleted(call.x[0],found)} {
++   let subject=found.paints.subject[0];
++   if call.x[subject]!=0 {
++    let own=unsafe{(call.x[subject] as *const [f32;4]).read_unaligned()};
++    let mut color=crate::mana_theme::color_to_hsla(crate::mana_theme::sunbird_palette().danger,None);
++    color[3]=own[3];
++    call.x[subject]=COLOR.with(|cell|{cell.set(color);cell.as_ptr() as usize});
++    if !TEXT_APPLIED.swap(true,Ordering::Relaxed){log::info!("MessageLogger: deleted-message glyph foreground applied");}
++   }
++  }
++ }
++ unsafe {GLYPH.pass(&call)}
++}
++fn hover_matches(own:[f32;4],expected:[f32;4])->bool {
++ own[3]>0.0 && own.into_iter().zip(expected).all(|(a,b)|a.is_finite() && b.is_finite() && (a-b).abs()<0.002)
++}
++unsafe fn quad(mut call:Call)->usize {
++ if let Some(found)=FOUND.get() {
++  if unsafe {deleted(call.x[0],found)} {
++   let subject=found.paints.subject[3];let ptr=call.x[subject] as *const u8;let shape=&found.paints.shape;
++   if !ptr.is_null() && unsafe{ptr.add(shape.background).cast::<u32>().read_unaligned()}==0 {
++    let own=unsafe{ptr.add(shape.solid()).cast::<[f32;4]>().read_unaligned()};
++    let expected=crate::gpui::argb_to_hsla(crate::mana_theme::control_color(7));
++    if hover_matches(own,expected) {
++     let mut color=crate::gpui::argb_to_hsla(crate::mana_theme::control_color(8));color[3]=0.15;
++     call.x[subject]=BOX.with(|cell|{
++      let mut copy=[0;layout::PAINT_QUAD_CAP];unsafe {std::ptr::copy_nonoverlapping(ptr,copy.as_mut_ptr(),shape.bytes);}
++      unsafe{copy.as_mut_ptr().add(shape.solid()).cast::<[f32;4]>().write_unaligned(color);}
++      cell.set(copy);cell.as_ptr() as usize
++     });
++     if !HOVER_APPLIED.swap(true,Ordering::Relaxed){log::info!("MessageLogger: deleted-message hover foreground matched and red wash applied");}
++    }
++   }
++  }
++ }
++ unsafe {QUAD.pass(&call)}
++}
++#[cfg(test)]
++mod tests {
++ use super::*;
++ #[test]fn paint_scope_is_exact_and_does_not_match_normal_messages_or_controls(){
++  assert!(message_name(b"vencord-logger-deleted-text-123456789"));
++  for name in [b"message-content-123".as_slice(),b"vencord-logger-deleted-text-",b"vencord-logger-deleted-text-123-close",b"vencord-click-123"]{assert!(!message_name(name));}
++ }
++ #[test]fn hover_override_preserves_non_hover_and_transparent_fills(){
++  let hover=[0.0,0.0,1.0,0.04];assert!(hover_matches(hover,hover));
++  assert!(!hover_matches([0.0;4],hover));assert!(!hover_matches([0.0,1.0,0.5,1.0],hover));assert!(!hover_matches([f32::NAN,0.0,1.0,0.04],hover));
++ }
++}
+diff --git a/crates/runtime-desktop/src/elements/mod.rs b/crates/runtime-desktop/src/elements/mod.rs
+index c67652d..fed892b 100644
+--- a/crates/runtime-desktop/src/elements/mod.rs
++++ b/crates/runtime-desktop/src/elements/mod.rs
+@@ -85,6 +85,8 @@ macro_rules! hook {
+ mod layout;
+ mod paint;
+ mod path;
++mod message_logger;
++pub(crate) use message_logger::install as install_message_logger;
+ #[cfg(all(windows, target_arch = "x86_64"))]
+ mod win64;
+ 
 diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
 index 30030e1..c9c8e5b 100644
 --- a/crates/runtime-desktop/src/gpui.rs
@@ -619,7 +725,7 @@ index ead4eaf..a8487e0 100644
 +   phoenix_sigs::cache_key::key(image)
  }
 diff --git a/crates/runtime-desktop/src/mana_theme.rs b/crates/runtime-desktop/src/mana_theme.rs
-index 8015967..36f7378 100644
+index 8015967..64b499c 100644
 --- a/crates/runtime-desktop/src/mana_theme.rs
 +++ b/crates/runtime-desktop/src/mana_theme.rs
 @@ -378,6 +378,23 @@ const fn layout_within_bounds(size: usize, colors_size: usize, layout: ManaTheme
@@ -650,9 +756,9 @@ index 8015967..36f7378 100644
     }
  }
  
-+static CONTROL_COLORS: [AtomicU32; 7] = [
++static CONTROL_COLORS: [AtomicU32; 9] = [
 +   AtomicU32::new(0xff232428), AtomicU32::new(0xff34353c), AtomicU32::new(0xff3d3e45), AtomicU32::new(0xff232428),
-+   AtomicU32::new(0x1af0b232), AtomicU32::new(0xff806100), AtomicU32::new(0xffffd077),
++   AtomicU32::new(0x1af0b232), AtomicU32::new(0xff806100), AtomicU32::new(0xffffd077), AtomicU32::new(0x0dffffff), AtomicU32::new(0xfff23f43),
 +];
 +
 +/// Exact native semantic tokens for the embedded Vencord cards and actions.
@@ -663,7 +769,7 @@ index 8015967..36f7378 100644
  fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
     let fallback = SunbirdPalette::default();
     let mut table = colors.clone();
-@@ -1200,6 +1227,18 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
+@@ -1200,6 +1227,20 @@ fn refresh_palette_cache(hooks: &Hooks, colors: &AlignedBuf) {
        }
        default
     };
@@ -675,6 +781,8 @@ index 8015967..36f7378 100644
 +      ["background-feedback-mod-warning", "background-feedback-mod-warning"],
 +      ["inlinenotice-border-warning", "inlinenotice-border-warning"],
 +      ["icon-status-idle", "status-idle"],
++      ["background-message-hover", "background-modifier-hover"],
++      ["red-430", "status-danger"],
 +   ].iter().enumerate() {
 +      let fallback = Color::from_rgba_u32(control_color(index).rotate_left(8));
 +      CONTROL_COLORS[index].store(color_to_argb(pick(names, fallback)), Ordering::Relaxed);
@@ -682,7 +790,7 @@ index 8015967..36f7378 100644
     store_palette_cache(SunbirdPalette {
        bg_surface: pick(
           &["background-surface-high", "background-base-lower"],
-@@ -1452,6 +1491,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
+@@ -1452,6 +1493,12 @@ unsafe extern "C" fn set_global_detour(app: *mut c_void, incoming: *mut u8) {
        unsafe { orig_fn(app, incoming) };
        return;
     };
@@ -695,7 +803,7 @@ index 8015967..36f7378 100644
     if incoming.is_null() || IN_DETOUR.with(Cell::get) {
        // SAFETY: forwarding untouched arguments to original `set_global`.
        unsafe { (hooks.orig_set_global)(app, incoming) };
-@@ -1485,7 +1530,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
+@@ -1485,7 +1532,7 @@ unsafe extern "C" fn pool_set_detour(index: usize, theme: *mut u8, app: *mut c_v
        && !theme.is_null()
        && !IN_DETOUR.with(Cell::get)
        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1287,10 +1395,10 @@ index 9e7c4af..ab2544c 100644
        })
 diff --git a/crates/runtime-desktop/src/vencord_bridge.rs b/crates/runtime-desktop/src/vencord_bridge.rs
 new file mode 100644
-index 0000000..aef1411
+index 0000000..b6e2075
 --- /dev/null
 +++ b/crates/runtime-desktop/src/vencord_bridge.rs
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,355 @@
 +//! A settings and notification embedding seam for the local Vencord Phoenix prototype.
 +//! The surrounding native settings and GPUI implementation is Sunbird's EUPL-1.2 code.
 +
@@ -1537,6 +1645,7 @@ index 0000000..aef1411
 +   crate::observers::install(&image, &ix);
 +   crate::message::install(&ix);
 +   crate::message_colors::install(&image,&ix);
++   crate::elements::install_message_logger(&image,&ix);
 +   crate::accessories::install(&image, &ix);
 +
 +   crate::accessories::install_optimistic_delete(&image, &ix);
@@ -1584,6 +1693,9 @@ index 0000000..aef1411
 +      let clear = (plugins.message_clear_control)(id);
 +      if details.is_none() && style == 0 && clear.is_none() { return; }
 +      let Some(mut wrapper) = v_stack(4.0) else { return; };
++      if (plugins.message_color)(id).is_some() {
++         crate::modal::set_div_id(&mut wrapper,&format!("vencord-logger-deleted-text-{id}"));
++      }
 +      // SAFETY: the caller owns the initialized row AnyElement during its render.
 +      let mut original = unsafe { std::ptr::read(out) };
 +      if style & 1 != 0 {

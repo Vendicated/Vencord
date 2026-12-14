@@ -58,6 +58,8 @@ pub struct Log {
     account: String,
     #[serde(skip)]
     account_pending: bool,
+    #[serde(skip)]
+    cleared: BTreeSet<String>,
 }
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -139,6 +141,7 @@ impl Log {
         if self.account != id {
             self.entries.clear();
             self.order.clear();
+            self.cleared.clear();
             self.account = id.into();
         }
         self.account_pending = false;
@@ -177,6 +180,7 @@ impl Log {
     pub fn clear_message(&mut self, id: &str) -> Option<Entry> {
         let entry = self.get(id)?.clone();
         if entry.deleted {
+            self.cleared.insert(id.to_owned());
             self.entries.remove(id);
             self.order.retain(|known| known != id);
         } else if let Some(current) = self.entries.get_mut(id) {
@@ -185,6 +189,9 @@ impl Log {
         }
         Some(entry)
     }
+    pub fn is_cleared(&self, id: &str) -> bool {
+        !self.account_pending && self.cleared.contains(id)
+    }
     pub fn remember(&mut self, message: Value) {
         if self.account_pending {
             return;
@@ -192,6 +199,9 @@ impl Log {
         let Some(id) = message["id"].as_str().map(str::to_owned) else {
             return;
         };
+        if self.cleared.contains(&id) {
+            return;
+        }
         if !self.entries.contains_key(&id) {
             if self.order.len() >= 512 {
                 if let Some(old) = self.order.pop_front() {
@@ -604,6 +614,24 @@ mod tests {
         log.event("MESSAGE_DELETE", &json!({"id":"one"}), &Settings::default());
         assert!(log.clear_message("one").unwrap().deleted);
         assert!(log.get("one").is_none());
+    }
+    #[test]
+    fn clearing_deleted_message_hides_its_stale_render_copy_until_local_deletion_finishes() {
+        let mut log = Log::default();
+        log.account("first");
+        log.remember(message("one", "friend"));
+        log.event("MESSAGE_DELETE", &json!({"id":"one"}), &Settings::default());
+        assert!(log.clear_message("one").unwrap().deleted);
+        assert!(log.is_cleared("one"));
+        log.remember(message("one", "friend"));
+        assert!(log.get("one").is_none());
+        assert!(
+            !Log::restore(&log.snapshot().unwrap())
+                .unwrap()
+                .is_cleared("one")
+        );
+        log.account("second");
+        assert!(!log.is_cleared("one"));
     }
     #[test]
     fn embed_only_updates_and_ephemeral_edits_do_not_create_history() {

@@ -341,6 +341,11 @@ fn compatibility(index: &Index<'_>) {
     );
     let _ = probe!("mana_theme", locate::mana_theme::mana_theme(index));
     let _ = probe!(
+        "message_paint_scope",
+        locate::elements::element_layout(index)
+    );
+    let _ = probe!("message_painters", locate::paint::paints(index));
+    let _ = probe!(
         "semantic_color_read",
         locate::mana_theme::semantic_get(index)
     );
@@ -492,6 +497,8 @@ fn compatibility(index: &Index<'_>) {
         }
     }
     let expected = [
+        "message_paint_scope",
+        "message_painters",
         "message_foreground",
         "header_text",
         "plugin_requests",
@@ -599,7 +606,9 @@ fn feature(check: &str) -> &'static str {
         | "app_borrow" | "view_notify" => "Settings controls and styling",
         "mana_theme" => "Theme colors",
         "http" | "sentry_shutdown" => "NoTrack and HTTP integration",
-        "message_foreground" | "header_text" => "MessageLogger foreground styling",
+        "message_paint_scope" | "message_painters" | "message_foreground" | "header_text" => {
+            "MessageLogger foreground styling"
+        }
         "plugin_requests" => "Cloud sync and author profile requests",
         "submenu" | "target_menus" => "Native context menus",
         "pending_delete"
@@ -632,6 +641,8 @@ fn runtime_seed(
     results: &serde_json::Map<String, serde_json::Value>,
 ) -> serde_json::Value {
     let pairs = [
+        ("message_paint_scope", "elements::element_layout"),
+        ("message_painters", "paint::paints"),
         ("message_foreground", "message::message_foreground"),
         ("header_text", "header::node_text"),
         ("plugin_requests", "http::plugin_requests"),

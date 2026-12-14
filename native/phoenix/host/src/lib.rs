@@ -307,6 +307,7 @@ pub unsafe extern "system" fn phoenix_prepare_startup(module: *mut c_void) -> u3
     } else {
         log("PhoenixSwitcher: local access screen unchanged by saved plugin setting");
     }
+    phoenix_runtime_desktop::vencord_bridge::set_actions(settings_ui::action);
     log("startup barrier complete: native host and plugin registration ready");
     window_icons::start();
     dialog_scroll::start();
