@@ -1422,9 +1422,27 @@ index a28778c..74e7762 100644
        return returned;
     }
 diff --git a/crates/runtime-desktop/src/settings.rs b/crates/runtime-desktop/src/settings.rs
-index d1211f4..d6432b5 100644
+index d1211f4..376db59 100644
 --- a/crates/runtime-desktop/src/settings.rs
 +++ b/crates/runtime-desktop/src/settings.rs
+@@ -7,7 +7,7 @@
+ //!    is lowered by one, so the last page (`Other -> Phoenix`) falls through to
+ //!    `return true` and shows with Discord's own label and content.
+ //! 2. The sidebar's entry push gets a **Sunbird Settings** category with native
+-//!    rows built by Log Out's constructor, inserted after Experience, and
++//!    rows built by Log Out's constructor, inserted above Billing, and
+ //!    `host::section` (the one loader of the Privacy and Notifications pages'
+ //!    loading ids) draws [`gpui::render_sunbird_page`] instead of the active
+ //!    page while Sunbird is open.
+@@ -255,7 +255,7 @@ static ORIG_HEADING: OnceLock<HeadingFn> = OnceLock::new();
+ 
+ thread_local! {
+    // Category constructors run just before their entries are pushed.
+-   static AFTER_EXPERIENCE: Cell<bool> = const { Cell::new(false) };
++   static AFTER_ANCHOR: Cell<bool> = const { Cell::new(false) };
+    static NEXT_CATEGORY: Cell<*mut u8> = const { Cell::new(ptr::null_mut()) };
+    // Set while Sunbird runs the page setter, whose page change keeps it open.
+    static SELECTING: Cell<bool> = const { Cell::new(false) };
 @@ -266,10 +266,8 @@ struct Group {
     after:     usize,
     kind:      usize,
@@ -1467,6 +1485,35 @@ index d1211f4..d6432b5 100644
        clicks: callbacks.map(|callback| RcFnVtbl::sized(callback, size, align)),
        // SAFETY: the push the locator decoded in this image.
        inline: group.list.map(|list| (unsafe { VecPusher::new(rows.push) }, list)),
+@@ -918,7 +921,7 @@ unsafe extern "C" fn sidebar_detour(
+    let Some(orig) = ORIG_SIDEBAR.get().copied() else {
+       return sret;
+    };
+-   AFTER_EXPERIENCE.set(false);
++   AFTER_ANCHOR.set(false);
+    NEXT_CATEGORY.set(ptr::null_mut());
+    if PENDING.swap(false, Ordering::AcqRel) {
+       select_phoenix(host_state, cx);
+@@ -1011,8 +1014,8 @@ unsafe extern "C" fn heading_detour(out: *mut u8, heading: *const Heading) -> *m
+       && let Some(group) = &rows.group
+    {
+       if heading as usize == group.after {
+-         AFTER_EXPERIENCE.set(true);
+-      } else if AFTER_EXPERIENCE.replace(false) {
++         AFTER_ANCHOR.set(true);
++      } else if AFTER_ANCHOR.replace(false) {
+          match group.inline {
+             Some((push, list)) => {
+                let list = out.wrapping_offset(list).cast::<c_void>();
+@@ -1025,7 +1028,7 @@ unsafe extern "C" fn heading_detour(out: *mut u8, heading: *const Heading) -> *m
+    result
+ }
+ 
+-/// Inserts Sunbird after Experience. Without category support,
++/// Inserts the settings group above Billing. Without category support,
+ /// the single-row fallback remains before Log Out.
+ unsafe extern "C" fn push_detour(list: *mut c_void, entry: *mut u8) {
+    let Some(orig) = ORIG_PUSH.get().copied() else {
 @@ -1062,10 +1065,10 @@ fn push_sunbird(push: VecPusher, list: *mut c_void, rows: &Rows) {
        let mut entry = Scratch::<MAX_ENTRY>::zeroed();
        let heading = Heading {
@@ -2950,10 +2997,63 @@ index ac54f5a..2a5d329 100644
 +    Ok(ReadyObserver{func:crate::only(found,"READY text observer")?,pointer_arg:2,length_arg:3})
 +}
 diff --git a/crates/sigs/src/locate/settings.rs b/crates/sigs/src/locate/settings.rs
-index e235259..b8fdac8 100644
+index e235259..33a3274 100644
 --- a/crates/sigs/src/locate/settings.rs
 +++ b/crates/sigs/src/locate/settings.rs
-@@ -950,7 +950,7 @@ fn title_helper<'ix>(
+@@ -472,12 +472,13 @@ pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<Sideb
+    if last.checked_sub(first).is_none_or(|span| span > 4096) {
+       return Err("sidebar category table bounds not found".into());
+    }
+-   let (after, kind) = (first..last)
++   let (_, kind) = (first..last)
+       .step_by(8)
+       .find_map(|addr| {
+          category_kind(ix, addr, b"USER_SETTINGS_EXPERIENCE_SECTION").map(|kind| (addr, kind))
+       })
+       .ok_or("sidebar Experience category not found")?;
++   let after = above_billing(ix, first, last)?;
+    let heading = steps[at + 1..]
+       .iter()
+       .take(8)
+@@ -551,6 +552,37 @@ pub fn settings_sidebar_group(ix: &Index<'_>, rows: &SidebarRows) -> Found<Sideb
+    })
+ }
+ 
++fn above_billing(ix: &Index<'_>, first: usize, last: usize) -> Found<usize> {
++   (first..last).step_by(8)
++      .find(|&addr| category_kind(ix, addr, b"BILLING").is_some())
++      .filter(|&billing| billing > first)
++      .map(|_| first)
++      .ok_or("sidebar Billing category does not follow the user section".into())
++}
++
++#[cfg(test)]
++mod billing_position_tests {
++   use super::*;
++   use crate::index::{test_image, Isa};
++   use phoenix_hook::image::{Format, Segment};
++   use std::borrow::Cow;
++
++   #[test]
++   fn default_section_goes_after_account_and_before_billing() {
++      let mut bytes = vec![0; 0x100];
++      bytes[0x80..0x87].copy_from_slice(b"BILLING");
++      bytes[0x40..0x48].copy_from_slice(&0usize.to_ne_bytes());
++      bytes[0x48..0x50].copy_from_slice(&0x4080usize.to_ne_bytes());
++      bytes[0x50..0x58].copy_from_slice(&7usize.to_ne_bytes());
++      let mut image = test_image::image(Format::Elf, vec![0xc3]);
++      image.segments.push(Segment { addr:0x4000, bytes:Cow::Owned(bytes), executable:false, writable:false });
++      let ix = Index::new(&image, Isa::X86_64 { win64:true });
++      assert_eq!(above_billing(&ix, 0x4000, 0x4080).unwrap(), 0x4000);
++      assert!(above_billing(&ix, 0x4000, 0x4030).is_err());
++      assert!(above_billing(&ix, 0x4040, 0x4080).is_err());
++   }
++}
++
+ /// `(entry, list)`, the frame slots of the entry every category constructor
+ /// call fills and of the `Vec` the inlined push right after appends it to,
+ /// reading `len` only once the constructor returns. The runtime appends at
+@@ -950,7 +982,7 @@ fn title_helper<'ix>(
  /// pointer to each); Linux has an array of records that start with the name's
  /// pointer and length. Names may share bytes with other strings, so Log Out's
  /// `DoorExit` finds the table by a pointer to it that sits in one.
@@ -2962,7 +3062,7 @@ index e235259..b8fdac8 100644
     const ANCHOR: &[u8] = b"DoorExit";
     const LONGEST: usize = 64;
     const RECORD: usize = 0x100;
-@@ -1093,13 +1093,14 @@ pub fn settings_page_changed(ix: &Index<'_>, page_offset: usize) -> Found<usize>
+@@ -1093,13 +1125,14 @@ pub fn settings_page_changed(ix: &Index<'_>, page_offset: usize) -> Found<usize>
        .filter(|handler| {
           let setters = handler.callers().into_iter().filter(|setter| {
              let steps = setter.steps();
@@ -2978,7 +3078,7 @@ index e235259..b8fdac8 100644
                 })
           });
           setters.count() >= SETTERS
-@@ -1154,6 +1155,25 @@ pub fn settings_page_select(
+@@ -1154,6 +1187,25 @@ pub fn settings_page_select(
        })
        .map(|func| func.start)
        .collect::<Vec<_>>();
