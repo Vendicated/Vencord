@@ -13,3 +13,5 @@ The paired beta installer's **Unlock Phoenix** button and CLI `--unlock-phoenix`
 **Nitro users with Phoenix already installed** can go straight to closing Phoenix and applying the native patch. If Phoenix is not installed yet, install it through Discord's normal switch flow first. The patcher cannot patch a client that has not been installed.
 
 Automatic setup and this verified native bundle currently target regular Discord Stable on Windows x64. Phoenix may exist on other Discord channels; that does not establish this port's compatibility with those executables.
+
+After an explicit Switch to Phoenix action, PhoenixSwitcher verifies the matching channel launcher selection and repairs it only if necessary before Discord finishes the switch. This check does not run on plugin startup or alter Switch Back / classic selection. Automatic setup also verifies its selection.

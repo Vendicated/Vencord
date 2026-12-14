@@ -207,3 +207,5 @@ Installation seeds the first-launch compatibility cache from its completed scan,
 The installer copies the matching installed channel's `app.ico` into the resources of its own staged `phoenix_mod_loader.exe`, then records the resulting installed loader hash separately from the downloaded manifest. Existing managed Start Menu/Desktop/taskbar shortcut icons are repaired on update. Discord's executable is never rewritten for this operation.
 
 Automatic setup writes stage/failure diagnostics to `%APPDATA%/Vencord/phoenix/setup/setup-<channel>.log`. Its loader invocation requires a native launch rather than silently accepting an official classic-client fallback. Existing Phoenix installations can be selected without requiring permission to download a new copy. An older public installer does not contain these fixes; use the paired release when available.
+
+PhoenixSwitcher also verifies the saved channel distribution after an explicit forward switch and repairs it only when needed. Switching back to classic remains Discord’s original flow; no background preference enforcement is added.

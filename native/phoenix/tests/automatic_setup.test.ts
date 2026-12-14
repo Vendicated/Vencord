@@ -16,6 +16,11 @@ import {
     PhoenixSetupBridge,
     runPhoenixSetup,
 } from "@plugins/phoenixSwitcher.discordDesktop/setupController";
+import {
+    ensurePhoenixSelection,
+    withPhoenixSelection,
+} from "@plugins/phoenixSwitcher.discordDesktop/launcherSelection";
+import { patches } from "@plugins/phoenixSwitcher.discordDesktop/patches";
 import { createSetupStore } from "@plugins/phoenixSwitcher.discordDesktop/setupStore";
 
 const token = "0123456789abcdef0123456789abcdef";
@@ -229,4 +234,39 @@ test("an existing Phoenix install can be selected even when fresh downloads are 
     fixture.bridge.canInstallPhoenix = async () => false;
     await runPhoenixSetup(fixture.bridge, fixture.session);
     assert.deepEqual(fixture.calls, ["flush", "select:phoenix", "ready"]);
+});
+
+test("launcher redundancy verifies without rewriting and repairs only the root distribution", async () => {
+    const original =
+        '# retain\r\ndistribution = "app" # root\r\n[other]\r\ndistribution = "app"\r\n';
+    const selected = withPhoenixSelection(original);
+    assert(selected.includes('distribution = "phoenix" # root'));
+    assert(selected.endsWith('[other]\r\ndistribution = "app"\r\n'));
+    assert.equal(withPhoenixSelection(selected), selected);
+    assert.throws(() => withPhoenixSelection('distribution = "app"\ndistribution = "app"'));
+    const directory = await mkdtemp(join(tmpdir(), "vencord-selection-"));
+    const file = join(directory, "launcher_settings.toml");
+    try {
+        await writeFile(file, original);
+        assert.equal(await ensurePhoenixSelection(file), "repaired");
+        assert.equal(await ensurePhoenixSelection(file), "verified");
+        assert.equal(await readFile(file, "utf8"), selected);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("manual redundancy patch leaves Switch Back and automatic app selection alone", () => {
+    const patch = patches.find((patch) => patch.find === 'beginDistributionSwitch("phoenix")')!;
+    const replacement = patch.replacement as { match: RegExp; replace: string };
+    const regex = new RegExp(replacement.match.source.replaceAll("\\i", "[A-Za-z_$][\\w$]*"));
+    assert.equal(
+        'await a.Ay.beginDistributionSwitch("phoenix")'.replace(regex, replacement.replace),
+        'await $self.verifySwitch(a.Ay.beginDistributionSwitch("phoenix"))',
+    );
+    for (const source of [
+        'await a.Ay.beginDistributionSwitch("app")',
+        'await a.Ay.selectLauncherDistribution("app")',
+    ])
+        assert.equal(source.replace(regex, replacement.replace), source);
 });
