@@ -131,7 +131,7 @@ pub fn check() {
 }
 
 fn notice_for(data: &Value) -> Option<ui::Notice> {
-    if data["supported"] != true || data["updateAvailable"] != true {
+    if data["updateAvailable"] != true {
         return None;
     }
     let mut notice = ui::Notice::plain(
@@ -275,7 +275,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_compatible_available_updates_get_a_permanent_actionable_card() {
+    fn available_compatibility_repairs_remain_actionable() {
         let mut report = serde_json::json!({"supported":true,"updateAvailable":true,"latestVersion":"new-build"});
         let notice = notice_for(&report).unwrap();
         assert_eq!(notice.source, "Vencord");
@@ -289,7 +289,10 @@ mod tests {
         assert!(notice.on_click.is_some());
         assert!(notice.no_persist);
         report["supported"] = serde_json::json!(false);
-        assert!(notice_for(&report).is_none());
+        assert!(
+            notice_for(&report).is_some(),
+            "a compatibility repair must remain discoverable; installation performs its own preflight"
+        );
         report["supported"] = serde_json::json!(true);
         report["updateAvailable"] = serde_json::json!(false);
         assert!(notice_for(&report).is_none());
@@ -389,7 +392,9 @@ mod tests {
 }
 
 fn update() {
-    let allowed = STATE.lock().ok().is_some_and(|value| matches!(&*value, State::Ready(data) if data["supported"] == true && data["updateAvailable"] == true));
+    let allowed = STATE.lock().ok().is_some_and(
+        |value| matches!(&*value, State::Ready(data) if data["updateAvailable"] == true),
+    );
     if !allowed
         || BUSY
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -495,8 +500,7 @@ pub fn render(mut page: ui::RawDiv) -> ui::RawDiv {
         ) {
             page = ui::compact_button(page, button);
         }
-        if matches!(&*state, State::Ready(data) if data["supported"] == true && data["updateAvailable"] == true)
-        {
+        if matches!(&*state, State::Ready(data) if data["updateAvailable"] == true) {
             if let Some(button) = ui::build_raw_button(
                 "vencord-apply-update",
                 "Update and Restart",

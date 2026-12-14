@@ -6,11 +6,11 @@ This is a community testing fork, not an approved upstream Vencord release. **Ph
 
 Download [VencordInstaller.exe from the beta installer release](https://github.com/Swagi-REDACTED/Vencord-Phoenix-Installer/releases/tag/phoenix-beta). This is the graphical installer; ordinary testers do not need Node, Rust, Go or a source checkout.
 
-The installer offers the usual Install, Reinstall / Repair, and Uninstall actions. The native client is listed as **Phoenix** when installed under regular Discord Stable. The setup card is shown only for a selected Stable/Stable-root Phoenix installation; PTB/Canary-only installations do not expose Phoenix setup or a supported native target. This beta currently supports Windows x64 and the verified Phoenix 2.0.101321 executable.
+The installer offers Install, Reinstall / Repair, and Uninstall. **Phoenix**, **Phoenix PTB** and **Phoenix Canary** appear independently when that channel has an installed native executable. Classic-only installations offer **Unlock Phoenix**; incomplete downloads and absent selected native versions are not listed as installed targets. Windows x64 compatibility is determined by structural locator/layout/ABI checks, not a fixed version list.
 
 ## First use on a non-Nitro account
 
-Select your normal **Discord** installation and choose **Unlock Phoenix** in the beta installer. It installs/enables PhoenixSwitcher in classic Discord when needed, downloads Phoenix through Discord's updater, selects Phoenix for that same Discord installation, installs the compatible native patch, and launches it. If Phoenix is already installed, it skips the classic download stage.
+Select your normal **Discord**, **Discord PTB** or **Discord Canary** installation and choose **Unlock Phoenix** in the beta installer. It installs/enables PhoenixSwitcher in classic Discord when needed, downloads Phoenix through Discord's updater, selects Phoenix for that same Discord installation, installs the compatible native patch, and launches it. If Phoenix is already installed, it skips the classic download stage.
 
 Normal Discord shortcuts and existing startup entries then launch the managed Phoenix installation. This does not create a separate Discord root. Discord may close and reopen during setup. Progress and **Cancel Setup** are shown in the installer; cancellation finishes the current operation before cleanup.
 
@@ -20,7 +20,7 @@ The equivalent CLI command is:
 .\VencordInstallerCli.exe --unlock-phoenix
 ```
 
-For a custom Discord Stable directory, add `--location "C:\path\to\Discord"`. Automatic setup currently supports Windows x64 and the verified native build only. If Discord downloads a newer unsupported Phoenix executable, the patcher refuses it and reports the compatibility issue.
+Use `--branch ptb` or `--branch canary` for those channels, or `--location "C:\path\to\Discord"` for an existing custom installation. New native versions undergo actual structural checks. Critical failures block loading and open compatibility recovery; optional failures identify the affected features and allow scoped continuation.
 
 ### Manual fallback
 
@@ -44,11 +44,11 @@ If Phoenix is already installed, select **Phoenix** in the beta installer and ch
 
 Inside Phoenix, open **Settings → Vencord Settings → Updater**. Use **Check for Updates**, then **Update and Restart** when an update is available. The update helper downloads and validates the compatible native release before closing Phoenix. Failed downloads preserve the existing installation.
 
-By default, Phoenix also checks the configured release channel at each managed Vencord startup. Startup checks and update cards can be toggled on the Updater page. Checks time out after 60 seconds; **Cancel Check** stops a stuck check and restores the retry button without restarting Phoenix. When a compatible update is available, a persistent card appears in the selected notification corner (bottom-right by default) after the client has started. Click the card itself to open the Updater modal. The close cross and right-click dismiss it; there is no separate action button on the card. The card appears at most once per session; updates are installed only when requested. Unsupported client builds and failed checks do not offer an install button.
+By default, Phoenix also checks the configured release channel at each managed Vencord startup. Startup checks and update cards can be toggled on the Updater page. Checks time out after 60 seconds; **Cancel Check** stops a stuck check and restores the retry button without restarting Phoenix. When a compatible update is available, a persistent card appears in the selected notification corner (bottom-right by default) after the client has started. Click the card itself to open the Updater modal. The close cross and right-click dismiss it; there is no separate action button on the card. The card appears at most once per session; updates are installed only when requested. An available compatibility update remains actionable even when the installed checker reports failures. The installer independently validates the new bundle before replacing the installed files.
 
 The graphical installer's **Reinstall / Repair** action also downloads the latest compatible build. Installer self-updates use the companion fork's release channel. Classic Vencord builds use this fork's configured beta channel as well.
 
-A changed or unsupported Discord Phoenix executable still requires a compatibility update to this port. The mod does not assume that an unverified executable has compatible layouts or hooks. We intend to compare Phoenix updates and keep compatibility current; we have not yet validated consecutive supported Stable releases to establish the maintenance cost. Additional plugins need explicit native integration and testing.
+A changed executable triggers fresh structural validation. Reviewed locator/ABI variants can handle matching later builds automatically; unfamiliar or ambiguous layouts require a manual compatibility fix. Stable/PTB and multiple Canary samples pass the current checks, but future maintenance cost is not established. Additional plugins need explicit native integration and testing. See [compatibility maintenance](native/phoenix/COMPATIBILITY.md).
 
 ## Native settings
 
