@@ -16,7 +16,9 @@ mod banner;
 mod cloud;
 mod cloud_ui;
 mod core_plugins;
+mod dialog_scroll;
 mod dialogs;
+mod logger_store;
 mod notifications;
 mod plugins;
 mod preferences;
@@ -25,6 +27,7 @@ mod settings_ui;
 #[cfg(test)]
 static TEST_HOME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod updater;
+mod window_icons;
 static INITIALIZED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 static ACCESS_SCREEN_OVERRIDE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -164,6 +167,30 @@ unsafe fn initialize_once(module: *mut c_void) -> u32 {
     match settings::register(descriptor.start, stop) {
         Ok(()) => {
             log("plugin control ready");
+            let report_path = settings::home().join("compatibility-last.json");
+            if std::fs::read(&report_path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_some_and(|report| report["restored"] == true)
+            {
+                std::thread::spawn(move || {
+                    for _ in 0..120 {
+                        if phoenix_runtime_desktop::vencord_bridge::notifications_ready() {
+                            let mut notice = phoenix_runtime_desktop::vencord_bridge::Notice::plain(
+                                "Compatibility",
+                                "Vencord compatibility restored",
+                                Some(
+                                    "Previously failing compatibility checks now pass. Warning dismissals for those repaired features have been cleared.",
+                                ),
+                            );
+                            notice.no_persist = true;
+                            notifications::show(notice);
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                });
+            }
             0
         }
         Err(error) => {
@@ -280,7 +307,10 @@ pub unsafe extern "system" fn phoenix_prepare_startup(module: *mut c_void) -> u3
     } else {
         log("PhoenixSwitcher: local access screen unchanged by saved plugin setting");
     }
+    phoenix_runtime_desktop::vencord_bridge::set_actions(settings_ui::action);
     log("startup barrier complete: native host and plugin registration ready");
+    window_icons::start();
+    dialog_scroll::start();
     settings_ui::apply_preferences();
     cloud::start();
     if settings::flag("updates", "checkOnStartup") {

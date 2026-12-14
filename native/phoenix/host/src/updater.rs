@@ -55,9 +55,14 @@ fn command() -> Result<Command, String> {
     let root = config["discordRoot"]
         .as_str()
         .ok_or("Missing Phoenix installation path")?;
-    let version = config["version"]
-        .as_str()
-        .ok_or("Missing supported Phoenix version")?;
+    let running = std::env::current_exe().map_err(|e| e.to_string())?;
+    let version = running
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("phoenix-"))
+        .or_else(|| config["version"].as_str())
+        .ok_or("Missing Phoenix version")?;
     if version.is_empty() || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return Err("Invalid Phoenix client version".into());
     }
@@ -126,7 +131,7 @@ pub fn check() {
 }
 
 fn notice_for(data: &Value) -> Option<ui::Notice> {
-    if data["supported"] != true || data["updateAvailable"] != true {
+    if data["updateAvailable"] != true {
         return None;
     }
     let mut notice = ui::Notice::plain(
@@ -147,28 +152,57 @@ fn clear_notice() {
     }
 }
 
+fn wait_for_notification(
+    mut ready: impl FnMut() -> bool,
+    mut current: impl FnMut() -> bool,
+    mut pause: impl FnMut(),
+) -> bool {
+    loop {
+        if !current() {
+            return false;
+        }
+        if ready() {
+            return true;
+        }
+        pause();
+    }
+}
+
+fn notice_is_current(data: &Value) -> bool {
+    !NOTIFIED.load(Ordering::Acquire)
+        && super::settings::flag("updates", "notify")
+        && STATE.lock().ok().is_some_and(|state| {
+            matches!(&*state,
+            State::Ready(current) if notice_for(current).is_some()
+                && current["latestVersion"] == data["latestVersion"])
+        })
+}
+
 fn notify_when_ready(data: Value) {
     let Some(notice) = notice_for(&data) else {
         return;
     };
-    if NOTIFIED.load(Ordering::Acquire) || !super::settings::flag("updates", "notify") {
+    let started = Instant::now();
+    let mut deferred = false;
+    if !wait_for_notification(
+        ui::notifications_ready,
+        || notice_is_current(&data),
+        || {
+            if !deferred && started.elapsed() >= Duration::from_secs(30) {
+                deferred = true;
+                super::log("Updater: update card pending until the native window is ready");
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        },
+    ) {
         return;
     }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ui::notifications_ready() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    if !ui::notifications_ready() {
-        super::log(
-            "Updater: in-app notification unavailable; update remains available in Settings",
-        );
-        return;
+    if deferred {
+        super::log("Updater: native window ready; resuming the pending update card");
     }
     // Match classic Vencord's startup delay so the card appears after the client settles.
     std::thread::sleep(Duration::from_secs(10));
-    let current = STATE.lock().ok().is_some_and(|state| matches!(&*state, State::Ready(current) if notice_for(current).is_some() && current["latestVersion"] == data["latestVersion"]));
-    if !super::settings::flag("updates", "notify")
-        || !current
+    if !notice_is_current(&data)
         || NOTIFIED
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
@@ -270,7 +304,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_compatible_available_updates_get_a_permanent_actionable_card() {
+    fn notification_waits_for_late_window_readiness_and_cancels_stale_work() {
+        let polls = std::cell::Cell::new(0);
+        assert!(
+            wait_for_notification(
+                || polls.get() >= 200,
+                || true,
+                || polls.set(polls.get() + 1),
+            ),
+            "a background client becoming ready after 50 seconds must still get its card"
+        );
+        polls.set(0);
+        assert!(!wait_for_notification(
+            || false,
+            || polls.get() < 8,
+            || polls.set(polls.get() + 1),
+        ));
+        assert_eq!(
+            polls.get(),
+            8,
+            "obsolete or disabled notices must stop waiting"
+        );
+    }
+
+    #[test]
+    fn available_compatibility_repairs_remain_actionable() {
         let mut report = serde_json::json!({"supported":true,"updateAvailable":true,"latestVersion":"new-build"});
         let notice = notice_for(&report).unwrap();
         assert_eq!(notice.source, "Vencord");
@@ -284,7 +342,10 @@ mod tests {
         assert!(notice.on_click.is_some());
         assert!(notice.no_persist);
         report["supported"] = serde_json::json!(false);
-        assert!(notice_for(&report).is_none());
+        assert!(
+            notice_for(&report).is_some(),
+            "a compatibility repair must remain discoverable; installation performs its own preflight"
+        );
         report["supported"] = serde_json::json!(true);
         report["updateAvailable"] = serde_json::json!(false);
         assert!(notice_for(&report).is_none());
@@ -384,7 +445,9 @@ mod tests {
 }
 
 fn update() {
-    let allowed = STATE.lock().ok().is_some_and(|value| matches!(&*value, State::Ready(data) if data["supported"] == true && data["updateAvailable"] == true));
+    let allowed = STATE.lock().ok().is_some_and(
+        |value| matches!(&*value, State::Ready(data) if data["updateAvailable"] == true),
+    );
     if !allowed
         || BUSY
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -415,6 +478,7 @@ fn update() {
                 "Updater: detached update handoff pid={}; exiting client before repair",
                 child.id()
             ));
+            super::logger_store::flush();
             std::process::exit(0);
             #[allow(unreachable_code)]
             Ok::<(), String>(())
@@ -489,8 +553,7 @@ pub fn render(mut page: ui::RawDiv) -> ui::RawDiv {
         ) {
             page = ui::compact_button(page, button);
         }
-        if matches!(&*state, State::Ready(data) if data["supported"] == true && data["updateAvailable"] == true)
-        {
+        if matches!(&*state, State::Ready(data) if data["updateAvailable"] == true) {
             if let Some(button) = ui::build_raw_button(
                 "vencord-apply-update",
                 "Update and Restart",
@@ -519,6 +582,7 @@ pub fn relaunch() -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     super::log("Settings: user requested a managed Phoenix restart");
+    super::logger_store::flush();
     std::process::exit(0);
 }
 

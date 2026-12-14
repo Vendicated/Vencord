@@ -1,0 +1,13 @@
+[package]
+name = "phoenix_compatibility"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "phoenix_compatibility"
+path = "../tests/access_locator.rs"
+
+[dependencies]
+phoenix-hook = { path = "../vendor/sunbird/crates/hook" }
+phoenix-sigs = { path = "../vendor/sunbird/crates/sigs" }
+serde_json = "1"

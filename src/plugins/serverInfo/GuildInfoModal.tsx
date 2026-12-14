@@ -15,7 +15,7 @@ import { classes } from "@utils/misc";
 import { useAwaiter } from "@utils/react";
 import { Guild, RenderModalProps, User } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { FluxDispatcher, GuildChannelStore, GuildMemberStore, GuildRoleStore, IconUtils, Modal, openModal, Parser, RelationshipStore, ScrollerThin, SnowflakeUtils, TabBar, Timestamp, useEffect, UserUtils, useState, useStateFromStores } from "@webpack/common";
+import { FluxDispatcher, GuildChannelStore, GuildMemberStore, GuildRoleStore, IconUtils, Modal, openModal, Parser, RelationshipStore, SnowflakeUtils, TabBar, Timestamp, useEffect, useRef, UserUtils, useState, useStateFromStores } from "@webpack/common";
 
 import { UserRow } from "./UserRow";
 
@@ -66,6 +66,7 @@ function GuildInfoModal({ guild, modalProps }: GuildProps & { modalProps: Render
     }, []);
 
     const [currentTab, setCurrentTab] = useState(Tabs.ServerInfo);
+    const scrollerRef = useRef<HTMLDivElement>(null);
 
     const bannerUrl = guild.banner && IconUtils.getGuildBannerURL(guild, true)!.replace(/\?size=\d+$/, "?size=1024");
 
@@ -102,6 +103,44 @@ function GuildInfoModal({ guild, modalProps }: GuildProps & { modalProps: Render
                     </div>
                 </div>
             }
+            scrollerRef={scrollerRef}
+            input={
+                <TabBar
+                    type="top"
+                    look="brand"
+                    className={cl("tab-bar")}
+                    selectedItem={currentTab}
+                    onItemSelect={tab => {
+                        setCurrentTab(tab);
+                        scrollerRef.current?.scrollTo({ top: 0 });
+                    }}
+                >
+                    <TabBar.Item
+                        className={cl("tab", { selected: currentTab === Tabs.ServerInfo })}
+                        id={Tabs.ServerInfo}
+                    >
+                        Server Info
+                    </TabBar.Item>
+                    <TabBar.Item
+                        className={cl("tab", { selected: currentTab === Tabs.Friends })}
+                        id={Tabs.Friends}
+                    >
+                        Friends{friendCount !== undefined ? ` (${friendCount})` : ""}
+                    </TabBar.Item>
+                    <TabBar.Item
+                        className={cl("tab", { selected: currentTab === Tabs.BlockedUsers })}
+                        id={Tabs.BlockedUsers}
+                    >
+                        Blocked Users{blockedCount !== undefined ? ` (${blockedCount})` : ""}
+                    </TabBar.Item>
+                    <TabBar.Item
+                        className={cl("tab", { selected: currentTab === Tabs.IgnoredUsers })}
+                        id={Tabs.IgnoredUsers}
+                    >
+                        Ignored Users{ignoredCount !== undefined ? ` (${ignoredCount})` : ""}
+                    </TabBar.Item>
+                </TabBar>
+            }
         >
             {bannerUrl && currentTab === Tabs.ServerInfo && (
                 <img
@@ -114,39 +153,6 @@ function GuildInfoModal({ guild, modalProps }: GuildProps & { modalProps: Render
                     })}
                 />
             )}
-
-            <TabBar
-                type="top"
-                look="brand"
-                className={cl("tab-bar")}
-                selectedItem={currentTab}
-                onItemSelect={setCurrentTab}
-            >
-                <TabBar.Item
-                    className={cl("tab", { selected: currentTab === Tabs.ServerInfo })}
-                    id={Tabs.ServerInfo}
-                >
-                    Server Info
-                </TabBar.Item>
-                <TabBar.Item
-                    className={cl("tab", { selected: currentTab === Tabs.Friends })}
-                    id={Tabs.Friends}
-                >
-                    Friends{friendCount !== undefined ? ` (${friendCount})` : ""}
-                </TabBar.Item>
-                <TabBar.Item
-                    className={cl("tab", { selected: currentTab === Tabs.BlockedUsers })}
-                    id={Tabs.BlockedUsers}
-                >
-                    Blocked Users{blockedCount !== undefined ? ` (${blockedCount})` : ""}
-                </TabBar.Item>
-                <TabBar.Item
-                    className={cl("tab", { selected: currentTab === Tabs.IgnoredUsers })}
-                    id={Tabs.IgnoredUsers}
-                >
-                    Ignored Users{ignoredCount !== undefined ? ` (${ignoredCount})` : ""}
-                </TabBar.Item>
-            </TabBar>
 
             <div className={cl("tab-content")}>
                 {currentTab === Tabs.ServerInfo && <ServerInfoTab guild={guild} />}
@@ -254,9 +260,5 @@ function UserList(type: "friends" | "blocked" | "ignored", guild: Guild, ids: st
 
     useEffect(() => setCount(members.length), [members.length]);
 
-    return (
-        <ScrollerThin fade className={cl("scroller")}>
-            {members.map(id => <UserRow key={id} id={id} />)}
-        </ScrollerThin>
-    );
+    return members.map(id => <UserRow key={id} id={id} guildId={guild.id} />);
 }

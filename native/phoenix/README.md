@@ -8,7 +8,7 @@ The native client has a different UI and runtime. Existing JavaScript and React 
 
 | Area | Beta support |
 | --- | --- |
-| Client | Discord Phoenix 2.0.101321, Windows x64, exact executable hash |
+| Client | Windows x64: Phoenix 2.0.101321, Phoenix PTB 2.0.101505 and Phoenix Canary 2.0.101605; structural checks at installation/startup (validation samples, not a version allowlist) |
 | Startup | Managed bootstrap before the client main thread resumes |
 | Settings | Native donation card, quick actions, notification preferences/history, backup/restore and plugin management |
 | Plugin | PhoenixSwitcher, including local access-screen handling |
@@ -49,7 +49,7 @@ Git preserves these tracked files. This branch also preserves the optional `phoe
 
 ## First installation and account setup
 
-The paired installer offers **Unlock Phoenix**, or CLI `--unlock-phoenix`, to automate the Windows x64 Discord Stable flow. It keeps the existing Discord root, uses PhoenixSwitcher and Discord's own updater when a native download is needed, installs the supported native bundle, selects Phoenix for ordinary Discord launches and starts the managed loader. An existing Phoenix installation skips the classic-client stage. Unsupported native builds are refused.
+The paired installer offers **Unlock Phoenix**, or CLI `--unlock-phoenix`, to automate the Windows x64 Discord Stable, PTB or Canary flow. It keeps the existing Discord root, uses PhoenixSwitcher and Discord's own updater when a native download is needed, installs the supported native bundle, selects Phoenix for ordinary Discord launches and starts the managed loader. An existing Phoenix installation skips the classic-client stage. Critical compatibility failures prevent native loading; optional failures offer a scoped warning and continuation.
 
 For a source checkout, build classic Vencord with `pnpm build --dev`, build the native bundle, copy the paired CLI as described below, then run `pnpm unlockPhoenix`. The classic build emits `phoenix-setup.json` containing its setup protocol and runtime-file hashes. Setup requires a matching marker so it cannot launch an older classic build without the automation bridge.
 
@@ -72,13 +72,13 @@ The native patcher needs an existing Phoenix installation. Enabling PhoenixSwitc
 
 If Phoenix is already installed, fully exit it and begin with the native build/install commands below. If it is not installed, use Discord's normal **Switch to Phoenix** flow to install it first, then close it and apply the native patch. Nitro users do not need the classic switch-control plugin merely to expose a button that their account already has; the native beta still uses PhoenixSwitcher on the Phoenix side.
 
-Only the client version and hash listed above are supported. A different installed version needs compatibility validation and matching release metadata before native patching can proceed. Only the regular Discord Stable root is currently supported; PTB/Canary Phoenix availability does not establish compatibility with this port.
+The builds above are the local regression samples. New executables are checked with the bundled structural locators, ABI checks and layout checks before hooks load. A passing scan is necessary, but live behavior still needs testing; it does not certify every Discord feature. Separate Phoenix, Phoenix PTB and Phoenix Canary targets keep their bootstrap, settings, helpers and managed launch entries separate.
 
 ## Install and update
 
-The paired graphical installer lists **Phoenix** when the native client is installed under regular Discord Stable. Choose **Phoenix** to install the native target. Reinstall / Repair downloads the latest compatible native bundle; Uninstall restores managed launch entries. The patcher closes and relaunches a running Phoenix client through its managed bootstrap.
+The paired graphical installer lists **Phoenix**, **Phoenix PTB** and **Phoenix Canary** when each native client is installed under its matching Discord channel. Select the corresponding target. Unlock Phoenix is available for the selected supported classic channel; CLI examples are `--unlock-phoenix --branch ptb` and `--unlock-phoenix --branch canary`. Reinstall / Repair downloads the latest compatible native bundle; Uninstall restores managed launch entries. The patcher closes and relaunches a running Phoenix client through its managed bootstrap.
 
-Native **Vencord Settings → Updater** checks for updates in the background and offers Check for Updates and Update and Restart. The installed CLI helper uses the same validated download/install path as the GUI. Native archives are staged before replacement, and failed downloads leave the existing bundle untouched. New Discord client versions still require matching compatibility metadata and verified native signatures.
+Native **Vencord Settings → Updater** checks for updates in the background and offers Check for Updates and Update and Restart. The installed CLI helper uses the same validated download/install path as the GUI. Native archives are staged before replacement, and failed downloads leave the existing bundle untouched. New executable hashes invalidate the compatibility cache and trigger actual locator/layout/ABI validation. Version metadata identifies tested samples and does not substitute for these checks.
 
 By default, at each managed startup, a compatible available update also raises a permanent native card in the bottom-right corner, after the window starts drawing and a ten-second settling delay. Clicking the card opens the Updater modal; its close cross or right-click dismisses it. The card has no separate action button and appears at most once per process session. It uses the pinned runtime's in-app notification overlay; it does not enable the runtime's own catalog or updater. If the overlay is unavailable, the update remains accessible from the Updater page and the limitation is logged.
 
@@ -109,7 +109,7 @@ The original TypeScript entrypoints are preserved. Each port opts in through `pl
 | Plugin | Native beta behavior | Differences from classic |
 | --- | --- | --- |
 | FakeNitro | Converts unusable custom emoji to CDN links before message POST/edit, preserving attachments, mentions and nonce; sticker picks insert CDN links into the composer; incoming emoji/sticker-only links use native message markup; stream quality choices use the native HD/perks hooks. Size and hyperlink settings are supported. | Sticker conversion inserts a draft for the user to send. APNG stickers use their PNG/APNG CDN asset; there is no APNG-to-GIF upload conversion. Compound sticker-link transformation and the classic embed-permission confirmation are not ported. Nitro themes are deferred with themes. |
-| MessageLogger | Keeps already-received deleted messages, edits and removed attachment data; native message/channel context-menu actions toggle deleted highlighting or clear history. Settings definitions are generated from the original plugin, including descriptions, order and restart requirements. | Inline edits still use a separate text renderer. The original clickable edit marker, timestamp tabs, attachment grayscale/hover, deleted-message popover filtering and collapse presentation are not yet at parity. The session index still holds 512 messages and 100 edits per message. History is not exported to Cloud or backups. |
+| MessageLogger | Keeps already-received deleted messages, edits and removed attachment data, including observations made while another chat is open; native message/channel context-menu actions toggle deleted highlighting or clear history. Settings definitions are generated from the original plugin, including descriptions, order and restart requirements. | Inline edits still use a separate text renderer. The original clickable edit marker, timestamp tabs, attachment grayscale/hover, deleted-message popover filtering and collapse presentation are not yet at parity. The index holds 512 messages and 100 edits per message. Local persistence is enabled by default; disabling Retain Logs Between Restarts deletes the saved file and keeps current in-memory history until a full restart. History is not exported to Cloud or backups. |
 | ShowHiddenThings | Shows paused-invite tooltip text from received server data. Original option definitions are preserved. | The custom Member details footer and summary have been removed. The original timeout icon and moderator context-menu panel still need native implementations. |
 
 The three native implementations remain **incomplete ports**, not 1:1 replacements. Themes remain deferred.
@@ -131,10 +131,10 @@ ConcatenatedComponentExtractor operates on Webpack and FixDiscordCss rewrites br
 
 Managed launches are serialized. A second launch while Phoenix is already running no longer falls back to the unpatched official launcher. Future update actions hand off to a detached broker, wait for the client to exit, repair, and acknowledge managed startup. The update that first installs this broker still begins through the previous updater implementation.
 
-Plugin settings use a named native scroll container constrained to the window height. Restart requirements compare current settings with the startup snapshot and clear after reverting. Deleted-message text styling writes only the two text fields confirmed in the supported build's content-style producer (RowColors +0x08 and +0x34), restoring them after render. Background and hover colors remain untouched. The previous header-node color hook did not reach native body text and has been removed. A regression fixture verifies both color isolation and restoration after a render failure. Live message testing remains necessary after installing.
+Plugin settings reserve a non-shrinking author-avatar row and use an isolated, animated wheel-scroll viewport. Restart requirements compare current settings with the startup snapshot and clear after reverting. Deleted-message text uses the original MessageLogger CSS semantic roles during message-row rendering: default/muted text and icons use the theme's danger color; links, strong text and embed titles use its red-460 token, with the original fallback. Background, border and hover roles are not recolored. The previous RowColors field writes have been removed. Visual and interaction verification remains a human test after installing.
 
 
-All original plugin authors remain credited in their classic sources and native details pages. Native feature behavior still needs user testing on real messages and streams; automated checks cover transformations, history/filtering, account separation and metadata handling. Hooks are restricted by the existing executable-version/hash guard. The paired upstream PR drafts are prepared for human review; no upstream PR has been submitted.
+All original plugin authors remain credited in their classic sources and native details pages. Native feature behavior still needs user testing on real messages and streams; automated checks cover transformations, history/filtering, account separation and metadata handling. Executable and checker hashes key the compatibility cache; actual locator/layout/ABI checks determine whether hooks can load. The paired upstream PR drafts are prepared for human review; no upstream PR has been submitted.
 
 Update notifications use the original "A Vencord update is available!" / "Click here to view the update" text. The whole card opens the Updater modal and dismisses; right-click and the close cross dismiss without opening it. The separate Update and Restart button is removed from the card; that action remains in the Updater page. Update cards are permanent and are not added to the notification log. Their semantic background, uppercase title, 20-pixel padding, 6-pixel corners and `min(25vw, 400px)` width follow the original stylesheet.
 
@@ -174,6 +174,49 @@ The native port uses the [Sunbird](https://github.com/sunbird-tools/sunbird) run
 
 Themes and QuickCSS-style editing are intentionally omitted from this beta because pursuing general CSS compatibility across different rendering engines would consume substantial time. The goal is a useful Vencord Phoenix head start, with as much familiar behavior as practical, rather than an unfinished attempt to reproduce every CSS selector and browser effect. The native runtime already contains palette/theme parsing groundwork that contributors can evaluate; omission here is not a claim that native equivalents cannot be built.
 
-We intend to continue compatibility updates as Phoenix changes, reviewing differences between executable versions and validating the affected hooks and behavior. We have not yet validated a sequence of updates to the supported Stable build, so the actual recurring maintenance effort is not established. The exact executable guard stays in place while that evidence is gathered. Broader plugin/theme work and maintenance are expected to benefit from community contributions.
+We intend to continue compatibility updates as Phoenix changes, reviewing differences between executable versions and validating the affected hooks and behavior. Several Canary builds have now been compared using the structural checker, while Stable and PTB remain regression samples. The recurring maintenance cost is still not established. New executables must pass the actual compatibility checks; a version string alone does not establish support. Broader plugin/theme work and maintenance are expected to benefit from community contributions.
 
 The displayed revision uses Vencord's usual short Git commit hash. It is hexadecimal: a revision containing only digits is coincidental, not a different versioning scheme.
+
+## Compatibility recovery and maintenance
+
+The bundled offline `phoenix_compatibility.exe` checks the current executable without launching Discord. Its JSON lists each passing, failing or dependency-skipped check, affected features and critical failures. A cache is keyed by executable and checker hashes; changing either reruns validation. Launcher logs record counts and the report path.
+
+Critical failures open an independent maximized Windows recovery window before Discord is injected, with update checks, compatibility rechecks and uninstall. Optional failures additionally offer Continue and Continue without warning for the exact current failures. Suppressions disappear when the check passes, allowing a later recurrence to warn again. The native client notifies when previously failing checks pass. The recovery window is independent of Discord's renderer so broken UI hooks do not disable it; it is not a Discord login or password prompt.
+
+Automatic repair is limited to reviewed structural locator variants with unique validated outcomes. Current variants cover the Sentry constructor register change, SVG assets and draw candidates, pending-delete candidates, Canary settings/theme call wrappers, a read-only READY observer and separate seven/nine-argument command adapters. The reusable evidence and regression workflow are documented in [COMPATIBILITY.md](COMPATIBILITY.md). Ambiguous or unvalidated outcomes fail. Future manual fixes should add a regression case and rerun all channel fixtures. This cannot promise compatibility with every new compiler/runtime layout or replace live testing.
+
+Themes and QuickCSS remain deferred because translating CSS and React assumptions into the native engine needs further investigation and substantial time; they have not been ruled out as impossible. Update maintenance will compare real executable changes and failures as new Phoenix builds arrive. We have compared successive Canary builds and incorporated reviewed ABI/locator variants and regression fixtures. That evidence does not establish maintenance effort for every future update. As Phoenix changes, maintainers must inspect failed checks and validate any new repair before adding it.
+
+### Current test-channel limitations
+
+All 61 checks pass on Stable 2.0.101321, PTB 2.0.101505 and Canary 2.0.101605. Earlier Canary samples 2.0.101587/101590 were also inspected during development. The current suite covers READY observation, semantic text colors, SVG assets, command adapters and person/channel/server menu extensions. The Canary person-menu adapter follows the original compact-model builder to its immediate caller and validates the standard MenuItem Vec conversion, preserving the original item construction and click flow. READY observation and seven/nine-argument command adapters are also validated structurally. Person-menu extensions are not used by the currently bundled actions. A passing locator scan does not certify every plugin/UI interaction.
+
+### MessageLogger local storage
+
+Each channel stores observed history in its own `%APPDATA%/Vencord/phoenix[-ptb/-canary]/message-logger.json`. This is a local, unencrypted message-history file, bounded to 32 MiB, 512 messages and 100 edits per message. Writes replace the snapshot atomically. The saved account ID is checked against the next READY account; changing accounts clears the other account's in-memory history before it can be used. Disabling **Retain Logs Between Restarts** removes the snapshot and temporary file without clearing this session's history. Messages received only while Discord was fully closed cannot be reconstructed. Backups and Cloud never include this history.
+
+### Reusable compatibility investigation
+
+Use `phoenix_compatibility.exe <client.exe> --compatibility --report <report.json>` for an offline scan. `scripts/phoenix/debug-client.ps1` provides an optional, non-invasive CDB diagnostic route against a selected installed channel; using it is a separate manual diagnostic action. For focused static IDA analysis, `native/phoenix/tests/slice_pe.py` creates a non-runnable PE slice with original addresses, selected code, unwind records and referenced read-only data. It requires Python and Capstone. Never launch the generated analysis image. These developer tools are not part of the client launch path.
+
+### Startup and channel icons
+
+Installation seeds the first-launch compatibility cache from its completed scan, keyed to the exact client and checker hashes. Validated startup results include the complete gateway registry, native controls, message observers and sidebar icons. The host reuses those results under the existing executable/locator-source fingerprint and rebases addresses for ASLR. Missing results still resolve normally; changing the executable or checker requires fresh compatibility validation. No compatibility checks or plugin hooks are skipped to improve startup time.
+
+The installer copies the matching installed channel's `app.ico` into the resources of its own staged `phoenix_mod_loader.exe`, then records the resulting installed loader hash separately from the downloaded manifest. Existing managed Start Menu/Desktop/taskbar shortcut icons are repaired on update. Discord's executable is never rewritten for this operation.
+
+Automatic setup writes stage/failure diagnostics to `%APPDATA%/Vencord/phoenix/setup/setup-<channel>.log`. Its loader invocation requires a native launch rather than silently accepting an official classic-client fallback. Existing Phoenix installations can be selected without requiring permission to download a new copy. An older public installer does not contain these fixes; use the paired release when available.
+
+PhoenixSwitcher also verifies the saved channel distribution after an explicit forward switch and repairs it only when needed. Switching back to classic remains Discord's original flow; no background preference enforcement is added.
+
+
+### Startup cache and restart validation
+
+The installer and loader reuse a compatibility report only for the same executable SHA-256 and checker SHA-256. Successful typed locator results seed the native cache; the native runtime independently requires the same locator source hash, file metadata and image unwind signature before using them, and rebases addresses for ASLR. Missing or mismatched results run the original locators. Failed checks are never promoted into successful results.
+
+A managed restart accepts a previous `phoenix-<version>` executable only within the same canonical Discord channel root and with the same channel executable name. This permits Discord to stage a newer native version while the previous version is running. Classic executables, other channels and unrelated paths are rejected. The newly selected executable still passes compatibility validation before native hooks are loaded.
+
+MessageLogger's text mode uses the native foreground option and header text-color setter. Embedded MessageLogger does not patch the row-background color table. The virtual-call adapter validates its call site, option copy and argument layout, and preserves all nine original arguments. Deleted-message dismissal removes the local retained copy through the same clear-history path as its context menu; it does not send a server deletion request.
+
+Deleted-message body and author colors are additionally applied at the native glyph painter, under a named message subtree, so deferred native rendering cannot escape the style scope. The hover painter changes only the matching native message-hover fill to the original translucent red treatment. A clear control is available before visiting Settings; local dismissal immediately hides the retained row and does not serialize session dismissal markers or carry them across accounts.

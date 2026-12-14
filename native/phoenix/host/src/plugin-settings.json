@@ -268,6 +268,13 @@
             "description": "Comma-separated list of guild IDs to ignore",
             "default": "",
             "multiline": true
+        },
+        {
+            "key": "persistLogs",
+            "title": "Retain Logs Between Restarts",
+            "type": "boolean",
+            "default": true,
+            "description": "Keep observed message history in a local file between restarts. Disabling this deletes the file; current in-memory history lasts until Discord fully restarts."
         }
     ],
     "ShowHiddenThings": [

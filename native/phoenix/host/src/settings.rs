@@ -28,7 +28,22 @@ pub fn home() -> PathBuf {
     std::env::var_os("VENCORD_PHOENIX_TEST_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Vencord/phoenix")
+            PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+                .join("Vencord")
+                .join(
+                    match std::env::current_exe()
+                        .ok()
+                        .and_then(|path| {
+                            path.file_name()
+                                .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                        })
+                        .as_deref()
+                    {
+                        Some("discordcanary.exe") => "phoenix-canary",
+                        Some("discordptb.exe") => "phoenix-ptb",
+                        _ => "phoenix",
+                    },
+                )
         })
 }
 

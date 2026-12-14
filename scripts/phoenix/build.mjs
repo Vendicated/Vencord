@@ -18,7 +18,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const native = join(repo, "native/phoenix");
 const vendor = join(native, "vendor/sunbird");
 await import("./plugin-settings.mjs");
-const revision = "e7271b6ecce9b88205535796fb2ff4b9a8720e11";
+const revision = "45cdc6a2ecb9e0adf4d773c2c0f8f97695983559";
 const env = { ...process.env, LIBCLANG_PATH: process.env.LIBCLANG_PATH ?? "C:\\Program Files\\LLVM\\bin", CARGO_BUILD_JOBS: "4" };
 const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path") ?? "PATH";
 env[pathKey] = `${env.LIBCLANG_PATH};${env[pathKey] ?? ""}`;
@@ -58,15 +58,19 @@ if (!pluginEntry || (await readPluginManifest(plugin)).name !== "PhoenixSwitcher
 run("cargo", ["+1.100.1", "build", "--release", "--manifest-path", pluginEntry, "--target-dir", join(target, "plugin-build")]);
 const dist = join(repo, "dist/phoenix");
 await mkdir(dist, { recursive: true });
-for (const name of ["winmm.dll", "phoenix_mod_host.dll", "phoenix_mod_loader.exe"]) await copyFile(join(target, "dev-fast", name), join(dist, name));
+for (const name of ["winmm.dll", "phoenix_mod_host.dll", "phoenix_mod_loader.exe", "phoenix_compatibility.exe"]) await copyFile(join(target, "dev-fast", name), join(dist, name));
 await copyFile(join(target, "plugin-build/release/phoenix_switcher_test.dll"), join(dist, "phoenix_switcher_test.dll"));
 await copyFile(join(plugin, "plugin.json"), join(dist, "plugin.json"));
 await copyFile(join(vendor, "LICENSE"), join(dist, "SUNBIRD-LICENSE.txt"));
 await copyFile(join(native, "THIRD_PARTY_NOTICES.md"), join(dist, "THIRD-PARTY-NOTICES.txt"));
 await copyFile(join(repo, "LICENSE"), join(dist, "LICENSE.txt"));
 const files = {};
-for (const name of ["winmm.dll", "phoenix_mod_loader.exe", "phoenix_mod_host.dll", "phoenix_switcher_test.dll", "plugin.json"]) files[name] = createHash("sha256").update(await readFile(join(dist, name))).digest("hex");
+for (const name of ["winmm.dll", "phoenix_mod_loader.exe", "phoenix_mod_host.dll", "phoenix_switcher_test.dll", "plugin.json", "phoenix_compatibility.exe"]) files[name] = createHash("sha256").update(await readFile(join(dist, name))).digest("hex");
 const buildRevision = run("git", ["rev-parse", "--short", "HEAD"], repo, true);
 for (const name of ["SUNBIRD-LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "LICENSE.txt"]) files[name] = createHash("sha256").update(await readFile(join(dist, name))).digest("hex");
-await writeFile(join(dist, "build.json"), JSON.stringify({ schemaVersion: 1, revision: buildRevision, version: "2.0.101321", exeSha256: "fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1bc", files }, null, 2));
+await writeFile(join(dist, "build.json"), JSON.stringify({ schemaVersion: 1, revision: buildRevision, targets: [
+    { channel: "stable", version: "2.0.101321", exeSha256: "fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1bc" },
+    { channel: "ptb", version: "2.0.101505", exeSha256: "01fb16115e51caf62eb4a5f4d3963dc51723d05ec9feb85282e5de4e844cadd5" },
+    { channel: "canary", version: "2.0.101590", exeSha256: "685be83cfb1c3c6a0a78b74a031129e5933ae3e1ead3c70e409773895b397321" }
+], version: "2.0.101321", exeSha256: "fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1bc", files }, null, 2));
 console.log(`Built Phoenix target: ${dist}`);

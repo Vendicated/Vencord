@@ -81,7 +81,7 @@ async function runReporter() {
                     const [code, matcher] = args;
 
                     result = await Webpack.extractAndLoadChunks(code, matcher);
-                    if (result === false) result = null;
+                    if (result === null) result = null;
                 } else if (method === "mapMangledModule") {
                     const [code, mapper, includeBlacklistedExports] = args;
 

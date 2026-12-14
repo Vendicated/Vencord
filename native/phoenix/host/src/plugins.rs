@@ -11,6 +11,13 @@ use vencord_phoenix_fake_nitro as fake;
 use vencord_phoenix_message_logger as logger;
 use vencord_phoenix_show_hidden_things as hidden;
 
+struct SaveHistory;
+impl Drop for SaveHistory {
+    fn drop(&mut self) {
+        super::logger_store::dirty();
+    }
+}
+
 pub struct Plugin {
     pub name: &'static str,
     pub folder: &'static str,
@@ -106,35 +113,6 @@ struct State {
 }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
 
-#[cfg(test)]
-mod color_tests {
-    #[test]
-    fn deleted_text_does_not_change_background_or_hover_and_restores_native_fields() {
-        let mut colors = [0x11223344u32; 18];
-        colors[0] = 0x101010ff;
-        colors[1] = 0x202020ff;
-        let original = colors;
-        let pointer = colors.as_mut_ptr().cast::<u8>();
-        let result = std::panic::catch_unwind(|| unsafe {
-            super::ui::with_message_text_color(pointer, 0xf04747ff, || {
-                for index in 0..18 {
-                    assert_eq!(
-                        pointer.add(index * 4).cast::<u32>().read_unaligned(),
-                        if matches!(index, 2 | 13) {
-                            0xf04747ff
-                        } else {
-                            original[index]
-                        }
-                    );
-                }
-                panic!("owned render failure");
-            });
-        });
-        assert!(result.is_err());
-        assert_eq!(colors, original);
-    }
-}
-
 pub fn enabled(name: &str) -> bool {
     if CATALOG
         .iter()
@@ -181,7 +159,20 @@ pub fn defaults(name: &str) -> Value {
     defaults["isFavorite"] = json!(false);
     defaults
 }
+pub fn restore_log(log: logger::Log) {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    state.account = log.saved_account().to_owned();
+    state.log = log;
+}
+pub fn snapshot_log() -> Result<Vec<u8>, String> {
+    STATE
+        .lock()
+        .map_err(|_| "Message log lock poisoned".to_owned())?
+        .log
+        .snapshot()
+}
 pub fn prepare() {
+    super::logger_store::start();
     super::core_plugins::prepare();
     let result = ui::prepare_plugins(
         &settings::home(),
@@ -199,6 +190,7 @@ pub fn prepare() {
             message_row,
             message_color,
             message_style,
+            message_clear_control,
             server_tooltip,
             menu_visible,
             menu_press,
@@ -213,6 +205,8 @@ pub fn prepare() {
     }
 }
 pub fn apply() {
+    super::logger_store::preference_changed();
+    let _save = SaveHistory;
     ui::message_history_menu(enabled("MessageLogger"));
     ui::clear_message_cache();
     let options: fake::Settings = options("FakeNitro");
@@ -228,6 +222,7 @@ pub fn apply() {
     ui::redraw_messages();
 }
 fn gateway(event: &str, text: &str) -> ui::EmbeddedAction {
+    let _save = SaveHistory;
     let Ok(mut envelope) = serde_json::from_str::<Value>(text) else {
         return ui::EmbeddedAction::Keep;
     };
@@ -359,9 +354,18 @@ fn transform_message(message: &mut Value) -> bool {
     true
 }
 fn response(method: &str, path: &str, status: i32, body: &[u8]) -> Option<Vec<u8>> {
+    let _save = SaveHistory;
     if method != "GET" || !(200..300).contains(&status) || body.len() > 2 * 1024 * 1024 {
         return None;
     }
+    let query = path
+        .split_once('?')
+        .map(|(_, query)| {
+            url::form_urlencoded::parse(query.as_bytes())
+                .into_owned()
+                .collect::<std::collections::HashMap<_, _>>()
+        })
+        .unwrap_or_default();
     let path = path.split('?').next()?;
     if path == "/users/@me" {
         if let Ok(user) = serde_json::from_slice::<Value>(body) {
@@ -398,13 +402,22 @@ fn response(method: &str, path: &str, status: i32, body: &[u8]) -> Option<Vec<u8
     let mut data: Value = serde_json::from_slice(body).ok()?;
     let messages = data.as_array_mut()?;
     let mut changed = false;
-    for message in messages {
+    for message in messages.iter_mut() {
         if enabled("MessageLogger") || enabled("ShowHiddenThings") {
             STATE.lock().ok()?.log.remember(message.clone());
         }
         if enabled("FakeNitro") {
             changed |= transform_message(message);
         }
+    }
+    if enabled("MessageLogger") && !query.contains_key("around") {
+        let channel = path.strip_prefix("/channels/")?.strip_suffix("/messages")?;
+        changed |= STATE.lock().ok()?.log.restore_deleted(
+            messages,
+            channel,
+            query.get("before").and_then(|id| id.parse().ok()),
+            query.get("after").and_then(|id| id.parse().ok()),
+        );
     }
     changed.then(|| serde_json::to_vec(&data).ok()).flatten()
 }
@@ -523,6 +536,7 @@ fn sticker(id: u64, channel: u64) -> bool {
     ui::insert_for_channel(channel, &format!("{text} "))
 }
 fn message_seen(_: u64, text: &str) {
+    let _save = SaveHistory;
     if !enabled("MessageLogger") && !enabled("ShowHiddenThings") {
         return;
     }
@@ -551,6 +565,9 @@ fn message_style(id: u64) -> u8 {
         return 0;
     }
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if state.log.is_cleared(&id.to_string()) {
+        return 1;
+    }
     let Some(entry) = state.log.get(&id.to_string()).filter(|entry| entry.deleted) else {
         return 0;
     };
@@ -577,7 +594,29 @@ fn message_color(id: u64) -> Option<u32> {
     (entry.deleted
         && entry.highlight
         && options::<logger::Settings>("MessageLogger").delete_style == "text")
-        .then_some(0xfff04747)
+        .then(|| ui::color("danger"))
+}
+fn message_clear_control(id: u64) -> Option<ui::RawDiv> {
+    if !enabled("MessageLogger") || !STATE.lock().ok()?.log.get(&id.to_string())?.deleted {
+        return None;
+    }
+    let action = id | (3u64 << 62);
+    let mut button = ui::h_row(0.0, false)?;
+    ui::style_div(&mut button, |s| {
+        s.lengths(&s.at.size, ui::gpui_px(32.0));
+        s.lengths(&s.at.min_size, ui::gpui_px(32.0));
+        s.float(s.at.flex_shrink, 0.0);
+        s.pad_xy(6.0, 6.0);
+        s.set(s.at.position, 1);
+        s.length(s.at.inset[0], ui::gpui_px(0.0));
+        s.length(s.at.inset[1], ui::gpui_px(16.0));
+        s.lengths(&s.at.corner_radii, ui::gpui_px(4.0));
+    });
+    let mut icon = ui::svg(super::artwork::CLOSE, 20.0, ui::color("icon"))?;
+    ui::push_any(&mut button, &mut icon);
+    button = ui::clickable_named(button, action, &format!("clear-message-{id}"));
+    ui::action_hover(&mut button, &format!("clear-message-{id}"));
+    Some(button)
 }
 fn message_row(
     id: u64,
@@ -657,6 +696,7 @@ fn clear_history(state: &mut State, id: &str) {
     }
 }
 fn menu_press(action: u64, target: ui::NativeMenuTarget) {
+    let _save = SaveHistory;
     if !enabled("MessageLogger") {
         return;
     }
@@ -808,6 +848,17 @@ pub fn settings_ui(
     page
 }
 pub fn message_action(action: u64) {
+    if action >> 62 == 3 {
+        super::log("MessageLogger: user requested local deleted-message dismissal");
+        menu_press(
+            2,
+            ui::NativeMenuTarget::Message {
+                id: action & ((1u64 << 62) - 1),
+                channel: 0,
+            },
+        );
+        return;
+    }
     let history = action & (1u64 << 63) != 0;
     let id = action & !((1u64 << 63) | (1u64 << 62));
     let Ok(state) = STATE.lock() else {

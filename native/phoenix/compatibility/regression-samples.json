@@ -1,0 +1,54 @@
+{
+    "schemaVersion": 1,
+    "phase": "validated-person-menu-and-command-adapters",
+    "samples": [
+        {
+            "executable": "Discord.exe",
+            "clientVersion": "phoenix-2.0.101321",
+            "exeSha256": "fac6bd3e5632a0a7f4cd810a9b1db23590eda81123a78bdd0446c4794746d1bc",
+            "checkerSha256": "bad163a98e10a8c4486ce2e4634dd009c513a4bdda96a55c7f36e56bb75826a3",
+            "checked": 54,
+            "passed": 54,
+            "failed": 0,
+            "skipped": 0,
+            "criticalFailures": [],
+            "failures": []
+        },
+        {
+            "executable": "DiscordPTB.exe",
+            "clientVersion": "phoenix-2.0.101505",
+            "exeSha256": "01fb16115e51caf62eb4a5f4d3963dc51723d05ec9feb85282e5de4e844cadd5",
+            "checkerSha256": "bad163a98e10a8c4486ce2e4634dd009c513a4bdda96a55c7f36e56bb75826a3",
+            "checked": 54,
+            "passed": 54,
+            "failed": 0,
+            "skipped": 0,
+            "criticalFailures": [],
+            "failures": []
+        },
+        {
+            "executable": "DiscordCanary.exe",
+            "clientVersion": "phoenix-2.0.101590",
+            "exeSha256": "685be83cfb1c3c6a0a78b74a031129e5933ae3e1ead3c70e409773895b397321",
+            "checkerSha256": "bad163a98e10a8c4486ce2e4634dd009c513a4bdda96a55c7f36e56bb75826a3",
+            "checked": 54,
+            "passed": 54,
+            "failed": 0,
+            "skipped": 0,
+            "criticalFailures": [],
+            "failures": []
+        },
+        {
+            "executable": "compat-canary-101587.exe",
+            "clientVersion": "phoenix-2.0.101587",
+            "exeSha256": "0e39dbc4d30b973e32cd9b283e5a8a1d9fe009af238368cbc92569e8bdab57bc",
+            "checkerSha256": "bad163a98e10a8c4486ce2e4634dd009c513a4bdda96a55c7f36e56bb75826a3",
+            "checked": 54,
+            "passed": 54,
+            "failed": 0,
+            "skipped": 0,
+            "criticalFailures": [],
+            "failures": []
+        }
+    ]
+}

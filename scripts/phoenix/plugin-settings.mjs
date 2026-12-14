@@ -82,6 +82,14 @@ for (const [name, path, dependencies] of [
         ...setting,
     }));
 }
+definitions.MessageLogger.push({
+    key: "persistLogs",
+    title: "Retain Logs Between Restarts",
+    type: "boolean",
+    default: true,
+    description:
+        "Keep observed message history in a local file between restarts. Disabling this deletes the file; current in-memory history lasts until Discord fully restarts.",
+});
 const destination = resolve(root, "native/phoenix/host/src/plugin-settings.json");
 const generated = JSON.stringify(definitions, null, 4) + "\n";
 if (process.argv.includes("--check")) {

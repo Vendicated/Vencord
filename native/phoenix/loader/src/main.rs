@@ -8,12 +8,44 @@ use std::{
     ptr::{null, null_mut},
 };
 
+mod compatibility;
+mod recovery;
+
+fn executable_name(config: &serde_json::Value) -> Result<&str, String> {
+    match config["executable"].as_str().unwrap_or("Discord.exe") {
+        name @ ("Discord.exe" | "DiscordPTB.exe" | "DiscordCanary.exe") => Ok(name),
+        _ => Err("Invalid Phoenix executable name".into()),
+    }
+}
+
 fn managed_config() -> Result<serde_json::Value, String> {
     let file = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("launch.json");
-    serde_json::from_slice(&std::fs::read(file).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    if let Some(root) = config["discordRoot"].as_str() {
+        if let Ok(state) =
+            std::fs::read_to_string(PathBuf::from(root).join("install-state/phoenix.toml"))
+        {
+            if let Some(version) = state
+                .lines()
+                .filter_map(|line| line.split_once('='))
+                .find(|(key, _)| key.trim() == "next")
+                .map(|(_, value)| value.trim().trim_matches('"'))
+            {
+                if !version.is_empty()
+                    && version
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+                {
+                    config["version"] = version.into();
+                }
+            }
+        }
+    }
+    Ok(config)
 }
 
 fn bootstrap_log(message: &str) {
@@ -34,7 +66,7 @@ fn bootstrap_log(message: &str) {
     }
 }
 
-fn managed_supported(config: &serde_json::Value) -> Result<bool, String> {
+fn managed_supported(config: &serde_json::Value) -> Result<compatibility::Decision, String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let root = PathBuf::from(
@@ -57,11 +89,14 @@ fn managed_supported(config: &serde_json::Value) -> Result<bool, String> {
     if value(&setting, "distribution").as_deref() != Some("phoenix")
         || value(&state, "next").as_deref() != Some(version)
     {
-        return Ok(false);
+        return Ok(compatibility::Decision::Official);
     }
-    let mut file = match std::fs::File::open(root.join(format!("phoenix-{version}/Discord.exe"))) {
+    let mut file = match std::fs::File::open(
+        root.join(format!("phoenix-{version}"))
+            .join(executable_name(config)?),
+    ) {
         Ok(file) => file,
-        Err(_) => return Ok(false),
+        Err(_) => return Ok(compatibility::Decision::Official),
     };
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
@@ -73,7 +108,17 @@ fn managed_supported(config: &serde_json::Value) -> Result<bool, String> {
         hash.update(&buffer[..size]);
     }
     let actual: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    Ok(config["exeSha256"].as_str() == Some(actual.as_str()))
+    let scanner = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("phoenix_compatibility.exe");
+    if scanner.is_file() || config["files"]["phoenix_compatibility.exe"].is_string() {
+        return compatibility::check(config, &actual);
+    }
+    Ok(if config["exeSha256"].as_str() == Some(actual.as_str()) {
+        compatibility::Decision::Load
+    } else {
+        compatibility::Decision::Official
+    })
 }
 
 fn official_launch(config: &serde_json::Value) -> Result<(), String> {
@@ -82,7 +127,7 @@ fn official_launch(config: &serde_json::Value) -> Result<(), String> {
             .as_str()
             .ok_or("Missing Discord root")?,
     );
-    std::process::Command::new(root.join("Discord.exe"))
+    std::process::Command::new(root.join(executable_name(config)?))
         .args(std::env::args().skip(2))
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -104,7 +149,9 @@ fn target_executable(config: Option<&serde_json::Value>) -> Result<PathBuf, Stri
         {
             return Err("Invalid supported Phoenix version".into());
         }
-        return Ok(PathBuf::from(root).join(format!("phoenix-{version}/Discord.exe")));
+        return Ok(PathBuf::from(root)
+            .join(format!("phoenix-{version}"))
+            .join(executable_name(config)?));
     }
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA missing")?)
@@ -259,10 +306,10 @@ fn launch(path: &std::path::Path, inactive: bool) -> Result<Launch, String> {
             continue;
         }
         let existing = PathBuf::from(String::from_utf16_lossy(&name[..len as usize]));
-        if existing
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("Discord.exe"))
-            && existing.canonicalize().ok().as_deref() == Some(path)
+        if existing.file_name().is_some_and(|name| {
+            name.to_string_lossy()
+                .eq_ignore_ascii_case(&path.file_name().unwrap_or_default().to_string_lossy())
+        }) && existing.canonicalize().ok().as_deref() == Some(path)
         {
             return Err(format!(
                 "Phoenix is already running (PID={pid}). Exit it completely from its system tray, then run this launcher again."
@@ -385,6 +432,37 @@ fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
     value.encode_wide().chain(Some(0)).collect()
 }
 
+fn restart_target_matches(actual: &std::path::Path, expected: &std::path::Path) -> bool {
+    if actual == expected {
+        return true;
+    }
+    let Some(name) = expected.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if !matches!(name, "Discord.exe" | "DiscordPTB.exe" | "DiscordCanary.exe")
+        || actual.file_name() != expected.file_name()
+    {
+        return false;
+    }
+    let (Some(actual_dir), Some(expected_dir)) = (actual.parent(), expected.parent()) else {
+        return false;
+    };
+    let version_dir = |path: &std::path::Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("phoenix-"))
+            .is_some_and(|version| {
+                !version.is_empty()
+                    && version
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            })
+    };
+    actual_dir.parent() == expected_dir.parent()
+        && version_dir(actual_dir)
+        && version_dir(expected_dir)
+}
+
 fn wait_for_restart(pid: u32, expected: &std::path::Path, timeout: u32) -> Result<(), String> {
     let process = unsafe { OpenProcess(0x00101000, 0, pid) };
     if process.is_null() {
@@ -401,12 +479,17 @@ fn wait_for_restart(pid: u32, expected: &std::path::Path, timeout: u32) -> Resul
     let mut path = vec![0u16; 32768];
     let mut len = path.len() as u32;
     if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) } == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        let error = std::io::Error::last_os_error();
+        if unsafe { WaitForSingleObject(process.0, 0) } == 0 {
+            return Ok(());
+        }
+        return Err(error.to_string());
     }
     let actual = PathBuf::from(String::from_utf16_lossy(&path[..len as usize]))
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    if actual != expected.canonicalize().map_err(|e| e.to_string())? {
+    let expected = expected.canonicalize().map_err(|e| e.to_string())?;
+    if !restart_target_matches(&actual, &expected) {
         return Err("Restart process does not match the configured Phoenix executable.".into());
     }
     match unsafe { WaitForSingleObject(process.0, timeout) } {
@@ -509,7 +592,7 @@ fn run() -> Result<(), String> {
     if args.get(1).is_some_and(|arg| arg == "--inspect-installed") {
         let config = managed_config()?;
         println!(
-            "managed Phoenix startup eligible: {}",
+            "managed Phoenix startup decision: {:?}",
             managed_supported(&config)?
         );
         return Ok(());
@@ -518,7 +601,10 @@ fn run() -> Result<(), String> {
     let installed = args.get(1).is_some_and(|arg| arg == "--installed");
     let _launch_lock = if installed {
         Some(ManagedLaunchLock::acquire(
-            "Local\\VencordPhoenixManagedLaunch",
+            &format!(
+                "Local\\VencordPhoenixManagedLaunch-{}",
+                managed_config()?["channel"].as_str().unwrap_or("stable")
+            ),
             30000,
         )?)
     } else {
@@ -533,11 +619,23 @@ fn run() -> Result<(), String> {
             }
         }
         let config = managed_config()?;
-        if !managed_supported(&config)? {
-            bootstrap_log(
-                "native mod inactive for selected distribution/build; using official launcher",
-            );
-            return official_launch(&config);
+        match managed_supported(&config)? {
+            compatibility::Decision::Official => {
+                bootstrap_log("native mod inactive; using official launcher");
+                if args.iter().any(|arg| arg == "--require-native") {
+                    return Err("Phoenix was not selected or its installed executable is missing. Unlock Phoenix did not complete; see bootstrap.log and the channel launcher settings.".into());
+                }
+                return official_launch(&config);
+            }
+            compatibility::Decision::Relaunch => {
+                drop(_launch_lock);
+                std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                    .arg("--installed")
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            compatibility::Decision::Load => {}
         }
         bootstrap_log("supported Phoenix build selected; preparing native settings");
         args = vec![args[0].clone(), "--launch".into()];
@@ -584,7 +682,11 @@ fn run() -> Result<(), String> {
     let mut path = vec![0u16; 32768];
     let mut len = path.len() as u32;
     if unsafe { QueryFullProcessImageNameW(process.0, 0, path.as_mut_ptr(), &mut len) } == 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        let error = std::io::Error::last_os_error();
+        if unsafe { WaitForSingleObject(process.0, 0) } == 0 {
+            return Ok(());
+        }
+        return Err(error.to_string());
     }
     let actual = PathBuf::from(String::from_utf16_lossy(&path[..len as usize]))
         .canonicalize()
@@ -766,15 +868,40 @@ mod managed_tests {
     }
 
     #[test]
+    fn restart_accepts_staged_version_only_within_the_same_channel_root() {
+        let old = PathBuf::from(r"C:\DiscordCanary\phoenix-2.0.101590\DiscordCanary.exe");
+        let next = PathBuf::from(r"C:\DiscordCanary\phoenix-2.0.101591\DiscordCanary.exe");
+        assert!(restart_target_matches(&old, &next));
+        assert!(!restart_target_matches(
+            &PathBuf::from(r"C:\DiscordPTB\phoenix-2.0.101590\DiscordCanary.exe"),
+            &next
+        ));
+        assert!(!restart_target_matches(
+            &PathBuf::from(r"C:\DiscordCanarypp-1.0.0\DiscordCanary.exe"),
+            &next
+        ));
+        assert!(!restart_target_matches(
+            &PathBuf::from(r"C:\DiscordCanary\phoenix-2.0.101590\DiscordPTB.exe"),
+            &next
+        ));
+    }
+
+    #[test]
     fn matching_native_build_is_selected() {
         let (_, config) = fixture("native");
-        assert!(managed_supported(&config).unwrap());
+        assert_eq!(
+            managed_supported(&config).unwrap(),
+            compatibility::Decision::Load
+        );
     }
     #[test]
     fn changed_executable_disables_native_mod() {
         let (root, config) = fixture("changed");
         std::fs::write(root.join("phoenix-2.0.101321/Discord.exe"), b"updated").unwrap();
-        assert!(!managed_supported(&config).unwrap());
+        assert_eq!(
+            managed_supported(&config).unwrap(),
+            compatibility::Decision::Official
+        );
     }
     #[test]
     fn new_version_disables_native_mod() {
@@ -784,7 +911,10 @@ mod managed_tests {
             "next = \"2.0.999999\"\n",
         )
         .unwrap();
-        assert!(!managed_supported(&config).unwrap());
+        assert_eq!(
+            managed_supported(&config).unwrap(),
+            compatibility::Decision::Official
+        );
     }
     #[test]
     fn switch_back_keeps_classic_distribution() {
@@ -794,6 +924,9 @@ mod managed_tests {
             "distribution = \"app\"\n",
         )
         .unwrap();
-        assert!(!managed_supported(&config).unwrap());
+        assert_eq!(
+            managed_supported(&config).unwrap(),
+            compatibility::Decision::Official
+        );
     }
 }

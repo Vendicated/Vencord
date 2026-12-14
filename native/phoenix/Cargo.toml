@@ -1,5 +1,5 @@
 [workspace]
-members = ["host", "loader", "proxy"]
+members = ["host", "loader", "proxy", "compatibility"]
 exclude = ["vendor/sunbird"]
 resolver = "2"
 
