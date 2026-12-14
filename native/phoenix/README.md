@@ -16,7 +16,7 @@ The native client has a different UI and runtime. Existing JavaScript and React 
 | Updates | Native Updater tab and installer repair fetch the configured release; unsupported client builds require compatibility verification |
 | Other platforms | Not implemented in this beta |
 
-A user reported that the installed candidate works on their non-Nitro account. This is a single-account live result, not a complete account, messaging, voice, accessibility or regression test matrix.
+Human testing and structural validation have covered Stable, PTB and Canary. This is not a complete account, messaging, voice, accessibility or plugin regression matrix.
 
 ## Plugin layout
 
@@ -122,10 +122,10 @@ Original core settings, defaults, descriptions, authors and tags are generated f
 | --- | --- | --- |
 | NoTrack | Blocks Discord metrics; filters analytics with the original game/stream badge-event rules; resolves blocked HTTP requests with synthetic success responses. Changes to its original settings require a restart. | The supported executable's main-client Sentry SDK transport starts with its own shutdown flag set. This does not claim to disable separate OS crash reporters. |
 | Settings | Existing native settings pages, plugin controls and native version/debug information. | Classic sidebar-placement and Electron copy-information options are displayed disabled; their browser/Electron targets do not exist in this bridge. |
-| SupportHelper | Native `/vencord-debug` and `/vencord-plugins` commands, using original contributor/support-channel visibility rules. Diagnostics identify this unofficial fork. | Classic support-message automation and React support modals are not ported. Commands send information only when the user invokes them. |
+| SupportHelper | Native `/vencord-debug` and `/vencord-plugins` commands, using original contributor/support-channel visibility rules. Diagnostics identify the running build; fork builds include an unofficial-support notice. | Classic support-message automation and React support modals are not ported. Commands send information only when the user invokes them. |
 | CrashHandler | Optional, enabled by default as in Vencord; catches native host/plugin render panics, defers recovery, refreshes renderers and prevents rapid recovery loops. | Cannot recover process aborts or access violations. The original navigate-home option is unavailable and disabled. |
 
-ConcatenatedComponentExtractor operates on Webpack and FixDiscordCss rewrites browser CSS rules. Neither has an applicable native target, so they are not represented as functioning Phoenix plugins. Native command/Sentry locators were checked against the supported executable offline; live command, avatar and recovery behavior still needs user testing.
+ConcatenatedComponentExtractor operates on Webpack and FixDiscordCss rewrites browser CSS rules. Their original browser implementations are not used by the native engine; native equivalents have not been implemented and are not presented as working Phoenix plugins. Native command/Sentry locators were checked against the supported executable offline; live command, avatar and recovery behavior still needs user testing.
 
 ### Recovery update
 
@@ -220,3 +220,11 @@ A managed restart accepts a previous `phoenix-<version>` executable only within 
 MessageLogger's text mode uses the native foreground option and header text-color setter. Embedded MessageLogger does not patch the row-background color table. The virtual-call adapter validates its call site, option copy and argument layout, and preserves all nine original arguments. Deleted-message dismissal removes the local retained copy through the same clear-history path as its context menu; it does not send a server deletion request.
 
 Deleted-message body and author colors are additionally applied at the native glyph painter, under a named message subtree, so deferred native rendering cannot escape the style scope. The hover painter changes only the matching native message-hover fill to the original translucent red treatment. A clear control is available before visiting Settings; local dismissal immediately hides the retained row and does not serialize session dismissal markers or carry them across accounts.
+
+## Maintenance and issue reporting
+
+I (Blupillcosby) plan to continue maintaining the existing Phoenix functionality with approximately one or two maintenance passes per week, merging upstream changes and working to keep Stable, PTB and Canary supported. Regular Canary updates will be used to catch compatibility changes early. This is an intended maintenance cadence, not a guarantee of an immediate fix for every Discord release.
+
+The goal is continued support for all three channels within the documented feature scope. Minor visual details and expanded features are not all at classic Vencord parity: reproducing Discord's browser DOM, CSS layout and interaction behavior in the native engine would require substantially more time. A compatibility update may validate the native hooks and core workflows without retesting every minor feature of every ported plugin. Structural checks passing must not be read as a complete feature regression test.
+
+Please report Phoenix issues first to [the maintainer's repository](https://github.com/Swagi-REDACTED/Vencord-Phoenix/issues), including the Discord channel, client/build revision and relevant non-sensitive diagnostics. This is the preferred route to reduce the upstream Vencord maintainers' workload. Report upstream too if those maintainers explicitly welcome Phoenix reports or direct you there. I will attempt to investigate unresolved Phoenix errors reported in either repository. Additional ports and broader parity can be community driven.
