@@ -17,12 +17,12 @@ export function withPhoenixSelection(text: string) {
         throw new Error("Unsupported Discord launcher settings format");
     const newline = text.includes("\r\n") ? "\r\n" : "\n";
     const lines = text.split(/\r?\n/);
-    const table = lines.findIndex((line) => /^\s*\[/.test(line));
+    const table = lines.findIndex(line => /^\s*\[/.test(line));
     const rootEnd = table < 0 ? lines.length : table;
     const entries = lines
         .slice(0, rootEnd)
         .map((line, index) => (/^\s*distribution\s*=/.test(line) ? index : -1))
-        .filter((index) => index >= 0);
+        .filter(index => index >= 0);
     if (entries.length > 1) throw new Error("Duplicate Discord launcher distribution");
     if (entries.length) {
         const index = entries[0];
@@ -38,7 +38,7 @@ export function withPhoenixSelection(text: string) {
 
 export async function ensurePhoenixSelection(file: string) {
     for (let attempt = 0; attempt < 2; attempt++) {
-        const stat = await lstat(file).catch((error) => {
+        const stat = await lstat(file).catch(error => {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
             throw error;
         });
@@ -56,7 +56,7 @@ export async function ensurePhoenixSelection(file: string) {
             } finally {
                 await output.close();
             }
-            const current = await readFile(file, "utf8").catch((error) => {
+            const current = await readFile(file, "utf8").catch(error => {
                 if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
                 throw error;
             });

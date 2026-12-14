@@ -13,14 +13,14 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
-    PhoenixSetupBridge,
-    runPhoenixSetup,
-} from "@plugins/phoenixSwitcher.discordDesktop/setupController";
-import {
     ensurePhoenixSelection,
     withPhoenixSelection,
 } from "@plugins/phoenixSwitcher.discordDesktop/launcherSelection";
 import { patches } from "@plugins/phoenixSwitcher.discordDesktop/patches";
+import {
+    PhoenixSetupBridge,
+    runPhoenixSetup,
+} from "@plugins/phoenixSwitcher.discordDesktop/setupController";
 import { createSetupStore } from "@plugins/phoenixSwitcher.discordDesktop/setupStore";
 
 const token = "0123456789abcdef0123456789abcdef";
@@ -40,7 +40,7 @@ function controllerFixture() {
         flushStorageData: async () => {
             calls.push("flush");
         },
-        selectLauncherDistribution: async (target) => {
+        selectLauncherDistribution: async target => {
             calls.push(`select:${target}`);
         },
     };
@@ -136,7 +136,7 @@ test("a storage failure keeps the launcher selection unchanged", async () => {
     assert(!fixture.calls.includes("select:phoenix"));
 });
 
-test("ordinary plugin startup with no request creates no setup files", async (t) => {
+test("ordinary plugin startup with no request creates no setup files", async t => {
     const directory = await mkdtemp(join(tmpdir(), "vencord-setup-idle-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const store = createSetupStore(join(directory, "absent"), directory);
@@ -144,7 +144,7 @@ test("ordinary plugin startup with no request creates no setup files", async (t)
     await assert.rejects(readFile(join(directory, "absent/status.json")), { code: "ENOENT" });
 });
 
-test("a valid request can be claimed by only one renderer and reports its own nonce", async (t) => {
+test("a valid request can be claimed by only one renderer and reports its own nonce", async t => {
     const directory = await mkdtemp(join(tmpdir(), "vencord-setup-claim-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     await writeFile(
@@ -174,7 +174,7 @@ test("a valid request can be claimed by only one renderer and reports its own no
     await assert.rejects(store.report(token, "ready", "late"), /inactive/);
 });
 
-test("expired, wrong-root and malformed requests are left unclaimed", async (t) => {
+test("expired, wrong-root and malformed requests are left unclaimed", async t => {
     const directory = await mkdtemp(join(tmpdir(), "vencord-setup-invalid-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const valid = {
@@ -197,7 +197,7 @@ test("expired, wrong-root and malformed requests are left unclaimed", async (t) 
     }
 });
 
-test("an installer process exiting invalidates its claimed setup request", async (t) => {
+test("an installer process exiting invalidates its claimed setup request", async t => {
     const directory = await mkdtemp(join(tmpdir(), "vencord-setup-owner-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const owner = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
@@ -257,7 +257,7 @@ test("launcher redundancy verifies without rewriting and repairs only the root d
 });
 
 test("manual redundancy patch leaves Switch Back and automatic app selection alone", () => {
-    const patch = patches.find((patch) => patch.find === 'beginDistributionSwitch("phoenix")')!;
+    const patch = patches.find(patch => patch.find === 'beginDistributionSwitch("phoenix")')!;
     const replacement = patch.replacement as { match: RegExp; replace: string };
     const regex = new RegExp(replacement.match.source.replaceAll("\\i", "[A-Za-z_$][\\w$]*"));
     assert.equal(

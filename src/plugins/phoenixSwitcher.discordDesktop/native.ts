@@ -10,8 +10,8 @@ import { basename, dirname, join } from "node:path";
 import { DATA_DIR } from "@main/utils/constants";
 import type { IpcMainInvokeEvent } from "electron";
 
-import { createSetupStore } from "./setupStore";
 import { ensurePhoenixSelection } from "./launcherSelection";
+import { createSetupStore } from "./setupStore";
 
 const setup = createSetupStore(join(DATA_DIR, "phoenix/setup"), dirname(dirname(process.execPath)));
 

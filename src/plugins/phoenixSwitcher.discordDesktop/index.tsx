@@ -35,7 +35,7 @@ async function runPendingSetup(signal: AbortSignal) {
                 app.updatePhoenix,
                 app.selectLauncherDistribution,
                 processUtils.flushStorageData,
-            ].some((method) => typeof method !== "function")
+            ].some(method => typeof method !== "function")
         ) {
             throw new Error(
                 "Discord does not expose the Phoenix setup APIs. Update Discord and retry.",
@@ -47,7 +47,7 @@ async function runPendingSetup(signal: AbortSignal) {
                 isPhoenixInstalled: () => app.isPhoenixInstalled(),
                 updatePhoenix: () => app.updatePhoenix(),
                 flushStorageData: () => processUtils.flushStorageData(),
-                selectLauncherDistribution: async (distribution) => {
+                selectLauncherDistribution: async distribution => {
                     const result = await app.selectLauncherDistribution(distribution);
                     if (result !== "selected" && result !== "unchanged")
                         throw new Error(`Discord could not select Phoenix: ${String(result)}`);
@@ -58,7 +58,7 @@ async function runPendingSetup(signal: AbortSignal) {
             {
                 active: async () => !signal.aborted && (await Native.isSetupActive(request.token)),
                 report: (stage, message) => Native.reportSetup(request.token, stage, message),
-                wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
             },
         );
     } catch (error) {
@@ -78,7 +78,7 @@ export default definePlugin({
     startAt: StartAt.DOMContentLoaded,
     start() {
         setupAbort = new AbortController();
-        void runPendingSetup(setupAbort.signal).catch((error) =>
+        void runPendingSetup(setupAbort.signal).catch(error =>
             logger.error("Automatic Phoenix setup failed", error),
         );
     },
