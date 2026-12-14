@@ -463,11 +463,89 @@ index c67652d..fed892b 100644
  #[cfg(all(windows, target_arch = "x86_64"))]
  mod win64;
  
+diff --git a/crates/runtime-desktop/src/elements/path.rs b/crates/runtime-desktop/src/elements/path.rs
+index fe76522..02cabb9 100644
+--- a/crates/runtime-desktop/src/elements/path.rs
++++ b/crates/runtime-desktop/src/elements/path.rs
+@@ -100,12 +100,14 @@ impl<'a> Stack<'a> {
+       // SAFETY: 24 bytes of the entry, checked above.
+       let (ptr, len) = unsafe { SharedString::text_at(entry[at..].as_ptr()) }?;
+       let fits = match entry[at] {
+-         SharedString::STATIC => self.names.in_image(ptr, len),
++         SharedString::STATIC => self.names.in_image(ptr, len)
++            || crate::gpui::owns_interned_str(ptr, len),
+          _ => true,
+       };
+       // SAFETY: the `SharedString`'s own bytes while its entry is on the
+       // stack, the window's ID stack holding the ID that owns them: a static
+-      // name's inside Discord's image, checked above, an `Arc`'s after the
++      // name's inside Discord's image or an exact process-lifetime allocation
++      // in our intern registry, checked above, an `Arc`'s after the
+       // counts its non-null, aligned pointer leads to, an inline one's in the
+       // entry. A pointer a build moved is the risk `ElementLayout::names`
+       // guards against.
+@@ -218,6 +220,20 @@ pub mod tests {
+       bytes
+    }
+ 
++   #[test]
++   fn mod_owned_static_ids_are_read_without_trusting_other_pointers() {
++      let owned = crate::gpui::intern_str("vencord-logger-deleted-text-123456789");
++      let bytes = stack(&[Some(owned), Some("not-owned-by-the-mod")]);
++      let names = Names { segments: &[], ..NAMES };
++      let stack = Stack { bytes: &bytes, entry: ENTRY, names: &names };
++      assert_eq!(stack.name(0), Some(owned.as_bytes()));
++      assert_eq!(stack.name(1), None);
++      let mut forged = bytes.clone();
++      forged[24..32].copy_from_slice(&(owned.len() + 1).to_ne_bytes());
++      let stack = Stack { bytes: &forged, entry: ENTRY, names: &names };
++      assert_eq!(stack.name(0), None, "ownership requires the exact allocation and length");
++   }
++
+    #[test]
+    fn a_path_has_the_names_and_a_level_for_each_unnamed_container() {
+       let bytes = stack(&[Some("app"), Some("mana::Avatar"), Some("face"), None]);
 diff --git a/crates/runtime-desktop/src/gpui.rs b/crates/runtime-desktop/src/gpui.rs
-index 30030e1..c9c8e5b 100644
+index 30030e1..f6dbdf2 100644
 --- a/crates/runtime-desktop/src/gpui.rs
 +++ b/crates/runtime-desktop/src/gpui.rs
-@@ -509,30 +509,39 @@ pub enum Tab {
+@@ -136,8 +136,18 @@ impl SharedString {
+ 
+ /// Process-lifetime strings for element IDs and badge URLs, which Discord
+ /// borrows as `&'static str`. Only bounded sets of strings belong here.
+-static INTERNED: LazyLock<Mutex<HashSet<&'static str>>> =
+-   LazyLock::new(|| Mutex::new(HashSet::new()));
++#[derive(Default)]
++struct Interned {
++   text: HashSet<&'static str>,
++   allocations: HashSet<(usize, usize)>,
++}
++static INTERNED: LazyLock<Mutex<Interned>> =
++   LazyLock::new(|| Mutex::new(Interned::default()));
++
++pub(crate) fn owns_interned_str(ptr: *const u8, len: usize) -> bool {
++   INTERNED.lock().unwrap_or_else(PoisonError::into_inner)
++      .allocations.contains(&(ptr.addr(), len))
++}
+ 
+ pub fn intern_str(s: &str) -> &'static str {
+    intern(s)
+@@ -145,11 +155,12 @@ pub fn intern_str(s: &str) -> &'static str {
+ 
+ fn intern(s: &str) -> &'static str {
+    let mut set = INTERNED.lock().unwrap_or_else(PoisonError::into_inner);
+-   if let Some(&existing) = set.get(s) {
++   if let Some(&existing) = set.text.get(s) {
+       return existing;
+    }
+    let leaked: &'static str = Box::leak(s.to_owned().into_boxed_str());
+-   set.insert(leaked);
++   set.text.insert(leaked);
++   set.allocations.insert((leaked.as_ptr().addr(), leaked.len()));
+    leaked
+ }
+ 
+@@ -509,30 +520,39 @@ pub enum Tab {
     Catalog,
     General,
     Updater,
@@ -511,7 +589,7 @@ index 30030e1..c9c8e5b 100644
     }
  
     /// The tab, or General in place of one that is hidden.
-@@ -547,6 +556,8 @@ impl Tab {
+@@ -547,6 +567,8 @@ impl Tab {
           Self::Themes => "sunbird-themes",
           Self::Catalog => "sunbird-catalog",
           Self::Updater => "sunbird-updater",
@@ -520,7 +598,7 @@ index 30030e1..c9c8e5b 100644
        }
     }
  }
-@@ -2514,6 +2525,9 @@ pub fn image_any(source: &str, width: f32, height: f32, radius: f32) -> Option<R
+@@ -2514,6 +2536,9 @@ pub fn image_any(source: &str, width: f32, height: f32, radius: f32) -> Option<R
  
  /// [`image_any`] taking encoded [`gpui_px`] or [`gpui_rems`] lengths.
  fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<RawAnyElement> {
@@ -530,7 +608,7 @@ index 30030e1..c9c8e5b 100644
     let sym = SYMBOLS.get()?;
     let img = IMG.get()?;
     let mut built = RawImg::zeroed();
-@@ -2545,6 +2559,11 @@ fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<Raw
+@@ -2545,6 +2570,11 @@ fn image_sized(source: &str, width: u64, height: u64, radius: u64) -> Option<Raw
           ptr: style,
           at:  &sym.layout.style,
        };
@@ -542,7 +620,7 @@ index 30030e1..c9c8e5b 100644
        s.length(s.at.size[0], width);
        s.length(s.at.size[1], height);
        s.lengths(&s.at.corner_radii, radius);
-@@ -2850,6 +2869,9 @@ pub fn render_sunbird_page(
+@@ -2850,6 +2880,9 @@ pub fn render_sunbird_page(
     window: *mut c_void,
     app: *mut c_void,
  ) -> bool {
@@ -552,7 +630,7 @@ index 30030e1..c9c8e5b 100644
     let Some(sym) = SYMBOLS.get() else {
        return false;
     };
-@@ -2971,3 +2993,14 @@ mod tests {
+@@ -2971,3 +3004,14 @@ mod tests {
        assert!(!matches_query("message-logger", desc, "typing"));
     }
  }

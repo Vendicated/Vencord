@@ -152,28 +152,57 @@ fn clear_notice() {
     }
 }
 
+fn wait_for_notification(
+    mut ready: impl FnMut() -> bool,
+    mut current: impl FnMut() -> bool,
+    mut pause: impl FnMut(),
+) -> bool {
+    loop {
+        if !current() {
+            return false;
+        }
+        if ready() {
+            return true;
+        }
+        pause();
+    }
+}
+
+fn notice_is_current(data: &Value) -> bool {
+    !NOTIFIED.load(Ordering::Acquire)
+        && super::settings::flag("updates", "notify")
+        && STATE.lock().ok().is_some_and(|state| {
+            matches!(&*state,
+            State::Ready(current) if notice_for(current).is_some()
+                && current["latestVersion"] == data["latestVersion"])
+        })
+}
+
 fn notify_when_ready(data: Value) {
     let Some(notice) = notice_for(&data) else {
         return;
     };
-    if NOTIFIED.load(Ordering::Acquire) || !super::settings::flag("updates", "notify") {
+    let started = Instant::now();
+    let mut deferred = false;
+    if !wait_for_notification(
+        ui::notifications_ready,
+        || notice_is_current(&data),
+        || {
+            if !deferred && started.elapsed() >= Duration::from_secs(30) {
+                deferred = true;
+                super::log("Updater: update card pending until the native window is ready");
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        },
+    ) {
         return;
     }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ui::notifications_ready() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    if !ui::notifications_ready() {
-        super::log(
-            "Updater: in-app notification unavailable; update remains available in Settings",
-        );
-        return;
+    if deferred {
+        super::log("Updater: native window ready; resuming the pending update card");
     }
     // Match classic Vencord's startup delay so the card appears after the client settles.
     std::thread::sleep(Duration::from_secs(10));
-    let current = STATE.lock().ok().is_some_and(|state| matches!(&*state, State::Ready(current) if notice_for(current).is_some() && current["latestVersion"] == data["latestVersion"]));
-    if !super::settings::flag("updates", "notify")
-        || !current
+    if !notice_is_current(&data)
         || NOTIFIED
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
@@ -273,6 +302,30 @@ fn query_with_deadline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_waits_for_late_window_readiness_and_cancels_stale_work() {
+        let polls = std::cell::Cell::new(0);
+        assert!(
+            wait_for_notification(
+                || polls.get() >= 200,
+                || true,
+                || polls.set(polls.get() + 1),
+            ),
+            "a background client becoming ready after 50 seconds must still get its card"
+        );
+        polls.set(0);
+        assert!(!wait_for_notification(
+            || false,
+            || polls.get() < 8,
+            || polls.set(polls.get() + 1),
+        ));
+        assert_eq!(
+            polls.get(),
+            8,
+            "obsolete or disabled notices must stop waiting"
+        );
+    }
 
     #[test]
     fn available_compatibility_repairs_remain_actionable() {
