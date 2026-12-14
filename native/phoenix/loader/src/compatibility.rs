@@ -52,14 +52,59 @@ fn seed_runtime_locators(home: &std::path::Path, report: &Value) -> Result<usize
     let existing = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    if existing.as_ref().is_some_and(|saved| saved["key"] == key) {
-        return Ok(0);
+    let mut merged = seed.clone();
+    let mut count = results.len();
+    if let Some(mut saved) = existing.filter(|saved| saved["key"] == key) {
+        let saved_base = saved["base"].as_u64().ok_or("Invalid saved locator base")?;
+        let from = seed["base"].as_u64().unwrap();
+        let end = seed["end"].as_u64().unwrap();
+        let saved_results = saved["results"]
+            .as_object_mut()
+            .ok_or("Invalid saved locator results")?;
+        count = 0;
+        for (name, value) in results {
+            if saved_results.contains_key(name) {
+                continue;
+            }
+            let mut value = value.clone();
+            rebase_seed(&mut value, from..end, saved_base.wrapping_sub(from));
+            saved_results.insert(name.clone(), value);
+            count += 1;
+        }
+        if count == 0 {
+            return Ok(0);
+        }
+        merged = saved;
     }
     let tmp = path.with_extension("seed.tmp");
-    std::fs::write(&tmp, serde_json::to_vec(seed).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        &tmp,
+        serde_json::to_vec(&merged).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    Ok(results.len())
+    Ok(count)
+}
+
+fn rebase_seed(value: &mut Value, range: std::ops::Range<u64>, moved: u64) {
+    match value {
+        Value::Number(number) => {
+            if let Some(address) = number.as_u64().filter(|address| range.contains(address)) {
+                *value = json!(address.wrapping_add(moved));
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                rebase_seed(value, range.clone(), moved);
+            }
+        }
+        Value::Object(values) => {
+            for value in values.values_mut() {
+                rebase_seed(value, range.clone(), moved);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn keys(report: &Value) -> BTreeSet<String> {
@@ -408,6 +453,29 @@ mod tests {
             serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap(),
             warm
         );
+        warm["base"] = json!(12288);
+        warm["end"] = json!(16384);
+        warm["results"]["http::http_transport"]["Ok"]["send_fn"] = json!(13192);
+        std::fs::write(&file, serde_json::to_vec(&warm).unwrap()).unwrap();
+        let mut expanded = report.clone();
+        expanded["runtimeLocators"]["results"]["gateway::registry_entries"] =
+            json!({"Ok":[{"name":"READY","handler":5500,"slots":[6000,7000]}]});
+        assert_eq!(seed_runtime_locators(&home, &expanded).unwrap(), 1);
+        let merged: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(merged["results"]["extra"], warm["results"]["extra"]);
+        assert_eq!(
+            merged["results"]["http::http_transport"],
+            warm["results"]["http::http_transport"]
+        );
+        assert_eq!(
+            merged["results"]["gateway::registry_entries"]["Ok"][0]["handler"],
+            13692
+        );
+        assert_eq!(
+            merged["results"]["gateway::registry_entries"]["Ok"][0]["slots"],
+            json!([14192, 15192])
+        );
+        assert_eq!(seed_runtime_locators(&home, &expanded).unwrap(), 0);
         let mut invalid = report.clone();
         invalid["runtimeLocators"]["results"]["bad"] = json!({"Err":"failed"});
         assert!(seed_runtime_locators(&home, &invalid).is_err());
