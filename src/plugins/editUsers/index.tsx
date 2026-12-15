@@ -87,6 +87,7 @@ function useDecorationUrl(userId: string | undefined, size: number, canAnimate =
 interface EditableProfile extends DisplayProfile {
     profileFrame?: CosmeticOverride;
     getPreviewPronouns(pending?: string | null): string | undefined;
+    getPreviewBio(pending?: string | null): string | undefined;
 }
 
 const profileCache = new WeakMap<DisplayProfile, {
@@ -97,7 +98,7 @@ const profileCache = new WeakMap<DisplayProfile, {
 export default definePlugin({
     name: "EditUsers",
     description: "Customize how users appear in your Discord client.",
-    authors: [Devs.Ven],
+    authors: [Devs.Ven, Devs.project],
     tags: ["Appearance", "Customisation"],
 
     settings,
@@ -271,9 +272,9 @@ export default definePlugin({
     applyProfile(original: EditableProfile) {
         try {
             const override = getUserOverride(original.userId);
-            const { pronouns, profileEffect, profileFrame, bannerColor, bannerUrl, flags } = override;
+            const { pronouns, bio, profileEffect, profileFrame, bannerColor, bannerUrl, flags } = override;
             const disableGuildBanner = hasFlag(flags, OverrideFlags.DisableServerBanners);
-            if (!(pronouns || profileEffect || profileFrame || bannerColor || bannerUrl || disableGuildBanner)) {
+            if (!(pronouns || bio || profileEffect || profileFrame || bannerColor || bannerUrl || disableGuildBanner)) {
                 return original;
             }
 
@@ -293,6 +294,17 @@ export default definePlugin({
                         return pending === undefined ? pronouns : original.getPreviewPronouns(pending);
                     } catch (error) {
                         logger.error("Could not get preview pronouns", error);
+                        return pending ?? undefined;
+                    }
+                };
+            }
+            if (bio) {
+                profile.bio = bio;
+                profile.getPreviewBio = pending => {
+                    try {
+                        return pending === undefined ? bio : original.getPreviewBio(pending);
+                    } catch (error) {
+                        logger.error("Could not get preview bio", error);
                         return pending ?? undefined;
                     }
                 };
