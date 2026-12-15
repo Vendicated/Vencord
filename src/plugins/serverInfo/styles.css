@@ -36,7 +36,7 @@
 
 .vc-gp-tab-bar {
     border-bottom: 1px solid var(--border-subtle);
-    margin: 20px 12px 0;
+    margin-inline: 12px;
     display: flex;
     gap: 40px;
     align-items: stretch;
@@ -84,11 +84,13 @@
     cursor: pointer;
 }
 
-.vc-gp-scroller {
-    max-height: 500px;
+.vc-gp-tab-content .vc-gp-user-row {
+    min-height: 48px;
+    margin: 1px 0;
+    padding: 4px 8px;
+    align-items: center;
 }
 
-.vc-gp-scroller .vc-gp-user-row {
-    margin: 1px 0;
-    padding: 4px;
+.vc-gp-user-info {
+    align-items: center;
 }
