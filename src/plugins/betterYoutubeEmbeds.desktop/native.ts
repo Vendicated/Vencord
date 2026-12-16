@@ -6,7 +6,7 @@
 
 import { CspPolicies } from "@main/csp";
 import { RendererSettings } from "@main/settings";
-import { DATA_DIR } from "@main/utils/constants";
+import { EXTENSION_CACHE_DIR } from "@main/utils/constants";
 import { loadExtension } from "@main/utils/extensions";
 import { app, type WebFrameMain, webFrameMain } from "electron";
 import playerFilter from "file://playerFilter.js?minify";
@@ -38,7 +38,7 @@ function runScript(frame: WebFrameMain, script: string) {
 // The player captures fetch and JSON.parse before dom-ready, so the filter must run at document start.
 // Only an extension content script can do that in cross-origin iframes without node integration or a debugger.
 async function loadAdblockExtension() {
-    const extensionDir = join(DATA_DIR, "BetterYouTubeEmbedsExtension");
+    const extensionDir = join(EXTENSION_CACHE_DIR, "BetterYouTubeEmbeds");
     const manifest = {
         manifest_version: 3,
         name: "Vencord BetterYouTubeEmbeds",

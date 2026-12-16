@@ -22,12 +22,10 @@ import { constants as fsConstants } from "fs";
 import { access, mkdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 
-import { DATA_DIR } from "./constants";
+import { EXTENSION_CACHE_DIR } from "./constants";
 import { crxToZip } from "./crxToZip";
 import { ensureSafePath } from "./ensureSafePath";
 import { fetchBuffer } from "./http";
-
-const extensionCacheDir = join(DATA_DIR, "ExtensionCache");
 
 async function extract(data: Buffer, outDir: string) {
     await mkdir(outDir, { recursive: true });
@@ -74,7 +72,7 @@ async function extract(data: Buffer, outDir: string) {
 }
 
 export async function installExt(id: string) {
-    const extDir = join(extensionCacheDir, id);
+    const extDir = join(EXTENSION_CACHE_DIR, id);
 
     try {
         await access(extDir, fsConstants.F_OK);
