@@ -10,7 +10,7 @@ import { DECORATION_FETCH_COOLDOWN, SKU_ID } from "@plugins/decor/lib/constants"
 import { debounce } from "@shared/debounce";
 import { proxyLazy } from "@utils/lazy";
 import { User } from "@vencord/discord-types";
-import { useEffect, useState, zustandCreate } from "@webpack/common";
+import { useEffect, zustandCreate } from "@webpack/common";
 
 interface UserDecorationData {
     asset: string | null;
@@ -95,35 +95,20 @@ export const useUsersDecorationsStore = proxyLazy(() => zustandCreate((set: any,
 
 export function useUserDecorAvatarDecoration(user?: User): AvatarDecoration | null | undefined {
     try {
-        const [decorAvatarDecoration, setDecorAvatarDecoration] = useState<string | null>(user ? useUsersDecorationsStore.getState().getAsset(user.id) ?? null : null);
+        const userId = user?.id;
+        const asset: string | null | undefined = useUsersDecorationsStore(
+            (state: UsersDecorationsState) => userId ? state.getAsset(userId) : null
+        );
 
         useEffect(() => {
-            const destructor = (() => {
-                try {
-                    return useUsersDecorationsStore.subscribe(
-                        state => {
-                            if (!user) return;
-                            const newDecorAvatarDecoration = state.getAsset(user.id);
-                            if (!newDecorAvatarDecoration) return;
-                            if (decorAvatarDecoration !== newDecorAvatarDecoration) setDecorAvatarDecoration(newDecorAvatarDecoration);
-                        }
-                    );
-                } catch {
-                    return () => { };
-                }
-            })();
+            if (!userId) {
+                return;
+            }
 
-            try {
-                if (user) {
-                    const { fetch: fetchUserDecorAvatarDecoration } = useUsersDecorationsStore.getState();
-                    fetchUserDecorAvatarDecoration(user.id);
-                }
-            } catch { }
+            useUsersDecorationsStore.getState().fetch(userId);
+        }, [userId]);
 
-            return destructor;
-        }, []);
-
-        return decorAvatarDecoration ? { asset: decorAvatarDecoration, skuId: SKU_ID } : null;
+        return asset ? { asset, skuId: SKU_ID } : null;
     } catch (e) {
         console.error(e);
     }
