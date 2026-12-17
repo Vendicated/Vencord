@@ -24,11 +24,11 @@ import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { openUserProfile } from "@utils/discord";
 import { isNonNullish } from "@utils/guards";
-import { Logger } from "@utils/Logger";
+import { areArraysTheSame } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { Channel, User } from "@vencord/discord-types";
 import { AuthenticationStore, Avatar, GuildMemberStore, React, RelationshipStore, TypingStore, UsernameUtils, UserStore, useStateFromStores } from "@webpack/common";
-import { PropsWithChildren } from "react";
+import type { ReactNode } from "react";
 
 import managedStyle from "./style.css?managed";
 
@@ -51,7 +51,34 @@ const settings = definePluginSettings({
     }
 });
 
-export const buildSeveralUsers = ErrorBoundary.wrap(function buildSeveralUsers({ users, count, guildId }: { users: User[], count: number; guildId: string; }) {
+function useTypingUsers(channel: Channel | undefined): User[] {
+    const typingUserIds = useStateFromStores(
+        [TypingStore, AuthenticationStore, RelationshipStore],
+        () => {
+            if (channel == null) {
+                return [];
+            }
+
+            const myId = AuthenticationStore.getId();
+            return Object.keys(TypingStore.getTypingUsers(channel.id))
+                .filter(id => id && id !== myId && !RelationshipStore.isBlockedOrIgnored(id));
+        },
+        [channel?.id],
+        areArraysTheSame
+    );
+
+    return typingUserIds
+        .map(id => UserStore.getUser(id))
+        .filter(isNonNullish);
+}
+
+interface SeveralUsersProps {
+    users: User[];
+    count: number;
+    guildId: string | undefined;
+}
+
+export const buildSeveralUsers = ErrorBoundary.wrap(function ({ users, count, guildId }: SeveralUsersProps) {
     return (
         <>
             {users.slice(0, count).map(user => (
@@ -67,20 +94,26 @@ export const buildSeveralUsers = ErrorBoundary.wrap(function buildSeveralUsers({
 
 interface TypingUserProps {
     user: User;
-    guildId: string;
+    guildId: string | undefined;
+}
+
+function getDisplayName(user: User, guildId: string | undefined) {
+    const nickname = guildId
+        ? GuildMemberStore.getNick(guildId, user.id)
+        : RelationshipStore.getNickname(user.id);
+
+    return nickname || UsernameUtils.getName(user);
 }
 
 const TypingUser = ErrorBoundary.wrap(function TypingUser({ user, guildId }: TypingUserProps) {
     const avatarUrl = useUserAvatarURL(user, guildId, 128);
-    const roleColor = GuildMemberStore.getMember(guildId, user.id)?.colorString;
+    const roleColor = guildId ? GuildMemberStore.getMember(guildId, user.id)?.colorString : undefined;
 
     return (
         <strong
             className={cl("user")}
             role="button"
-            onClick={() => {
-                openUserProfile(user.id);
-            }}
+            onClick={() => openUserProfile(user.id)}
             style={{
                 color: settings.store.showRoleColors ? getNameColor(user.id, roleColor) ?? roleColor : undefined,
             }}
@@ -91,12 +124,47 @@ const TypingUser = ErrorBoundary.wrap(function TypingUser({ user, guildId }: Typ
                     size="SIZE_16"
                     src={avatarUrl} />
             )}
-            {GuildMemberStore.getNick(guildId!, user.id)
-                || (!guildId && RelationshipStore.getNickname(user.id))
-                || UsernameUtils.getName(user)
-            }
+            {getDisplayName(user, guildId)}
         </strong>
     );
+}, { noop: true });
+
+interface TypingUsersProps {
+    channel?: Channel;
+    typingUsers?: string[];
+    children: ReactNode;
+}
+
+function isUserName(child: ReactNode) {
+    if (React.isValidElement(child)) {
+        return child.type === "strong";
+    }
+
+    return child != null && typeof child !== "string";
+}
+
+const TypingUsers = ErrorBoundary.wrap(function TypingUsers({ channel, typingUsers, children }: TypingUsersProps) {
+    const users = useTypingUsers(channel);
+    const guildId = channel?.guild_id;
+
+    if (settings.store.alternativeFormatting && (typingUsers?.length ?? 0) > 3 && users.length > 3) {
+        return buildSeveralUsers({ users, count: users.length - 2, guildId });
+    }
+
+    if (!Array.isArray(children) || children.filter(isUserName).length > users.length) {
+        return children;
+    }
+
+    let userIndex = 0;
+
+    return children.map(child => {
+        if (!isUserName(child)) {
+            return child;
+        }
+
+        const user = users[userIndex++];
+        return <TypingUser key={user.id} guildId={guildId} user={user} />;
+    });
 }, { noop: true });
 
 export default definePlugin({
@@ -111,73 +179,12 @@ export default definePlugin({
     patches: [
         {
             find: "#{intl::SEVERAL_USERS_TYPING_STRONG}",
-            group: true,
-            replacement: [
-                {
-                    // Style the indicator and add function call to modify the children before rendering
-                    match: /"aria-hidden":!0,children:(?=(\i))(?<=\1=.{0,100}?#{intl::MULTIPLE_USERS_TYPING_STRONG}.+?)/,
-                    replace: "$& $self.renderTypingUsers({ users: arguments[0]?.typingUserObjects, guildId: arguments[0]?.channel?.guild_id, children: $1 }),_children:"
-                },
-                {
-                    match: /(?<=function \i\(\i\)\{)(?=[^}]+?\{channel:\i,isThreadCreation:\i=!1,\.\.\.\i\})/,
-                    replace: "let typingUserObjects = $self.useTypingUsers(arguments[0]?.channel);"
-                },
-                {
-                    // Get the typing users as user objects instead of names
-                    match: /typingUsers:(\i)\?\[\]:\i,/,
-                    // check by typeof so if the variable is not defined due to other patch failing, it won't throw a ReferenceError
-                    replace: "$&typingUserObjects: $1 || typeof typingUserObjects === 'undefined' ? [] : typingUserObjects,"
-                },
-                {
-                    // Adds the alternative formatting for several users typing
-                    // users.length > 3 && (component = intl(key))
-                    match: /(&&\(\i=)\i\.\i\.format\(\i\.\i#{intl::SEVERAL_USERS_TYPING_STRONG},\{\}\)/,
-                    replace: "$1$self.buildSeveralUsers({ users: arguments[0]?.typingUserObjects, count: arguments[0]?.typingUserObjects?.length - 2, guildId: arguments[0]?.channel?.guild_id })",
-                    predicate: () => settings.store.alternativeFormatting
-                }
-            ]
+            replacement: {
+                match: /"aria-hidden":!0,children:(?=(\i))(?<=\1=.{0,100}?#{intl::MULTIPLE_USERS_TYPING_STRONG}.+?)/,
+                replace: "$&$self.renderTypingUsers({channel:arguments[0]?.channel,typingUsers:arguments[0]?.typingUsers,children:$1}),_children:"
+            }
         }
     ],
 
-    useTypingUsers(channel: Channel | undefined): User[] {
-        try {
-            if (!channel) {
-                throw new Error("No channel");
-            }
-
-            const typingUsers = useStateFromStores([TypingStore], () => TypingStore.getTypingUsers(channel.id), [channel.id]);
-            const myId = useStateFromStores([AuthenticationStore], () => AuthenticationStore.getId());
-
-            return Object.keys(typingUsers)
-                .filter(id => id && id !== myId && !RelationshipStore.isBlockedOrIgnored(id))
-                .map(id => UserStore.getUser(id))
-                .filter(isNonNullish);
-        } catch (e) {
-            new Logger("TypingTweaks").error("Failed to get typing users:", e);
-            return [];
-        }
-    },
-
-    buildSeveralUsers,
-
-    renderTypingUsers: ErrorBoundary.wrap(({ guildId, users, children }: PropsWithChildren<{ guildId: string, users: User[]; }>) => {
-        try {
-            if (!Array.isArray(children)) {
-                return children;
-            }
-
-            let element = 0;
-
-            return children.map(c => {
-                if (c.type !== "strong" && !(typeof c !== "string" && !React.isValidElement(c))) return c;
-
-                const user = users[element++];
-                return <TypingUser key={user.id} guildId={guildId} user={user} />;
-            });
-        } catch (e) {
-            new Logger("TypingTweaks").error("Failed to render typing users:", e);
-        }
-
-        return children;
-    }, { noop: true })
+    renderTypingUsers: (props: TypingUsersProps) => <TypingUsers {...props} />
 });
