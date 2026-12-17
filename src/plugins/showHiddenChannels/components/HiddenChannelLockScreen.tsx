@@ -22,6 +22,7 @@ import { Span } from "@components/Span";
 import { cl } from "@plugins/showHiddenChannels";
 import { LazyComponent } from "@utils/lazyReact";
 import { classes } from "@utils/misc";
+import { areArraysTheSame } from "@utils/react";
 import { formatDurationVerbose } from "@utils/text";
 import type { Channel, ForumSortOrder } from "@vencord/discord-types";
 import { ChannelFlags, ChannelType, ForumLayout, VideoQualityMode } from "@vencord/discord-types/enums";
@@ -277,7 +278,7 @@ function ConnectedUsers({ channel }: { channel: Channel; }) {
         [VoiceStateStore],
         () => Object.keys(VoiceStateStore.getVoiceStatesForChannel(channel.id) ?? {}),
         [channel.id],
-        (oldIds, newIds) => oldIds.length === newIds.length && oldIds.every((id, index) => id === newIds[index])
+        areArraysTheSame
     );
 
     return (
