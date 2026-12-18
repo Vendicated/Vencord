@@ -24,9 +24,8 @@ import { definePluginSettings } from "@api/Settings";
 import { CogWheel } from "@components/Icons";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Guild } from "@vencord/discord-types";
 import { findByCodeLazy, findByPropsLazy, mapMangledModuleLazy } from "@webpack";
-import { Menu, UserStore } from "@webpack/common";
+import { Menu, showToast, SortedGuildStore, UserStore } from "@webpack/common";
 
 const { updateGuildNotificationSettings } = findByPropsLazy("updateGuildNotificationSettings");
 const { toggleShowAllChannels } = mapMangledModuleLazy(".onboardExistingMember(", {
@@ -80,17 +79,22 @@ const settings = definePluginSettings({
     }
 });
 
-const makeContextMenuPatch: (shouldAddIcon: boolean) => NavContextMenuPatchCallback = (shouldAddIcon: boolean) => (children, { guild }: { guild: Guild, onClose(): void; }) => {
-    if (!guild) return;
+const makeContextMenuPatch: (shouldAddIcon: boolean) => NavContextMenuPatchCallback = (shouldAddIcon: boolean) => (children, { guild, folderId }) => {
+    if (!guild && !folderId) return;
 
-    const group = findGroupChildrenByChildId("privacy", children);
+    const guildIds: string[] = guild ? [guild.id] : SortedGuildStore.getGuildFolderById(folderId).guildIds;
+
+    const group = findGroupChildrenByChildId(guild ? "privacy" : "mark-folder-read", children);
     group?.push(
         <Menu.MenuItem
             label="Apply NewGuildSettings"
             id="vc-newguildsettings-apply"
             icon={shouldAddIcon ? CogWheel : void 0}
             leadingAccessory={shouldAddIcon ? { type: "icon", icon: CogWheel } : void 0}
-            action={() => applyDefaultSettings(guild.id)}
+            action={() => {
+                guildIds.forEach(id => { applyDefaultSettings(id); });
+                showToast({ text: guildIds.length > 1 ? `Applied NewGuildSettings to ${guildIds.length} servers` : "Applied NewGuildSettings", variant: "success" });
+            }}
         />
     );
 };

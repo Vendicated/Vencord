@@ -18,10 +18,10 @@
 
 import ErrorBoundary from "@components/ErrorBoundary";
 import { findComponentByCodeLazy } from "@webpack";
-import { Animations, ChannelRTCStore, useStateFromStores } from "@webpack/common";
+import { Animations, ChannelRTCStore, SortedGuildStore, useStateFromStores } from "@webpack/common";
 import type { CSSProperties } from "react";
 
-import { ExpandedGuildFolderStore, settings, SortedGuildStore } from ".";
+import { ExpandedGuildFolderStore, settings } from ".";
 
 const GuildsBar = findComponentByCodeLazy('("guildsnav")');
 
