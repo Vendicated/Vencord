@@ -271,7 +271,7 @@ export default definePlugin({
     name: "AutoDNDWhilePlaying",
     description: "Automatically updates your online status when launching games, with optional game whitelist and blacklist",
     tags: ["Activity", "Utility"],
-    authors: [Devs.thororen],
+    authors: [Devs.thororen, Devs.Guliveer],
     settings,
 
     flux: {
