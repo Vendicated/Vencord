@@ -40,6 +40,7 @@ export interface UserOverride {
     bannerUrl: string;
     bannerColor: string;
     pronouns: string;
+    bio: string;
     decoration: string | CosmeticOverride;
     profileEffect: string | CosmeticOverride;
     nameplate: string | CosmeticOverride;
@@ -55,6 +56,7 @@ export const emptyOverride: UserOverride = Object.freeze({
     bannerUrl: "",
     bannerColor: "",
     pronouns: "",
+    bio: "",
     decoration: "",
     profileEffect: "",
     nameplate: "",

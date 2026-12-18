@@ -9,7 +9,7 @@ import { Button, Divider, ErrorBoundary, Flex, FormSwitch, Paragraph } from "@co
 import { classNameFactory } from "@utils/css";
 import { saveFile } from "@utils/web";
 import { RenderModalProps, User } from "@vencord/discord-types";
-import { ColorPicker, DisplayProfileUtils, IconUtils, loadUserSettingsModal, Modal, NavigationRouter, openModalLazy, Select, showToast, TabBar, TextInput, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
+import { ColorPicker, DisplayProfileUtils, IconUtils, loadUserSettingsModal, Modal, NavigationRouter, openModalLazy, Select, showToast, TabBar, TextArea, TextInput, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
 
 import { CosmeticsEditor } from "./cosmetics";
 import { emptyOverride, getUserOverride, hasFlag, logger, OverrideFlags, saveUserOverride, UserOverride, UserTag } from "./data";
@@ -232,7 +232,7 @@ function EditModal({ user, modalProps }: { user: User; modalProps: RenderModalPr
 
     async function save() {
         const next = { ...override };
-        for (const key of ["username", "pronouns", "avatarUrl", "bannerUrl"] as const) {
+        for (const key of ["username", "pronouns", "bio", "avatarUrl", "bannerUrl"] as const) {
             next[key] = next[key].trim();
         }
 
@@ -374,6 +374,16 @@ function EditModal({ user, modalProps }: { user: User; modalProps: RenderModalPr
                                 placeholder="Enter pronouns"
                                 value={override.pronouns}
                                 onChange={value => setField("pronouns", value)}
+                            />
+                        </section>
+                        <section className={cl("section")}>
+                            <Heading>Bio</Heading>
+                            <TextArea
+                                aria-label="Bio"
+                                placeholder="Enter bio"
+                                value={override.bio}
+                                onChange={value => setField("bio", value)}
+                                autosize
                             />
                         </section>
                         <Divider />
