@@ -125,12 +125,12 @@ export default definePlugin({
             find: "Copy image not supported",
             replacement: [
                 {
-                    match: /(?<=(?:canSaveImage|canCopyImage)\(.{0,120}?)!\i\.isPlatformEmbedded/g,
-                    replace: "false"
+                    match: /((?:canSaveImage|canCopyImage)\(.{0,120}?)!\i\.isPlatformEmbedded/g,
+                    replace: "$1false"
                 },
                 {
-                    match: /(?<=canCopyImage\(.+?)typeof \i\.clipboard\.copyImage/,
-                    replace: '"function"'
+                    match: /(canCopyImage\(.+?)typeof \i\.clipboard\.copyImage/,
+                    replace: '$1"function"'
                 }
             ]
         },

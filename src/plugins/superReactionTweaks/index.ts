@@ -54,8 +54,8 @@ export default definePlugin({
         {
             find: ".EMOJI_PICKER_CONSTANTS_EMOJI_CONTAINER_PADDING_HORIZONTAL)",
             replacement: {
-                match: /(?<=\[(\i),\i\]=\i\.useState\()!1(?=.+?isBurstReaction:\1)/,
-                replace: `arguments[0]?.pickerIntention===${EmojiIntention.REACTION}&&$self.shouldSuperReactByDefault`
+                match: /(\[(\i),\i\]=\i\.useState\()!1(?=.+?isBurstReaction:\2)/,
+                replace: `$1arguments[0]?.pickerIntention===${EmojiIntention.REACTION}&&$self.shouldSuperReactByDefault`
             }
         }
     ],
