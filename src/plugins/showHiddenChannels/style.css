@@ -40,6 +40,32 @@
     color: var(--text-muted);
 }
 
+.vc-shc-paid-tag {
+    background: var(--background-feedback-mod-warning);
+    color: var(--text-feedback-warning);
+}
+
+.vc-shc-subscription {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--background-mod-subtle);
+}
+
+.vc-shc-tiers {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.vc-shc-tier {
+    display: flex;
+    flex: 1;
+    min-width: 15rem;
+    max-width: 320px;
+}
+
 .vc-shc-title {
     color: var(--text-strong);
     overflow-wrap: anywhere;
@@ -130,6 +156,10 @@
 
 .vc-shc-hidden-channel-icon {
     cursor: not-allowed;
-    margin-left: 0.25rem;
     z-index: 0;
+}
+
+/* Discord's rule showing the paid channel icon ties with the one hiding channel row icons, and loses on load order */
+[class*="iconItem_"][class*="premiumChannelIcon_"] {
+    display: block;
 }

@@ -22,6 +22,7 @@ import { Span } from "@components/Span";
 import { cl } from "@plugins/showHiddenChannels";
 import { LazyComponent } from "@utils/lazyReact";
 import { classes } from "@utils/misc";
+import { areArraysTheSame } from "@utils/react";
 import { formatDurationVerbose } from "@utils/text";
 import type { Channel, ForumSortOrder } from "@vencord/discord-types";
 import { ChannelFlags, ChannelType, ForumLayout, VideoQualityMode } from "@vencord/discord-types/enums";
@@ -41,6 +42,8 @@ import {
     VoiceStateStore
 } from "@webpack/common";
 import type { ReactNode } from "react";
+
+import { PaidChannelBadge, SubscriptionTiers } from "./PaidChannel";
 
 const ChatScrollClasses = findCssClassesLazy("auto", "managedReactiveScroller", "customTheme");
 
@@ -226,6 +229,8 @@ function ChannelHeader({ channel, isHidden }: { channel: Channel; isHidden: bool
 
             <Heading tag="h1" className={cl("title")}>{title}</Heading>
 
+            <PaidChannelBadge channel={channel} />
+
             {!isObfuscated && channel.topic && (
                 <Paragraph className={cl("topic")}>
                     {Parser.parseTopic(channel.topic, true, { channelId: channel.id })}
@@ -273,7 +278,7 @@ function ConnectedUsers({ channel }: { channel: Channel; }) {
         [VoiceStateStore],
         () => Object.keys(VoiceStateStore.getVoiceStatesForChannel(channel.id) ?? {}),
         [channel.id],
-        (oldIds, newIds) => oldIds.length === newIds.length && oldIds.every((id, index) => id === newIds[index])
+        areArraysTheSame
     );
 
     return (
@@ -331,6 +336,7 @@ export function HiddenChannelLockScreen({ channel }: { channel: Channel; }) {
                 <ChannelHeader channel={channel} isHidden={isHidden} />
                 {channel.isGuildVocal() && <ConnectedUsers channel={channel} />}
                 <ChannelDetails channel={channel} />
+                <SubscriptionTiers channel={channel} />
             </div>
         </div>
     );

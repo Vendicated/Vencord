@@ -8,16 +8,21 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { openUserProfile } from "@utils/discord";
 import { classes } from "@utils/misc";
 import { areStatesTheSame } from "@utils/react";
-import { findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
-import { Clickable, PresenceStore, UserStore, useState, useStateFromStores } from "@webpack/common";
+import { findByPropsLazy, findComponentByCodeLazy, findCssClassesLazy } from "@webpack";
+import { Clickable, PresenceStore, SelectedChannelStore, UserStore, useState, useStateFromStores } from "@webpack/common";
 
-// This component is not exported
+const UserMention = findByPropsLazy("handleUserContextMenu", "react");
 
 const PeopleListClasses = findCssClassesLazy("peopleListItem", "activeDivider");
 const UserInfo = findComponentByCodeLazy("showAccountIdentifier:", "onlyAnimateOnHoverOrFocus:");
 const ActivityStatus = findComponentByCodeLazy('"ActivityStatus"', "hasCustomStatusText:");
 
-export const UserRow = ErrorBoundary.wrap(({ id }: { id: string; }) => {
+interface UserRowProps {
+    id: string;
+    guildId: string;
+}
+
+export const UserRow = ErrorBoundary.wrap(({ id, guildId }: UserRowProps) => {
     const [hovered, setHovered] = useState(false);
     const { user, status, isMobile, activities } = useStateFromStores(
         [UserStore, PresenceStore],
@@ -39,10 +44,15 @@ export const UserRow = ErrorBoundary.wrap(({ id }: { id: string; }) => {
         <Clickable
             className={classes(PeopleListClasses.peopleListItem, "vc-gp-user-row")}
             onClick={() => openUserProfile(id)}
+            onContextMenu={event => {
+                const channelId = SelectedChannelStore.getChannelId(guildId);
+                UserMention.handleUserContextMenu(user, channelId, guildId, event);
+            }}
             onMouseEnter={() => setHovered(true)}
             onMouseLeave={() => setHovered(false)}
         >
             <UserInfo
+                className="vc-gp-user-info"
                 user={user}
                 status={status}
                 isMobile={isMobile}
