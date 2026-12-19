@@ -714,6 +714,10 @@ export const Devs = /* #__PURE__*/ Object.freeze({
         name: "NiNoX",
         id: 123435354958200833n
     },
+    quame: {
+        name: "quame",
+        id: 172003077073797120n
+    },
     Cramber: {
         name: "Cramber",
         id: 342564015974907914n
