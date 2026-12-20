@@ -11,6 +11,7 @@ import { Flex } from "@components/Flex";
 import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
+import { isVesktopVersionAtLeast } from "@plugins/_core/supportHelper";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
@@ -74,12 +75,6 @@ const logger = new Logger("WebRPC");
 const RPCServer = findByPropsLazy("registerTransport", "dispatchToSubscriptions");
 const validateClient: (socket: RpcSocket, origin: string | null, clientId: string | null) => Promise<void> =
     findByCodeLazy('"No Client ID Specified"');
-
-const vesktopVersion = IS_VESKTOP ? VesktopNative.app.getVersion() : "0";
-
-function isVesktopVersionAtLeast (version: string) {
-    return vesktopVersion.localeCompare(version, undefined, { numeric: true }) >= 0;
-}
 
 function predicate () {
     return !IS_VESKTOP || isVesktopVersionAtLeast("1.7.1");

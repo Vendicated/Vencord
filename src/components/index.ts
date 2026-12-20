@@ -9,6 +9,7 @@ export * from "./Button";
 export * from "./Card";
 export * from "./CheckedTextInput";
 export * from "./CodeBlock";
+export * from "./ConfirmModal";
 export * from "./Divider";
 export { default as ErrorBoundary } from "./ErrorBoundary";
 export * from "./ErrorCard";

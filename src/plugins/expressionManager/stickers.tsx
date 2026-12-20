@@ -15,7 +15,7 @@ import { copyWithToast, getGuildAcronym } from "@utils/discord";
 import { useForceUpdater } from "@utils/react";
 import { Guild, GuildSticker, Sticker, StickerItem } from "@vencord/discord-types";
 import { StickerFormatType } from "@vencord/discord-types/enums";
-import { DefaultExtractAndLoadChunksRegex, extractAndLoadChunksLazy, findComponentByCodeLazy } from "@webpack";
+import { DefaultExtractAndLoadChunksRegex, extractAndLoadChunksLazy } from "@webpack";
 import { AuthenticationStore, Clickable, Constants, FluxDispatcher, GuildStore, IconUtils, Menu, Modal, openModalLazy, PermissionsBits, PermissionStore, React, RestAPI, showToast, StickersStore, Tooltip, useMemo, UserStore, useState } from "@webpack/common";
 
 import { buildCloneItem, logger, settings } from ".";
@@ -26,7 +26,6 @@ const loadCreateStickerModal = extractAndLoadChunksLazy(
     ["CREATE_STICKER_MODAL", "#{intl::STICKER_PICKER_CREATE_STICKER}"],
     new RegExp(`\\.CREATE_STICKER_MODAL.{0,100}?${DefaultExtractAndLoadChunksRegex.source}`)
 );
-const CreateStickerModal = findComponentByCodeLazy("#{intl::GUILD_STICKER_INVALID_STICKER}");
 
 type PartialSticker = StickerItem & Partial<Sticker>;
 
@@ -246,7 +245,7 @@ export const buildCloneStickerItem = (sticker: StickerItem) =>
 
 export const editSticker = (sticker: StickerItem, guildId: string) =>
     openModalLazy(async () => {
-        await loadCreateStickerModal();
+        const { default: CreateStickerModal } = await loadCreateStickerModal();
         return modalProps =>
             <CreateStickerModal
                 {...modalProps}
