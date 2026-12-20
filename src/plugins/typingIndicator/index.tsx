@@ -179,7 +179,7 @@ export default definePlugin({
         // Theads
         {
             // This is the thread "spine" that shows in the left
-            find: "M0 15H2c0 1.6569",
+            find: ".userLimit>0,",
             replacement: {
                 match: /\(\i,\{thread:(\i),countInVoice:.{0,200}?\]\}\)(?=\])/,
                 replace: "$&,$self.TypingIndicator($1.id,$1.getGuildId())"
