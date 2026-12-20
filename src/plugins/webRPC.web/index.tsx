@@ -77,7 +77,7 @@ const validateClient: (socket: RpcSocket, origin: string | null, clientId: strin
     findByCodeLazy('"No Client ID Specified"');
 
 function predicate () {
-    return !IS_VESKTOP || isVesktopVersionAtLeast("1.7.1");
+    return !IS_VESKTOP || isVesktopVersionAtLeast("1.7.3");
 }
 
 const STREAMER_MODE_ID = "STREAMERMODE";
@@ -170,7 +170,7 @@ export default definePlugin({
                 {
                     match: /setObservedGamesCallback\(\i,(\i),\i\)\{/,
                     replace: "$&return $self.observeGames($1);",
-                    predicate: () => !IS_VESKTOP || isVesktopVersionAtLeast("1.7.0")
+                    predicate: () => !IS_VESKTOP || isVesktopVersionAtLeast("1.7.3")
                 },
                 {
                     match: /setGameDetection(Error)?Callback\(\i\)\{/g,
