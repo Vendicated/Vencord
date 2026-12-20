@@ -44,9 +44,8 @@ patchedDependencies:
     eslint-plugin-path-alias@2.1.0: patches/eslint-plugin-path-alias@2.1.0.patch
 
 strictPeerDependencies: false
-peerDependencyRules:
-    ignoreMissing:
-        - eslint
+overrides:
+    "eslint:peer": "-"
 allowedDeprecatedVersions:
     q: "*"
     resolve-url: "*"
