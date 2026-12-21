@@ -49,11 +49,9 @@
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
-        "@types/yazl": "catalog:",
         "@vencord/discord-types": "workspace:",
         "diff": "catalog:",
         "esbuild": "catalog:",
-        "eslint-plugin-path-alias": "catalog:",
         "eslint-plugin-simple-header": "catalog:",
         "eslint-plugin-simple-import-sort": "catalog:",
         "html-minifier-terser": "catalog:",
@@ -71,8 +69,7 @@
         "tsx": "catalog:",
         "type-fest": "catalog:",
         "typescript": "catalog:",
-        "typescript-transform-paths": "catalog:",
-        "zip-local": "catalog:"
+        "typescript-transform-paths": "catalog:"
     },
     "engines": {
         "node": ">=22"
