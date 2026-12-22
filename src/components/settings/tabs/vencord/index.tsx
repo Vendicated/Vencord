@@ -56,10 +56,16 @@ type KeysOfType<Object, Type> = {
 }[keyof Object];
 
 function Switches() {
-    const settings = useSettings(["useQuickCss", "disableBackgroundOptimization", "enableReactDevtools", "frameless", "nativeTitleBar", "transparent", "winCtrlQ", "disableMinSize"]);
+    const settings = useSettings(["useQuickCss", "disableBackgroundOptimization", "enableReactDevtools", "frameless", "nativeTitleBar", "transparent", "winCtrlQ", "disableMinSize", "blockPhoenix"]);
     const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
 
     const Switches = [
+        IS_DISCORD_DESKTOP && {
+            key: "blockPhoenix",
+            title: "Block Discord Phoenix",
+            description: "Block Discord from updating itself to the Rust based native client, which Vencord does not support",
+            restartRequired: true
+        },
         {
             key: "useQuickCss",
             title: "Enable Custom CSS",

@@ -17,7 +17,7 @@
 */
 
 import { onceDefined } from "@shared/onceDefined";
-import electron, { app, BrowserWindowConstructorOptions, Menu } from "electron";
+import electron, { app, BrowserWindowConstructorOptions, ipcMain, Menu } from "electron";
 import { dirname, join } from "path";
 
 import { RendererSettings } from "./settings";
@@ -67,6 +67,16 @@ if (!IS_VANILLA) {
                 }
             }
             return originalBuild.call(this, template);
+        };
+    }
+
+    if (settings.blockPhoenix !== false) {
+        const originalHandle = ipcMain.handle;
+        ipcMain.handle = function (channel, listener) {
+            if (channel === "DISCORD_APP_CAN_INSTALL_PHOENIX" || channel === "DISCORD_APP_IS_PHOENIX_INSTALLED") {
+                listener = () => false;
+            }
+            return originalHandle.call(this, channel, listener);
         };
     }
 

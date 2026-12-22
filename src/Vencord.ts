@@ -184,4 +184,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (IS_DISCORD_DESKTOP && Settings.nativeTitleBar) {
         enableStyle(nativeTitleBarStyles);
     }
+
+    if (IS_DISCORD_DESKTOP && Settings.blockPhoenix) {
+        DiscordNative.app.selectLauncherDistribution?.("app");
+    }
 }, { once: true });
