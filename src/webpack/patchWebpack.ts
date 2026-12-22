@@ -13,7 +13,7 @@ import { wrapFactorySource } from "@utils/patches";
 import { Patch, PatchReplacement } from "@utils/types";
 import { WebpackRequire } from "@vencord/discord-types/webpack";
 
-import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory, PatchedModuleFactory } from "./types";
+import { AnyModuleFactory, AnyWebpackRequire, MaybePatchedModuleFactory } from "./types";
 import { _blacklistBadModules, _initWebpack, factoryListeners, moduleListeners, waitForSubscriptions, wreq } from "./webpack";
 
 export const patches = [] as Patch[];
@@ -237,7 +237,7 @@ const moduleFactoryHandler: ProxyHandler<MaybePatchedModuleFactory> = {
         // If SYM_ORIGINAL_FACTORY exists in the proxy target, it means the proxy target is already a patched factory.
         // In that case, just run it.
         if (target[SYM_ORIGINAL_FACTORY] != null) {
-            return runFactoryWithWrap(target as PatchedModuleFactory, moduleId, thisArg, argArray);
+            return runFactoryWithWrap(target, moduleId, thisArg, argArray);
         }
 
         // Patch the proxy target, which is the original factory.
@@ -265,7 +265,8 @@ const moduleFactoryHandler: ProxyHandler<MaybePatchedModuleFactory> = {
 
 function proxyFactoryAndUpdateExisting(moduleFactories: AnyWebpackRequire["m"], moduleId: PropertyKey, newFactory: AnyModuleFactory, receiver: any, ignoreExistingInTarget = false) {
     notifyFactoryListeners(moduleId, newFactory);
-    const proxiedFactory = new Proxy(Settings.eagerPatches ? patchFactory(moduleId, newFactory) : newFactory, moduleFactoryHandler);
+    const target = Settings.eagerPatches ? patchFactory(moduleId, newFactory, true) : newFactory;
+    const proxiedFactory = new Proxy(target, moduleFactoryHandler);
 
     if (updateExistingFactory(moduleFactories, moduleId, newFactory, proxiedFactory, ignoreExistingInTarget)) {
         return true;
@@ -356,11 +357,10 @@ function notifyFactoryListeners(moduleId: PropertyKey, factory: AnyModuleFactory
  * @param thisArg The `value` of the call to the factory
  * @param argArray The arguments of the call to the factory
  */
-function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: PropertyKey, thisArg: unknown, argArray: Parameters<MaybePatchedModuleFactory>) {
-    const originalFactory = patchedFactory[SYM_ORIGINAL_FACTORY];
+function runFactoryWithWrap(patchedFactory: MaybePatchedModuleFactory, moduleId: PropertyKey, thisArg: unknown, argArray: Parameters<MaybePatchedModuleFactory>) {
+    const originalFactory = patchedFactory[SYM_ORIGINAL_FACTORY] ?? patchedFactory;
 
-    if (patchedFactory === originalFactory) {
-        // @ts-expect-error Clear up ORIGINAL_FACTORY if the factory did not have any patch applied
+    if (patchedFactory === patchedFactory[SYM_ORIGINAL_FACTORY]) {
         delete patchedFactory[SYM_ORIGINAL_FACTORY];
     }
 
@@ -483,19 +483,18 @@ function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: Prop
  * @param originalFactory The original module factory
  * @returns The patched module factory
  */
-function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory): PatchedModuleFactory {
-    const originalFactoryCode = String(originalFactory);
-    let patchedCode = wrapFactorySource(originalFactoryCode);
-    let patchedSource = patchedCode;
-    let patchedFactory = originalFactory;
+function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, eager = false): MaybePatchedModuleFactory {
+    const buildNumber = patches.length ? getBuildNumber() : -1;
+    const shouldCheckBuildNumber = buildNumber !== -1;
 
-    const patchedBy = new Set<string>();
+    let originalFactoryCode: string | undefined;
+    let patchedCode = "";
+    let patchedSource = "";
+    let patchedFactory = originalFactory;
+    let patchedBy: Set<string> | undefined;
 
     for (let i = 0; i < patches.length; i++) {
         const patch = patches[i];
-
-        const buildNumber = getBuildNumber();
-        const shouldCheckBuildNumber = buildNumber !== -1;
 
         if (
             shouldCheckBuildNumber &&
@@ -505,12 +504,21 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
             continue;
         }
 
-        const moduleMatches = typeof patch.find === "string"
-            ? originalFactoryCode.includes(patch.find)
-            : (patch.find.global && (patch.find.lastIndex = 0), patch.find.test(originalFactoryCode));
+        originalFactoryCode ??= String(originalFactory);
+        const { find } = patch;
+        if (typeof find !== "string" && find.global) find.lastIndex = 0;
+        const moduleMatches = typeof find === "string"
+            ? originalFactoryCode.includes(find)
+            : find.test(originalFactoryCode);
 
         if (!moduleMatches) {
             continue;
+        }
+
+        if (!patchedBy) {
+            patchedBy = new Set();
+            patchedCode = wrapFactorySource(originalFactoryCode);
+            patchedSource = patchedCode;
         }
 
         // Save the result from the previous patch so we can restore it in case a patch group fails.
@@ -617,14 +625,16 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
         }
     }
 
-    patchedFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+    if (eager || patchedFactory !== originalFactory) {
+        patchedFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
+    }
 
     if (IS_DEV && patchedFactory !== originalFactory) {
         originalFactory[SYM_PATCHED_SOURCE] = patchedSource;
         originalFactory[SYM_PATCHED_BY] = patchedBy;
     }
 
-    return patchedFactory as PatchedModuleFactory;
+    return patchedFactory;
 }
 
 function diffErroredPatch(code: string, lastCode: string, match: RegExpMatchArray) {
