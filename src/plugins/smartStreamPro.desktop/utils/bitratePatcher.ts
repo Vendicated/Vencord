@@ -23,11 +23,32 @@ export interface NitroStatus {
 
 type BitrateListener = (mbps: number) => void;
 const listeners = new Set<BitrateListener>();
-const patchedQualityManagers = new WeakSet<object>();
+const originalGetGoliveQualityMap = new Map<any, (...args: any[]) => any>();
 
 let activeBitrateMbps = 20;
 let lockBitrateEnabled = true;
 let isEnforcing = false;
+let pluginActive = false;
+
+export function setBitratePatcherActive(active: boolean): void {
+    pluginActive = active;
+    if (!active) {
+        restoreAllQualityManagers();
+    }
+}
+
+export function restoreAllQualityManagers(): void {
+    for (const [vqm, origFn] of originalGetGoliveQualityMap.entries()) {
+        try {
+            if (vqm) {
+                vqm.getGoliveQuality = origFn;
+            }
+        } catch {
+            // Ignore stale objects
+        }
+    }
+    originalGetGoliveQualityMap.clear();
+}
 
 export function subscribeBitrateChange(listener: BitrateListener): () => void {
     listeners.add(listener);
@@ -103,24 +124,24 @@ export function applyBitrateToConnection(
     lock = lockBitrateEnabled,
     triggerUpdate = true
 ): void {
-    if (!conn || isEnforcing) return;
+    if (!conn || isEnforcing || !pluginActive) return;
 
     isEnforcing = true;
     try {
         const vqm = conn.videoQualityManager;
         if (vqm) {
-            if (!patchedQualityManagers.has(vqm) && typeof vqm.getGoliveQuality === "function") {
-                patchedQualityManagers.add(vqm);
+            if (!originalGetGoliveQualityMap.has(vqm) && typeof vqm.getGoliveQuality === "function") {
                 const origGetGoliveQuality = vqm.getGoliveQuality.bind(vqm);
+                originalGetGoliveQualityMap.set(vqm, origGetGoliveQuality);
                 vqm.getGoliveQuality = (...args: any[]) => {
                     const res = origGetGoliveQuality(...args);
+                    if (!pluginActive) return res;
                     const targetBps = getTargetBitrateBps();
                     if (res && typeof res === "object") {
                         res.bitrateMax = targetBps;
                         res.bitrateTarget = targetBps;
-                        if (lockBitrateEnabled) {
-                            res.bitrateMin = targetBps;
-                        }
+                        // Keep bitrateMin low so WebRTC/SFU REMB never overflows the bitrate limiter or causes NACK spikes
+                        res.bitrateMin = Math.min(res.bitrateMin ?? 1_500_000, 2_500_000);
                     }
                     return res;
                 };
@@ -130,7 +151,7 @@ export function applyBitrateToConnection(
                 const currentQuality = vqm.goliveMaxQuality ?? {};
                 vqm.setGoliveQuality({
                     ...currentQuality,
-                    bitrateMin: lock ? bitrateBps : Math.min(bitrateBps, 2_500_000),
+                    bitrateMin: Math.min(bitrateBps, 2_500_000),
                     bitrateMax: bitrateBps,
                     bitrateTarget: bitrateBps
                 });
@@ -141,21 +162,21 @@ export function applyBitrateToConnection(
             for (const param of conn.videoStreamParameters) {
                 if (!param) continue;
                 param.maxBitrate = bitrateBps;
-                if (lock) {
-                    param.minBitrate = bitrateBps;
-                }
+                param.minBitrate = Math.min(bitrateBps, 2_500_000);
             }
         }
 
-        const transportOpts = {
-            encodingVideoMinBitrate: lock ? bitrateBps : Math.min(bitrateBps, 2_500_000),
-            encodingVideoMaxBitrate: bitrateBps,
-            encodingVideoBitrate: bitrateBps,
-            callBitrateMin: lock ? bitrateBps : Math.min(bitrateBps, 2_500_000),
-            callBitrateMax: bitrateBps
-        };
-        conn.setTransportOptions?.(transportOpts);
-        conn.conn?.setTransportOptions?.(transportOpts);
+        if (triggerUpdate) {
+            const transportOpts = {
+                encodingVideoMinBitrate: Math.min(bitrateBps, 2_500_000),
+                encodingVideoMaxBitrate: bitrateBps,
+                encodingVideoBitrate: bitrateBps,
+                callBitrateMin: Math.min(bitrateBps, 2_500_000),
+                callBitrateMax: bitrateBps
+            };
+            conn.setTransportOptions?.(transportOpts);
+            conn.conn?.setTransportOptions?.(transportOpts);
+        }
 
         if (triggerUpdate && typeof conn.updateVideoQuality === "function") {
             conn.updateVideoQuality();
@@ -172,7 +193,7 @@ export function applyBitrateToConnection(
                 params.degradationPreference = "maintain-framerate";
                 for (const encoding of params.encodings) {
                     encoding.maxBitrate = bitrateBps;
-                    (encoding as any).minBitrate = lock ? bitrateBps : undefined;
+                    (encoding as any).minBitrate = Math.min(bitrateBps, 2_500_000);
                     encoding.maxFramerate = Math.max(encoding.maxFramerate ?? 60, 60);
                     encoding.networkPriority = "high";
                 }

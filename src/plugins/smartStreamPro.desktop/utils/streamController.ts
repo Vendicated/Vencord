@@ -20,30 +20,39 @@ import { applyLiveBitrate, applyStreamQualityPreset, detectNitroStatus } from ".
 
 const logger = new Logger("SmartStreamPro:StreamController");
 
-const Native = VencordNative.pluginHelpers.SmartStreamPro as PluginNative<typeof import("../native")>;
+function getNativeHelper(): PluginNative<typeof import("../native")> | null {
+    return (VencordNative?.pluginHelpers as any)?.SmartStreamPro ?? null;
+}
 
 const ApplicationStreamingSettingsStore = findStoreLazy("ApplicationStreamingSettingsStore");
 
+let cachedStartStreamFn: ((guildId: string | null, channelId: string, options: Record<string, any>) => any) | null | undefined;
+let cachedStopStreamFn: ((streamKey: string) => any) | null | undefined;
+
 function getStartStreamFn(): ((guildId: string | null, channelId: string, options: Record<string, any>) => any) | null {
+    if (cachedStartStreamFn !== undefined) return cachedStartStreamFn;
     try {
         const mod = findByProps("startStream") ?? findByCode('type:"STREAM_START"');
-        if (typeof mod === "function") return mod;
-        if (typeof mod?.startStream === "function") return mod.startStream.bind(mod);
+        if (typeof mod === "function") cachedStartStreamFn = mod;
+        else if (typeof mod?.startStream === "function") cachedStartStreamFn = mod.startStream.bind(mod);
+        else cachedStartStreamFn = null;
     } catch {
-        // Ignore lookup error
+        cachedStartStreamFn = null;
     }
-    return null;
+    return cachedStartStreamFn ?? null;
 }
 
 function getStopStreamFn(): ((streamKey: string) => any) | null {
+    if (cachedStopStreamFn !== undefined) return cachedStopStreamFn;
     try {
         const mod = findByProps("stopStream") ?? findByCode('type:"STREAM_STOP"');
-        if (typeof mod === "function") return mod;
-        if (typeof mod?.stopStream === "function") return mod.stopStream.bind(mod);
+        if (typeof mod === "function") cachedStopStreamFn = mod;
+        else if (typeof mod?.stopStream === "function") cachedStopStreamFn = mod.stopStream.bind(mod);
+        else cachedStopStreamFn = null;
     } catch {
-        // Ignore lookup error
+        cachedStopStreamFn = null;
     }
-    return null;
+    return cachedStopStreamFn ?? null;
 }
 
 export interface MonitorSource {
@@ -58,7 +67,6 @@ export interface HotkeyConfig {
     shortcut: string;
     monitorId: string;
     includeSystemAudio: boolean;
-    unlock1080p60: boolean;
 }
 
 const HOTKEY_BIND_ID = 94821;
@@ -272,7 +280,7 @@ export async function toggleFullscreenStream(config: HotkeyConfig): Promise<void
     let targetRes = currentSettings?.resolution ?? 1080;
     let targetFps = currentSettings?.fps ?? 60;
 
-    if (nitro.hasRealNitro || nitro.isFakeNitroEnabled || config.unlock1080p60) {
+    if (nitro.hasRealNitro || nitro.isFakeNitroEnabled) {
         if (targetRes < 1080 && targetRes !== 0) targetRes = 1080;
         if (targetFps < 60) targetFps = 60;
     }
@@ -380,12 +388,15 @@ export async function registerGlobalHotkey(shortcut: string, getConfig: () => Ho
         logger.warn("discord_utils hotkey registration failed, falling back to Electron:", err);
     }
 
-    if (!nativeRegistered && Native?.registerFallbackShortcut) {
-        const ok = await Native.registerFallbackShortcut(toElectronAccelerator(shortcut)).catch(() => false);
-        if (ok) {
-            logger.info(`Registered global hotkey via Electron globalShortcut: ${shortcut}`);
-        } else {
-            logger.warn(`Failed to register global hotkey: ${shortcut}`);
+    if (!nativeRegistered) {
+        const native = getNativeHelper();
+        if (native?.registerFallbackShortcut) {
+            const ok = await native.registerFallbackShortcut(toElectronAccelerator(shortcut)).catch(() => false);
+            if (ok) {
+                logger.info(`Registered global hotkey via Electron globalShortcut: ${shortcut}`);
+            } else {
+                logger.warn(`Failed to register global hotkey: ${shortcut}`);
+            }
         }
     }
 }
@@ -406,7 +417,8 @@ export async function unregisterGlobalHotkey(): Promise<void> {
     }
 
     try {
-        await Native?.unregisterFallbackShortcut?.();
+        const native = getNativeHelper();
+        await native?.unregisterFallbackShortcut?.();
     } catch {
         // Ignore
     }

@@ -54,11 +54,5 @@ export const settings = definePluginSettings({
             setLockBitrateEnabled(Boolean(value));
             setTargetBitrateMbps(settings.store.targetBitrateMbps, true);
         }
-    },
-    unlock1080p60: {
-        type: OptionType.BOOLEAN,
-        description: "Locally unlock 1080p 60fps when neither Nitro nor FakeNitro is active",
-        default: true,
-        restartNeeded: true
     }
 });

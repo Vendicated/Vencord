@@ -16,12 +16,29 @@ import managedStyle from "./styles.css?managed";
 import {
     applyBitrateToConnection,
     applyLiveBitrate,
+    setBitratePatcherActive,
     setLockBitrateEnabled,
     setTargetBitrateMbps
 } from "./utils/bitratePatcher";
 import { registerGlobalHotkey, unregisterGlobalHotkey } from "./utils/streamController";
 
 const logger = new Logger("SmartStreamPro");
+const pendingTimers = new Set<number>();
+
+function clearPendingTimers(): void {
+    for (const id of pendingTimers) {
+        window.clearTimeout(id);
+    }
+    pendingTimers.clear();
+}
+
+function scheduleApplyBitrate(delayMs: number): void {
+    const id = window.setTimeout(() => {
+        pendingTimers.delete(id);
+        applyLiveBitrate();
+    }, delayMs);
+    pendingTimers.add(id);
+}
 
 const streamMenuPatch: NavContextMenuPatchCallback = children => {
     children.push(
@@ -47,30 +64,38 @@ export default definePlugin({
     managedStyle,
 
     start() {
+        setBitratePatcherActive(true);
         setLockBitrateEnabled(settings.store.lockBitrate);
         setTargetBitrateMbps(settings.store.targetBitrateMbps, false);
 
         void registerGlobalHotkey(settings.store.hotkey, () => ({
             shortcut: settings.store.hotkey,
             monitorId: settings.store.selectedMonitorId,
-            includeSystemAudio: settings.store.includeSystemAudio,
-            unlock1080p60: settings.store.unlock1080p60
+            includeSystemAudio: settings.store.includeSystemAudio
         }));
 
         logger.info("SmartStreamPro started.");
     },
 
     stop() {
+        clearPendingTimers();
+        setBitratePatcherActive(false);
         void unregisterGlobalHotkey();
         logger.info("SmartStreamPro stopped and cleaned up.");
     },
 
     flux: {
         STREAM_CREATE() {
-            window.setTimeout(() => applyLiveBitrate(), 250);
+            scheduleApplyBitrate(250);
         },
         STREAM_START() {
-            window.setTimeout(() => applyLiveBitrate(), 250);
+            scheduleApplyBitrate(250);
+        },
+        STREAM_DELETE() {
+            clearPendingTimers();
+        },
+        STREAM_STOP() {
+            clearPendingTimers();
         }
     },
 
@@ -80,16 +105,7 @@ export default definePlugin({
     },
 
     patches: [
-        // 1. Unlock guild/nitro tier locks locally if requested
-        {
-            find: "#{intl::STREAM_FPS_OPTION}",
-            predicate: () => settings.store.unlock1080p60,
-            replacement: {
-                match: /guildPremiumTier:\i\.\i\.TIER_\d,?/g,
-                replace: ""
-            }
-        },
-        // 2. Go Live / Screen Share Settings Modal: inject BitrateControlPanel
+        // 1. Go Live / Screen Share Settings Modal: inject BitrateControlPanel
         {
             find: "#{intl::STREAM_QUALITY}",
             replacement: {
@@ -97,7 +113,7 @@ export default definePlugin({
                 replace: "$1,$self.renderModalPanel()"
             }
         },
-        // 3. WebRTC Bitrate Locking & Low-Latency Optimization
+        // 2. WebRTC Bitrate Locking & Low-Latency Optimization
         {
             find: "BaseWebRTCConnection.updateVideoQuality",
             replacement: [
@@ -110,15 +126,6 @@ export default definePlugin({
                     replace: "$&queueMicrotask(()=>$self.enforceConnectionBitrate(this));"
                 }
             ]
-        },
-        // 4. Local 1080p 60fps unlock when neither Nitro nor FakeNitro is active
-        {
-            find: "canUseAnimatedEmojis:",
-            predicate: () => settings.store.unlock1080p60 && !(globalThis as any).Vencord?.Plugins?.isPluginEnabled?.("FakeNitro"),
-            replacement: {
-                match: /canStreamQuality:/,
-                replace: "$&()=>true,_$&"
-            }
         }
     ],
 
@@ -127,20 +134,6 @@ export default definePlugin({
             <ErrorBoundary noop>
                 <BitrateControlPanel context="modal" />
             </ErrorBoundary>
-        );
-    },
-
-    renderPopoutMenuItem() {
-        return (
-            <Menu.MenuControlItem
-                id="smart-stream-pro-bitrate"
-                key="smart-stream-pro-bitrate"
-                control={() => (
-                    <ErrorBoundary noop>
-                        <BitrateControlPanel context="popout" />
-                    </ErrorBoundary>
-                )}
-            />
         );
     },
 

@@ -61,8 +61,7 @@ export function KeybindRecorder() {
             void registerGlobalHotkey(formatted, () => ({
                 shortcut: store.hotkey ?? "F8",
                 monitorId: store.selectedMonitorId ?? "",
-                includeSystemAudio: store.includeSystemAudio ?? true,
-                unlock1080p60: store.unlock1080p60 ?? true
+                includeSystemAudio: store.includeSystemAudio ?? true
             }));
         };
 
