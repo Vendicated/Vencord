@@ -18,8 +18,8 @@ export default definePlugin({
         {
             find: "#{intl::VOICE_MESSAGES_PLAYBACK_RATE_LABEL}",
             replacement: {
-                match: /(?<=onVolumeHide:\i\}\))/,
-                replace: ",$self.renderDownload(arguments[0].src)"
+                match: /onVolumeHide:\i\}\)/,
+                replace: "$&,$self.renderDownload(arguments[0].src)"
             }
         }
     ],
