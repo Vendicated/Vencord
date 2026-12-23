@@ -5,7 +5,7 @@
         { "name": "simple-header", "specifier": "eslint-plugin-simple-header" },
         { "name": "@stylistic", "specifier": "@stylistic/eslint-plugin" },
         { "name": "simple-import-sort", "specifier": "eslint-plugin-simple-import-sort" },
-        { "name": "path-alias", "specifier": "eslint-plugin-path-alias" }
+        { "name": "path-alias", "specifier": "./scripts/lint/pathAlias.mjs" }
     ],
     "categories": {
         "correctness": "off"
