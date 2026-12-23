@@ -6,9 +6,13 @@
 
 import { CspPolicies } from "@main/csp";
 import { RendererSettings } from "@main/settings";
+import { EXTENSION_CACHE_DIR } from "@main/utils/constants";
+import { loadExtension } from "@main/utils/extensions";
 import { app, type WebFrameMain, webFrameMain } from "electron";
 import playerFilter from "file://playerFilter.js?minify";
 import recoverEmbed from "file://recoverEmbed.js?minify";
+import { mkdir, writeFile } from "fs/promises";
+import { join } from "path";
 
 const youtubeEmbed = /^https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\//;
 const youtubeVideoEmbed = new RegExp(`${youtubeEmbed.source}[\\w-]{11}(?:[?#]|$)`);
@@ -31,13 +35,44 @@ function runScript(frame: WebFrameMain, script: string) {
     });
 }
 
-const fixBlockedEmbeds = isFeatureEnabled("fixBlockedEmbeds");
-if (fixBlockedEmbeds) {
-    CspPolicies["https://www.youtube-nocookie.com/embed/"] = ["frame-src"];
+// The player captures fetch and JSON.parse before dom-ready, so the filter must run at document start.
+// Only an extension content script can do that in cross-origin iframes without node integration or a debugger.
+async function loadAdblockExtension() {
+    const extensionDir = join(EXTENSION_CACHE_DIR, "BetterYouTubeEmbeds");
+    const manifest = {
+        manifest_version: 3,
+        name: "Vencord BetterYouTubeEmbeds",
+        version: "1.0.0",
+        content_scripts: [{
+            matches: [
+                "https://www.youtube.com/embed/*",
+                "https://www.youtube-nocookie.com/embed/*"
+            ],
+            js: ["playerFilter.js"],
+            run_at: "document_start",
+            all_frames: true,
+            world: "MAIN"
+        }]
+    };
+
+    await mkdir(extensionDir, { recursive: true });
+    await writeFile(join(extensionDir, "manifest.json"), JSON.stringify(manifest));
+    await writeFile(join(extensionDir, "playerFilter.js"), playerFilter);
+
+    await app.whenReady();
+    await loadExtension(extensionDir);
 }
 
-app.on("browser-window-created", (_, win) => {
-    if (fixBlockedEmbeds) {
+if (isFeatureEnabled("blockAds")) {
+    loadAdblockExtension().catch(error => {
+        console.error("BetterYouTubeEmbeds: Failed to load ad blocking extension", error);
+    });
+}
+
+if (isFeatureEnabled("fixBlockedEmbeds")) {
+    CspPolicies["https://www.youtube-nocookie.com/embed/"] = ["frame-src"];
+
+    app.on("browser-window-created", (_, win) => {
         win.webContents.on("did-frame-finish-load", (_, isMainFrame, processId, routingId) => {
             if (isMainFrame) {
                 return;
@@ -48,19 +83,5 @@ app.on("browser-window-created", (_, win) => {
                 runScript(frame, recoverEmbed);
             }
         });
-    }
-
-    win.webContents.on("frame-created", (_, { frame }) => {
-        frame?.once("dom-ready", () => {
-            if (!isFeatureEnabled("blockAds")) {
-                return;
-            }
-
-            if (youtubeEmbed.test(frame.url)) {
-                runScript(frame, playerFilter);
-            } else if (frame.parent && youtubeEmbed.test(frame.parent.url)) {
-                runScript(frame.parent, playerFilter);
-            }
-        });
     });
-});
+}
