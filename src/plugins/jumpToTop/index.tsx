@@ -33,12 +33,12 @@ export default definePlugin({
     patches: [{
         find: "Missing channel in Channel.renderHeaderToolbar",
         replacement: {
-            match: /(?<=renderHeaderToolbar"\);let (\i)=\[\];)/,
-            replace: "$1.push($self.renderJumpButton(this.props));"
+            match: /renderHeaderToolbar"\);let (\i)=\[\];/g,
+            replace: "$&$1.push($self.renderJumpButton(this.props));"
         }
     }],
 
-    renderJumpButton: ErrorBoundary.wrap(({ channel }: { channel: Channel }) => {
+    renderJumpButton: ErrorBoundary.wrap(({ channel }: { channel: Channel; }) => {
         if (channel.isForumPost()) {
             return null;
         }

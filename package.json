@@ -1,6 +1,6 @@
 {
     "name": "vencord",
-    "version": "1.15.22",
+    "version": "1.15.23",
     "private": "true",
     "description": "The cutest Discord client mod",
     "homepage": "https://github.com/Vendicated/Vencord#readme",
@@ -49,11 +49,9 @@
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
-        "@types/yazl": "catalog:",
         "@vencord/discord-types": "workspace:",
         "diff": "catalog:",
         "esbuild": "catalog:",
-        "eslint-plugin-path-alias": "catalog:",
         "eslint-plugin-simple-header": "catalog:",
         "eslint-plugin-simple-import-sort": "catalog:",
         "html-minifier-terser": "catalog:",
@@ -71,11 +69,10 @@
         "tsx": "catalog:",
         "type-fest": "catalog:",
         "typescript": "catalog:",
-        "typescript-transform-paths": "catalog:",
-        "zip-local": "catalog:"
+        "typescript-transform-paths": "catalog:"
     },
     "engines": {
         "node": ">=22"
     },
-    "packageManager": "pnpm@12.15.0"
+    "packageManager": "pnpm@12.29.0"
 }
