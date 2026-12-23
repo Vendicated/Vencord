@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import "./style.css";
+
+import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { getUserSettingLazy } from "@api/UserSettings";
 import { Button } from "@components/Button";
@@ -12,65 +15,132 @@ import { Heading } from "@components/Heading";
 import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
+import { classNameFactory } from "@utils/css";
+import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { Checkbox, RunningGameStore, TextInput, useEffect, UserSettingsProtoStore, useState } from "@webpack/common";
+import type { RunningGame } from "@vencord/discord-types";
+import { Checkbox, RunningGameStore, TextInput, useEffect, useRef, UserSettingsProtoStore, useState, useStateFromStores } from "@webpack/common";
 
-interface Game {
-    id?: string;
-    name: string;
-    exePath: string;
-    hidden?: boolean;
-}
+const cl = classNameFactory("vc-autoDnd-");
+const logger = new Logger("AutoDNDWhilePlaying");
 
 const StatusSettings = getUserSettingLazy<string>("status", "status")!;
 
 let savedStatus: string | null = null;
 let lastStatus: string | null = null;
+let pendingStatus: string | null = null;
+let session = 0;
+let gameChangeQueue: Promise<void> = Promise.resolve();
+let statusUpdateQueue: Promise<boolean> = Promise.resolve(true);
 
-function getGameKey(game: Game) {
+function getGameKey(game: RunningGame) {
     return game.id ?? game.exePath;
 }
 
-function isGameInList(games: Game[], selectedGames: string[]) {
-    return games.some(game =>
-        selectedGames.includes(game.id ?? "") || selectedGames.includes(game.exePath)
-    );
+function isGameKey(game: RunningGame, key: string) {
+    return key === game.id || key === game.exePath;
 }
 
-async function setStatus(status: string) {
-    lastStatus = status;
-    await StatusSettings.updateSetting(status);
+function isGameSelected(game: RunningGame, selectedGames: string[]) {
+    return selectedGames.some(key => isGameKey(game, key));
 }
 
-async function handleRunningGamesChange(games: Game[]) {
+function isGameInList(games: RunningGame[], selectedGames: string[]) {
+    return games.some(game => isGameSelected(game, selectedGames));
+}
+
+function setStatus(status: string, currentSession = session): Promise<boolean> {
+    const task = statusUpdateQueue.then(async () => {
+        if (currentSession !== session || !isPluginEnabled(settings.pluginName)) return false;
+
+        const previousStatus = lastStatus;
+        lastStatus = status;
+        pendingStatus = status;
+
+        try {
+            await StatusSettings.updateSetting(status);
+            return true;
+        } catch (e) {
+            if (lastStatus === status) lastStatus = previousStatus;
+            if (pendingStatus === status) pendingStatus = null;
+            logger.error("Failed to set status", e);
+            return false;
+        }
+    });
+
+    statusUpdateQueue = task.catch(() => false);
+    return task;
+}
+
+function restoreStatus(status: string): Promise<boolean> {
+    const task = statusUpdateQueue.then(async () => {
+        try {
+            if (StatusSettings.getSetting() === status) return true;
+
+            await StatusSettings.updateSetting(status);
+            return true;
+        } catch (e) {
+            logger.error("Failed to restore status", e);
+            return false;
+        }
+    });
+
+    statusUpdateQueue = task.catch(() => false);
+    return task;
+}
+
+async function processRunningGamesChange(games: RunningGame[], currentSession: number) {
+    if (currentSession !== session || !isPluginEnabled(settings.pluginName)) return;
+
     const status = StatusSettings.getSetting();
     const hasBlacklistedGame = settings.store.useBlacklist
-        && isGameInList(games, settings.store.blacklistedGames as string[]);
+        && isGameInList(games, settings.store.blacklistedGames);
     const hasMatchingGame = !hasBlacklistedGame && (settings.store.useWhitelist
-        ? isGameInList(games, settings.store.whitelistedGames as string[])
+        ? isGameInList(games, settings.store.whitelistedGames)
         : games.length > 0);
 
     if (hasMatchingGame) {
         if (status !== settings.store.statusToSet && status !== "invisible") {
             savedStatus ??= status;
-            await setStatus(settings.store.statusToSet);
+            await setStatus(settings.store.statusToSet, currentSession);
         }
     } else if (savedStatus) {
         const toRestore = savedStatus;
-        savedStatus = null;
 
-        if (status !== toRestore) {
-            await setStatus(toRestore);
+        if (status === toRestore || await setStatus(toRestore, currentSession)) {
+            if (savedStatus === toRestore) savedStatus = null;
         }
     }
 }
 
+function handleRunningGamesChange(games: RunningGame[]) {
+    const currentSession = session;
+    const task = gameChangeQueue.then(() => processRunningGamesChange(games, currentSession));
+    gameChangeQueue = task.catch(() => {});
+    return task;
+}
+
 function handleUserSettingsChange() {
     const status = StatusSettings.getSetting();
-    if (status !== lastStatus) {
-        lastStatus = status;
-        savedStatus = null;
+
+    if (status === lastStatus) {
+        if (pendingStatus === status) pendingStatus = null;
+        return;
     }
+
+    if (status === pendingStatus) {
+        // A delayed plugin update landed after the user picked another status, so restore their choice.
+        pendingStatus = null;
+        if (lastStatus) void setStatus(lastStatus);
+        return;
+    }
+
+    lastStatus = status;
+    savedStatus = null;
+}
+
+function selectionsEqual(a: string[], b: string[]) {
+    return a.length === b.length && a.every(game => b.includes(game));
 }
 
 function GameListComponent({ setValue, listKey, title }: {
@@ -78,27 +148,32 @@ function GameListComponent({ setValue, listKey, title }: {
     listKey: "whitelistedGames" | "blacklistedGames";
     title: string;
 }) {
-    const [games, setGames] = useState<Game[]>(() => RunningGameStore.getGamesSeen());
+    const games = useStateFromStores([RunningGameStore], () => RunningGameStore.getGamesSeen());
     const [search, setSearch] = useState("");
 
+    const persistedGames: string[] = settings.use([listKey])[listKey] ?? [];
+    const persistedGamesKey = JSON.stringify(persistedGames);
+    const [selectedGames, setSelectedGames] = useState<string[]>(() => persistedGames);
+    const selectedGamesRef = useRef(selectedGames);
+
     useEffect(() => {
-        const updateGames = () => setGames(RunningGameStore.getGamesSeen());
-        RunningGameStore.addChangeListener(updateGames);
-        updateGames();
+        if (selectionsEqual(selectedGamesRef.current, persistedGames)) return;
 
-        return () => RunningGameStore.removeChangeListener(updateGames);
-    }, []);
+        selectedGamesRef.current = persistedGames;
+        setSelectedGames(persistedGames);
+    }, [persistedGamesKey]);
 
-    const { whitelistedGames, blacklistedGames } = settings.use(["whitelistedGames", "blacklistedGames"]);
-    const selectedGames = listKey === "whitelistedGames" ? whitelistedGames : blacklistedGames;
-
-    function toggleGame(game: Game, checked: boolean) {
-        const gameKey = getGameKey(game);
-        const nextGames = checked
-            ? [...selectedGames.filter(key => key !== gameKey), gameKey]
-            : selectedGames.filter(key => key !== gameKey);
-
+    function updateSelectedGames(update: (selectedGames: string[]) => string[]) {
+        const nextGames = update(selectedGamesRef.current);
+        selectedGamesRef.current = nextGames;
+        setSelectedGames(nextGames);
         setValue(nextGames);
+    }
+
+    function toggleGame(game: RunningGame, checked: boolean) {
+        updateSelectedGames(selectedGames => checked
+            ? [...selectedGames.filter(key => !isGameKey(game, key)), getGameKey(game)]
+            : selectedGames.filter(key => !isGameKey(game, key)));
     }
 
     const sortedGames = [...games]
@@ -110,8 +185,13 @@ function GameListComponent({ setValue, listKey, title }: {
     );
 
     function selectVisibleGames() {
-        const visibleKeys = new Set(filteredGames.map(getGameKey));
-        setValue([...new Set([...selectedGames, ...visibleKeys])]);
+        updateSelectedGames(selectedGames => {
+            const nextGames = [...selectedGames];
+            for (const game of filteredGames) {
+                if (!isGameSelected(game, nextGames)) nextGames.push(getGameKey(game));
+            }
+            return nextGames;
+        });
     }
 
     const selectedCount = selectedGames.length;
@@ -134,7 +214,7 @@ function GameListComponent({ setValue, listKey, title }: {
                     <Button size="small" variant="secondary" disabled={filteredGames.length === 0} onClick={selectVisibleGames}>
                         Select all
                     </Button>
-                    <Button size="small" variant="secondary" disabled={selectedCount === 0} onClick={() => setValue([])}>
+                    <Button size="small" variant="secondary" disabled={selectedCount === 0} onClick={() => updateSelectedGames(() => [])}>
                         Clear
                     </Button>
                 </Flex>
@@ -150,14 +230,7 @@ function GameListComponent({ setValue, listKey, title }: {
             )}
 
             {sortedGames.length === 0 ? (
-                <div
-                    style={{
-                        padding: "16px",
-                        borderRadius: "8px",
-                        background: "var(--background-secondary)",
-                        textAlign: "center"
-                    }}
-                >
+                <div className={cl("empty")}>
                     <Heading tag="h5">No games found</Heading>
                     <Paragraph>
                         Open Discord's User Settings → Registered Games and add a game or launch one
@@ -167,41 +240,21 @@ function GameListComponent({ setValue, listKey, title }: {
             ) : filteredGames.length === 0 ? (
                 <Paragraph>No games match "{search}". Try a different search.</Paragraph>
             ) : (
-                <div
-                    style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        maxHeight: "280px",
-                        overflowY: "auto",
-                        scrollbarWidth: "thin",
-                        scrollbarColor: "var(--scrollbar-thin-thumb) var(--scrollbar-thin-track)",
-                        borderRadius: "8px",
-                        background: "var(--background-secondary)"
-                    }}
-                >
-                    {filteredGames.map((game, index) => {
+                <div className={cl("games")}>
+                    {filteredGames.map(game => {
                         const gameKey = getGameKey(game);
-                        const checked = selectedGames.includes(gameKey);
+                        const checked = isGameSelected(game, selectedGames);
 
                         return (
                             <label
                                 key={gameKey}
-                                style={{
-                                    display: "grid",
-                                    gridTemplateColumns: "24px minmax(0, 1fr)",
-                                    alignItems: "center",
-                                    columnGap: "8px",
-                                    minHeight: "48px",
-                                    padding: "0 12px",
-                                    cursor: "pointer",
-                                    borderBottom: index === filteredGames.length - 1 ? "none" : "1px solid var(--background-modifier-accent)"
-                                }}
+                                className={cl("game")}
                             >
                                 <Checkbox
                                     value={checked}
                                     onChange={(_, value: boolean) => toggleGame(game, value)}
                                 />
-                                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                <span className={cl("game-name")}>
                                     {game.name}
                                 </span>
                             </label>
@@ -214,7 +267,10 @@ function GameListComponent({ setValue, listKey, title }: {
 }
 
 function recheckRunningGames() {
-    void handleRunningGamesChange(RunningGameStore.getRunningGames());
+    if (isPluginEnabled(settings.pluginName)) {
+        void handleRunningGamesChange(RunningGameStore.getRunningGames())
+            .catch(e => logger.error("Failed to handle running games change", e));
+    }
 }
 
 const settings = definePluginSettings({
@@ -284,12 +340,35 @@ export default definePlugin({
     },
 
     start() {
-        lastStatus = StatusSettings.getSetting();
+        session++;
+        pendingStatus = null;
+        const status = StatusSettings.getSetting();
+        if (savedStatus && status !== lastStatus && status !== savedStatus) {
+            savedStatus = null;
+        }
+        lastStatus = status;
         UserSettingsProtoStore.addChangeListener(handleUserSettingsChange);
-        void handleRunningGamesChange(RunningGameStore.getRunningGames());
+        void statusUpdateQueue
+            .then(() => handleRunningGamesChange(RunningGameStore.getRunningGames()))
+            .catch(e => logger.error("Failed to handle running games change", e));
     },
 
     stop() {
+        session++;
+        const stopSession = session;
         UserSettingsProtoStore.removeChangeListener(handleUserSettingsChange);
+        pendingStatus = null;
+
+        const toRestore = savedStatus;
+        if (!toRestore) {
+            lastStatus = null;
+            return;
+        }
+
+        void restoreStatus(toRestore).then(restored => {
+            if (!restored || savedStatus !== toRestore || session !== stopSession) return;
+            savedStatus = null;
+            lastStatus = null;
+        });
     }
 });
