@@ -8,7 +8,6 @@ import "./style.css";
 
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
-import { getUserSettingLazy } from "@api/UserSettings";
 import { Button } from "@components/Button";
 import { ExpandableSection } from "@components/ExpandableCard";
 import { Flex } from "@components/Flex";
@@ -20,20 +19,18 @@ import { Logger } from "@utils/Logger";
 import { identity } from "@utils/misc";
 import { Queue } from "@utils/Queue";
 import definePlugin, { OptionType } from "@utils/types";
-import type { RunningGame } from "@vencord/discord-types";
-import { RunningGameStore, Select, TextInput, UserSettingsProtoStore, useState, useStateFromStores } from "@webpack/common";
+import type { RunningGame, StatusSettings, UserStatus } from "@vencord/discord-types";
+import { RunningGameStore, Select, TextInput, UserSettingsActionCreators, UserSettingsProtoStore, useState, useStateFromStores } from "@webpack/common";
 
 const cl = classNameFactory("vc-autoDnd-");
 const logger = new Logger("AutoDNDWhilePlaying");
-
-const StatusSettings = getUserSettingLazy<string>("status", "status")!;
 const statusQueue = new Queue(1);
 
-let gameStatus: string | null = null;
-let statusOverride: { original: string; applied: string; } | null = null;
+let gameStatus: UserStatus | null = null;
+let statusOverride: { original: StatusSettings; applied: StatusSettings; } | null = null;
 
 type GameRule = "set" | "block";
-type GameRules = Partial<Record<string, GameRule>>;
+type GameRules = Record<string, { name: string; rule: GameRule; }>;
 
 const ruleOptions = [
     { label: "Default", value: "default" },
@@ -41,55 +38,71 @@ const ruleOptions = [
     { label: "Block changes", value: "block" }
 ];
 
+function sameStatus(a: StatusSettings, b: StatusSettings) {
+    return a?.status?.value === b?.status?.value
+        && (a?.statusExpiresAtMs ?? "0") === (b?.statusExpiresAtMs ?? "0");
+}
+
 function handleUserSettingsChange() {
-    if (statusOverride && StatusSettings.getSetting() !== statusOverride.applied) {
+    if (statusOverride && !sameStatus(UserSettingsProtoStore.settings.status, statusOverride.applied)) {
         statusOverride = null;
     }
 }
 
-async function applyStatus(target: string | null) {
+async function applyStatus(target: UserStatus | null) {
     if (target !== gameStatus) {
         return;
     }
 
-    const current = StatusSettings.getSetting();
+    const current = UserSettingsProtoStore.settings.status;
     const previous = statusOverride;
-    if (previous && current !== previous.applied) {
+    if (previous && !sameStatus(current, previous.applied)) {
         statusOverride = null;
         return;
     }
 
-    if (current === "invisible" && !previous) {
+    if (!previous && (!target || current?.status?.value === "invisible")) {
         return;
     }
 
-    const next = target ?? previous?.original;
-    if (!next || next === current) {
+    if (target === current?.status?.value && current.statusExpiresAtMs === "0") {
         return;
     }
 
     try {
-        await StatusSettings.updateSetting(status => {
-            if (status !== current || target !== gameStatus || previous !== statusOverride) {
-                return status;
+        const actions = UserSettingsActionCreators.PreloadedUserSettingsActionCreators;
+        await actions.updateAsync("status", (status: StatusSettings) => {
+            if (target !== gameStatus || previous !== statusOverride || !sameStatus(status, current)) {
+                return false;
             }
 
-            const original = previous?.original ?? current;
-            statusOverride = next === original ? null : { original, applied: next };
-            return next;
-        });
+            const original = previous?.original ?? { ...status };
+            const expiresAt = Number(original.statusExpiresAtMs);
+            const expired = expiresAt > 0 && expiresAt <= Date.now();
+            if (target || expired) {
+                status.status = { value: target ?? "online" };
+                status.statusExpiresAtMs = "0";
+                status.statusCreatedAtMs = { value: String(Date.now()) };
+            } else {
+                status.status = original.status;
+                status.statusExpiresAtMs = original.statusExpiresAtMs;
+                status.statusCreatedAtMs = original.statusCreatedAtMs;
+            }
+
+            statusOverride = target ? { original, applied: status } : null;
+        }, 0); // INFREQUENT_USER_ACTION
     } catch (e) {
-        if (StatusSettings.getSetting() === current) {
+        if (sameStatus(UserSettingsProtoStore.settings.status, current)) {
             statusOverride = previous;
         }
         if (gameStatus === target) {
-            gameStatus = statusOverride?.applied ?? null;
+            gameStatus = statusOverride?.applied.status?.value ?? null;
         }
         logger.error("Failed to update status", e);
     }
 }
 
-function setGameStatus(target: string | null) {
+function setGameStatus(target: UserStatus | null) {
     // Keep manual status changes until the game stops matching or the target changes.
     if (gameStatus === target) {
         return;
@@ -99,23 +112,17 @@ function setGameStatus(target: string | null) {
     statusQueue.push(() => applyStatus(target));
 }
 
-function getGameRule(game: RunningGame, rules: GameRules) {
-    if (game.id && rules[game.id]) {
-        return rules[game.id];
-    }
-
-    return rules[game.exePath] ?? "default";
+function getGameKey(game: RunningGame) {
+    return game.id ?? `${game.exePath}:${game.name ?? ""}`;
 }
 
-function setGameRule(game: RunningGame, rule: GameRule | "default") {
+function setGameRule(key: string, name: string, rule: GameRule | "default") {
     const rules = { ...settings.store.gameRules };
-    const key = game.id ?? game.exePath;
-    delete rules[game.exePath];
 
     if (rule === "default") {
         delete rules[key];
     } else {
-        rules[key] = rule;
+        rules[key] = { name, rule };
     }
 
     settings.store.gameRules = rules;
@@ -123,16 +130,18 @@ function setGameRule(game: RunningGame, rule: GameRule | "default") {
 
 function handleRunningGamesChange(games: RunningGame[]) {
     const { gameRules, statusToSet } = settings.store;
-    const runningRules = games.map(game => getGameRule(game, gameRules));
+    const runningRules = games
+        .filter(game => !game.hidden)
+        .map(game => gameRules[getGameKey(game)]?.rule);
 
-    if (!games.length || runningRules.includes("block")) {
+    if (!runningRules.length || runningRules.includes("block")) {
         setGameStatus(null);
         return;
     }
 
-    const onlySelected = Object.values(gameRules).includes("set");
+    const onlySelected = Object.values(gameRules).some(entry => entry.rule === "set");
     const shouldSetStatus = !onlySelected || runningRules.includes("set");
-    setGameStatus(shouldSetStatus ? statusToSet : null);
+    setGameStatus(shouldSetStatus ? statusToSet! : null);
 }
 
 function recheckRunningGames() {
@@ -146,20 +155,31 @@ function GameList() {
     const { gameRules } = settings.use(["gameRules"]);
     const [search, setSearch] = useState("");
 
+    const rows = new Map<string, { name: string; registered: boolean; }>();
+    for (const [key, { name }] of Object.entries(gameRules)) {
+        rows.set(key, { name: name || key, registered: false });
+    }
+
+    for (const game of games) {
+        if (!game.hidden) {
+            rows.set(getGameKey(game), { name: game.name || game.exePath, registered: true });
+        }
+    }
+
     const query = search.trim().toLocaleLowerCase();
-    const filteredGames = games
-        .filter(game => !game.hidden && game.name.toLocaleLowerCase().includes(query))
-        .sort((a, b) => a.name.localeCompare(b.name));
+    const filteredGames = Array.from(rows)
+        .filter(([, game]) => game.name.toLocaleLowerCase().includes(query))
+        .sort(([, a], [, b]) => a.name.localeCompare(b.name));
 
     return (
         <Flex flexDirection="column" gap="12px">
-            <Paragraph>
-                By default, your status is changed for all games.
+            <div>
+                <Paragraph>By default, your status is changed for all games.</Paragraph>
                 <UnorderedList>
                     <li>If you set a game to "Set status", only games set to "Set status" will change your status.</li>
                     <li>If you set a game to "Block changes", your status will not be changed while that game is running.</li>
                 </UnorderedList>
-            </Paragraph>
+            </div>
 
             <Flex gap="8px">
                 <TextInput
@@ -183,19 +203,24 @@ function GameList() {
                 </Paragraph>
             ) : (
                 <div className={cl("games")}>
-                    {filteredGames.map(game => {
-                        const rule = getGameRule(game, gameRules);
+                    {filteredGames.map(([key, { name, registered }]) => {
+                        const rule = gameRules[key]?.rule ?? "default";
 
                         return (
-                            <div key={game.id ?? game.exePath} className={cl("game")}>
+                            <div key={key} className={cl("game")}>
                                 <Select
                                     options={ruleOptions}
                                     isSelected={value => value === rule}
-                                    select={value => setGameRule(game, value)}
+                                    select={value => setGameRule(key, name, value)}
                                     serialize={identity}
                                     closeOnSelect
                                 />
-                                <Paragraph className={cl("game-name")} title={game.name}>{game.name}</Paragraph>
+                                <div>
+                                    <Paragraph className={cl("game-name")} title={name}>{name}</Paragraph>
+                                    {!registered && (
+                                        <Paragraph size="xs">Not registered. Choose "Default" to remove this rule.</Paragraph>
+                                    )}
+                                </div>
                             </div>
                         );
                     })}
@@ -228,7 +253,7 @@ const settings = definePluginSettings({
                 label: "Invisible",
                 value: "invisible",
             }
-        ]
+        ] as const
     },
     gameRules: {
         type: OptionType.COMPONENT,

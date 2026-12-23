@@ -1,6 +1,6 @@
 .vc-autoDnd-games {
     border-radius: 8px;
-    background: var(--background-secondary);
+    background: var(--background-base-lower);
 }
 
 .vc-autoDnd-game {
@@ -9,7 +9,7 @@
     align-items: center;
     column-gap: 8px;
     padding: 6px 8px;
-    border-bottom: 1px solid var(--background-modifier-accent);
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 .vc-autoDnd-game:last-child {
