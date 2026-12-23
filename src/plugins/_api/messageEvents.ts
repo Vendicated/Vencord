@@ -37,8 +37,8 @@ export default definePlugin({
         {
             find: ".handleSendMessage,onResize:",
             replacement: {
-                match: /(?<=channel:\i\}\)\.then\()\i=>.+?let (\i)=\i\.\i\.parse\((\i),.+?\.getSendMessageOptions\(\{.+?uploads:(\i).+?\}\)?;(?=.+?(\i)\.flags=)(?<=\)\(({.+?})\)\.then.+?)/,
-                replace: (match, parsedMessage, channel, uploads, options, props) => "async " + match +
+                match: /(channel:\i\}\)\.then\()(\i=>.+?let (\i)=\i\.\i\.parse\((\i),.+?\.getSendMessageOptions\(\{.+?uploads:(\i).+?\}\)?;)(?=.+?(\i)\.flags=)(?<=\)\(({.+?})\)\.then.+?)/,
+                replace: (_, prefix, body, parsedMessage, channel, uploads, options, props) => prefix + "async " + body +
                     `if(await Vencord.Api.MessageEvents._handlePreSend(${channel}.id,${parsedMessage},${options},${props}))` +
                     "return{shouldClear:false,shouldRefocus:true};" +
                     // Discord overwrites attachmentsToUpload with the draft uploads, so merge the ones listeners added into them
