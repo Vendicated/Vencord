@@ -116,8 +116,18 @@ function getGameKey(game: RunningGame) {
     return game.id ?? `${game.exePath}:${game.name ?? ""}`;
 }
 
+function getGameRule(game: RunningGame, rules: GameRules) {
+    const exactRule = rules[getGameKey(game)];
+    if (exactRule) {
+        return exactRule.rule;
+    }
+
+    // Discord can keep a registered game without an ID even after it starts reporting one.
+    return Object.values(rules).find(entry => entry.name === game.name)?.rule;
+}
+
 function setGameRule(key: string, name: string, rule: GameRule | "default") {
-    const rules = { ...settings.store.gameRules };
+    const rules = { ...settings.plain.gameRules };
 
     if (rule === "default") {
         delete rules[key];
@@ -132,7 +142,7 @@ function handleRunningGamesChange(games: RunningGame[]) {
     const { gameRules, statusToSet } = settings.store;
     const runningRules = games
         .filter(game => !game.hidden)
-        .map(game => gameRules[getGameKey(game)]?.rule);
+        .map(game => getGameRule(game, gameRules));
 
     if (!runningRules.length || runningRules.includes("block")) {
         setGameStatus(null);
