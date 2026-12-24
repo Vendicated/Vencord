@@ -29,6 +29,8 @@ import { VENCORD_FILES } from "./common";
 
 const API_BASE = `https://api.github.com/repos/${gitRemote}`;
 let PendingUpdates = [] as [string, string][];
+let latestHash: string | undefined;
+let appliedHash: string | undefined;
 
 async function githubGet<T = any>(endpoint: string) {
     return fetchJson<T>(API_BASE + endpoint, {
@@ -62,16 +64,18 @@ async function fetchUpdate() {
     if (hash === gitHash)
         return false;
 
-    data.assets.forEach(({ name, browser_download_url }) => {
-        if (VENCORD_FILES.some(s => name.startsWith(s))) {
-            PendingUpdates.push([name, browser_download_url]);
-        }
-    });
+    latestHash = hash;
+    PendingUpdates = hash === appliedHash
+        ? []
+        : data.assets
+            .filter(({ name }) => VENCORD_FILES.some(s => name.startsWith(s)))
+            .map(({ name, browser_download_url }) => [name, browser_download_url]);
 
     return true;
 }
 
 async function applyUpdate() {
+    const hash = latestHash;
     const fileContents = await Promise.all(PendingUpdates.map(async ([name, url]) => {
         const contents = await fetchBuffer(url);
         return [join(__dirname, name), contents] as const;
@@ -82,6 +86,7 @@ async function applyUpdate() {
     );
 
     PendingUpdates = [];
+    appliedHash = hash;
     return true;
 }
 
