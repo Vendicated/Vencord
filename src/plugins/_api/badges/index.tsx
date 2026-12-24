@@ -156,7 +156,7 @@ export default definePlugin({
             }
         },
         {
-            find: "badge_directory_closed",
+            find: '"badge-directory-owned"',
             replacement: {
                 match: /(\i\.\i\.getBadges\((\i)\))(?=:\[\],\[\2\]\))/,
                 replace: "[...$1,...$self.getDirectoryBadges($2)]"
