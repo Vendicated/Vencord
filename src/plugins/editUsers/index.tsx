@@ -138,6 +138,13 @@ export default definePlugin({
             }
         },
         {
+            find: '"ConnectedVoiceUser"',
+            replacement: {
+                match: /(?<=\.\.\.(\i),nick:)\i(?=\?\?)/,
+                replace: "$self.getName($1.user.id,$&)"
+            }
+        },
+        {
             find: '"Result cannot be null because the message is not null"',
             replacement: {
                 match: /(?<=\bnick:)(\i\.nick)\b/,
