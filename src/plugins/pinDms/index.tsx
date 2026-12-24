@@ -114,13 +114,8 @@ export default definePlugin({
 
                 // Fix ScrollTo
                 {
-                    // Override scrollToChannel to properly account for pinned channels
-                    match: /(?<=scrollTo\(\{to:\i\}\):\(\i\+=)(\d+)\*\(.+?(?=,)/,
-                    replace: "$self.getScrollOffset(arguments[0],$1,this?.props?.padding,this?.state?.preRenderedChildren,$&)"
-                },
-                {
-                    match: /(scrollToChannel\(\i\){.{1,300})(this\.props\.privateChannelIds)/,
-                    replace: "$1[...$2,...$self.getAllUncollapsedChannels()]"
+                    match: /scrollToChannel\((\i)\)\{/,
+                    replace: "$&return $self.scrollToChannel(this,$1);"
                 },
 
             ]
@@ -245,15 +240,35 @@ export default definePlugin({
         return category.collapsed && this.instance.props.selectedChannelId !== this.getCategoryChannels(category)[channelIndex];
     },
 
-    getScrollOffset(channelId: string, rowHeight: number, padding: number, preRenderedChildren: number, originalOffset: number) {
-        if (!isPinned(channelId))
-            return (
-                (rowHeight + padding) * 2 // header
-                + rowHeight * this.getAllUncollapsedChannels().length // pins
-                + originalOffset // original pin offset minus pins
-            );
+    scrollToChannel(instance, channelId: string | null) {
+        try {
+            const list = instance._list;
+            if (!list) return;
 
-        return rowHeight * (this.getAllUncollapsedChannels().indexOf(channelId) + preRenderedChildren) + padding;
+            if (channelId != null) {
+                for (let index = 0; index < categoryLen(); index++) {
+                    const category = getCategoryByIndex(index);
+                    const row = this.getCategoryChannels(category).indexOf(channelId);
+                    if (row === -1) continue;
+
+                    if (!this.isChannelHidden(index + 1, row))
+                        list.scrollToIndex({ section: index + 1, row, padding: 8 });
+                    return;
+                }
+
+                const row = instance.props.privateChannelIds.indexOf(channelId);
+                if (row !== -1) {
+                    const section = categoryLen() + 1;
+                    if (!this.isChannelHidden(section, row))
+                        list.scrollToIndex({ section, row, padding: 8 });
+                    return;
+                }
+            }
+
+            list.scrollTo({ to: 0 });
+        } catch (error) {
+            console.error("[PinDMs] Failed to scroll to channel", error);
+        }
     },
 
     renderCategory: ErrorBoundary.wrap(({ section }: { section: number; }) => {
