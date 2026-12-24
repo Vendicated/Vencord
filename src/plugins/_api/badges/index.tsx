@@ -179,10 +179,12 @@ export default definePlugin({
     userProfileBadge: ContributorBadge,
 
     async start() {
-        await loadBadges();
+        const refresh = () => loadBadges().catch(e => new Logger("BadgeAPI").error("Failed to load badges", e));
 
         clearInterval(intervalId);
-        intervalId = setInterval(loadBadges, 1000 * 60 * 30); // 30 minutes
+        intervalId = setInterval(refresh, 1000 * 60 * 30);
+
+        await refresh();
     },
 
     async stop() {

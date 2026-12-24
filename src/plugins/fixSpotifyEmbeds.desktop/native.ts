@@ -40,7 +40,7 @@ app.on("browser-window-created", (_, win) => {
                 if (!settings?.enabled) return;
 
                 frame.executeJavaScript(`
-                    globalThis._vcVolume = ${settings.volume / 100};
+                    globalThis._vcVolume = ${(settings.volume ?? 10) / 100};
                     const original = Audio.prototype.play;
                     Audio.prototype.play = function() {
                         this.volume = _vcVolume;

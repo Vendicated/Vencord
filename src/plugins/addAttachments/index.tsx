@@ -7,6 +7,7 @@
 import { ChatBarButton } from "@api/ChatButtons";
 import { ClockIcon, UploadIcon } from "@components/Icons";
 import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import { pluralise } from "@utils/misc";
 import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
@@ -34,6 +35,15 @@ function chooseAttachments(channelId: string, messageId: string, existingAttachm
 }
 
 async function addAttachments(channelId: string, messageId: string, existingAttachmentCount: number, files: FileList) {
+    try {
+        await uploadAttachments(channelId, messageId, existingAttachmentCount, files);
+    } catch (e) {
+        new Logger("AddAttachments").error("Failed to add attachments", e);
+        showToast({ text: "Failed to add attachments.", variant: "critical" });
+    }
+}
+
+async function uploadAttachments(channelId: string, messageId: string, existingAttachmentCount: number, files: FileList) {
     if (!files) return;
 
     if (files.length + existingAttachmentCount > 10) {
@@ -66,11 +76,15 @@ async function addAttachments(channelId: string, messageId: string, existingAtta
             fetch(file.upload_url, {
                 method: "PUT",
                 body: files[i]
-            }).then(() => ({
-                id: file.id,
-                uploaded_filename: file.upload_filename,
-                filename: files[i].name
-            }))
+            }).then(res => {
+                if (!res.ok) throw new Error(`Upload failed with status ${res.status}`);
+
+                return {
+                    id: file.id,
+                    uploaded_filename: file.upload_filename,
+                    filename: files[i].name
+                };
+            })
         )
     );
 

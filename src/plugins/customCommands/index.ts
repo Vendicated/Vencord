@@ -31,16 +31,25 @@ import { getTag, getTags, removeTag, settings, Tag } from "./settings";
 const CustomCommandsMarker = Symbol("CustomCommands");
 const ArgumentRegex = /{{(.+?)}}/g;
 
+function parseArgument(value: string) {
+    const [name, ...defaultValue] = value.split("=");
+
+    return {
+        name: name.trim().toLowerCase(),
+        defaultValue: defaultValue.length ? defaultValue.join("=").trim() : null
+    };
+}
+
 export function parseTagArguments(message: string) {
     const args = [] as { name: string, defaultValue: string | null; }[];
 
     for (const [, value] of message.matchAll(ArgumentRegex)) {
-        const [name, defaultValue] = value.split("=").map(s => s.trim());
+        const { name, defaultValue } = parseArgument(value);
 
         if (!name) continue;
         if (args.some(arg => arg.name === name)) continue;
 
-        args.push({ name: name.toLowerCase(), defaultValue: defaultValue ?? null });
+        args.push({ name, defaultValue });
     }
 
     return args;
@@ -73,8 +82,8 @@ export function registerTagCommand(tag: Tag) {
 
             const response = tag.message
                 .replace(ArgumentRegex, (fullMatch, value: string) => {
-                    const [argName, defaultValue] = value.split("=").map(s => s.trim());
-                    return findOption(args, argName, null) ?? defaultValue ?? fullMatch;
+                    const { name, defaultValue } = parseArgument(value);
+                    return findOption(args, name, null) ?? defaultValue ?? fullMatch;
                 })
                 .replaceAll("\\n", "\n");
 
