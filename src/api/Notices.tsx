@@ -75,13 +75,15 @@ export function showNotice(messageOrNotice: ReactNode | NoticeOptions, buttonTex
         ? messageOrNotice
         : buildLegacyNotice(messageOrNotice, buttonText!, onOkClick!);
 
-    if (!isPrimitiveReactNode(notice.message))
-        messageOrNotice = <ErrorBoundary fallback={() => "Error Showing Notice"}>{notice.message}</ErrorBoundary>;
+    const message = isPrimitiveReactNode(notice.message)
+        ? notice.message
+        : <ErrorBoundary fallback={() => "Error Showing Notice"}>{notice.message}</ErrorBoundary>;
 
     const fullNotice: Notice = {
         id: crypto.randomUUID(),
         buttonText: notice.buttonText || "Dismiss",
         ...notice,
+        message,
         callback(event: MouseEvent<HTMLButtonElement>) {
             const dismiss = async () => {
                 if (currentNotice === fullNotice) {

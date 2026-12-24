@@ -227,7 +227,7 @@ export default definePlugin({
                     titleString = message.author.username.trim();
                     break;
                 case ChannelTypes.GROUP_DM:
-                    const channelName = channel.name.trim() ?? channel.rawRecipients.map(e => e.username).join(", ");
+                    const channelName = channel.name.trim() || channel.rawRecipients.map(e => e.username).join(", ");
                     titleString = `${message.author.username} (${channelName})`;
                     break;
             }
@@ -320,9 +320,14 @@ export default definePlugin({
 });
 
 function shouldIgnoreForChannelType(channel: Channel) {
-    if (channel.type === ChannelTypes.DM && settings.store.dmNotifications) return false;
-    if (channel.type === ChannelTypes.GROUP_DM && settings.store.groupDmNotifications) return false;
-    else return !settings.store.serverNotifications;
+    switch (channel.type) {
+        case ChannelTypes.DM:
+            return !settings.store.dmNotifications;
+        case ChannelTypes.GROUP_DM:
+            return !settings.store.groupDmNotifications;
+        default:
+            return !settings.store.serverNotifications;
+    }
 }
 
 function sendMsgNotif(titleString: string, content: string, message: Message) {
