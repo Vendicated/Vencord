@@ -11,7 +11,20 @@ import { runInNewContext } from "node:vm";
 
 import ts from "typescript";
 
-const source = readFileSync(new URL("../../src/plugins/pinDms/index.tsx", import.meta.url), "utf8");
+function loadModule(path, dependencies = {}, console = globalThis.console) {
+    const exports = {};
+    const source = readFileSync(new URL(path, import.meta.url), "utf8");
+    runInNewContext(ts.transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React }
+    }).outputText, {
+        exports,
+        require: id => ({ __esModule: true, ...dependencies[id] }),
+        console
+    });
+    return exports;
+}
+
+const { canonicalizeMatch } = loadModule("../../src/utils/patches.ts");
 
 function setup(categories, privateChannelIds = [], recentChannels = []) {
     const store = { pinOrder: 1 };
@@ -31,15 +44,9 @@ function setup(categories, privateChannelIds = [], recentChannels = []) {
             getAllUncollapsedChannels: () => categories.filter(category => !category.collapsed).flatMap(category => category.channels)
         }
     };
-    const exports = {};
-    runInNewContext(ts.transpileModule(source, {
-        compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React }
-    }).outputText, {
-        exports,
-        require: id => ({ __esModule: true, ...dependencies[id] }),
-        console: { error: (...args) => errors.push(args) }
-    });
-    const plugin = exports.default;
+    const plugin = loadModule("../../src/plugins/pinDms/index.tsx", dependencies, {
+        error: (...args) => errors.push(args)
+    }).default;
     const instance = {
         props: { privateChannelIds, selectedChannelId: null, padding: 8 },
         state: { preRenderedChildren: 1 },
@@ -53,7 +60,7 @@ function setup(categories, privateChannelIds = [], recentChannels = []) {
     plugin.sections = [1, ...categories.map(category => category.channels.length || 1), privateChannelIds.length];
     let scrollMethod = "scrollToChannel(e){if(null==this._list)return;let{padding:t}=this.props,{preRenderedChildren:n}=this.state,i=null!=e?this.props.privateChannelIds.indexOf(e):-1,r=0;i<0||null==e?this._list.scrollTo({to:r}):(r+=44*(i+n)+t,this._list.scrollIntoViewRect({start:Math.max(r-8,0),end:r+44+8}))}";
     for (const { match, replace } of plugin.patches[0].replacement) {
-        scrollMethod = scrollMethod.replace(new RegExp(match.source.replaceAll("\\i", "[\\w$]+"), match.flags), replace);
+        scrollMethod = scrollMethod.replace(canonicalizeMatch(match), replace);
     }
     instance.scrollToChannel = runInNewContext(`({${scrollMethod}}).scrollToChannel`, { $self: plugin });
     return { plugin, instance, store, calls, errors };
@@ -121,4 +128,56 @@ test("an unmounted list or a failing scroller cannot crash Discord", () => {
     instance._list = null;
     assert.doesNotThrow(() => instance.scrollToChannel("a"));
     assert.deepEqual(calls, []);
+});
+
+function viewport(instance, sections, scrollTop, height = 120) {
+    let offset = instance.props.padding;
+    const rectangles = sections.map((heights, section) => {
+        if (heights.length && section !== 0) offset += 24;
+        return heights.map(rowHeight => {
+            const start = offset;
+            offset += rowHeight;
+            return { start, end: offset };
+        });
+    });
+    const state = { scrollTop };
+    // Model scrollToIndex's visibility contract; live Discord testing is still required.
+    instance._list.scrollIntoViewRect = ({ start, end, padding = 0 }) => {
+        if (start - padding < state.scrollTop) state.scrollTop = start - padding;
+        else if (end + padding > state.scrollTop + height) state.scrollTop = end + padding - height;
+    };
+    instance._list.scrollToIndex = ({ section, row, padding }) => {
+        instance._list.scrollIntoViewRect({ ...rectangles[section][row], padding });
+    };
+    return state;
+}
+
+test("visible custom pins stay still at every DM density", () => {
+    for (const rowHeight of [40, 44, 50]) {
+        for (const count of [1, 10, 100]) {
+            const channels = Array.from({ length: count }, (_, index) => String(index));
+            const { instance } = setup([{ channels }]);
+            const targetTop = 8 + 67 + 25 + 40 + 24 + rowHeight * (count - 1);
+            const state = viewport(instance, [[67, 25, 40], channels.map(() => rowHeight), []], targetTop - 16);
+            instance.scrollToChannel(String(count - 1));
+            assert.equal(state.scrollTop, targetTop - 16);
+        }
+    }
+});
+
+test("a DM near the bottom scrolls only enough to reveal its padded row", () => {
+    const { instance } = setup([{ channels: ["pin"] }], ["a", "b"]);
+    // b occupies [276, 326], so a viewport ending at 300 needs to move 34px.
+    const state = viewport(instance, [[67, 25, 40], [44], [44, 50]], 180);
+    instance.scrollToChannel("b");
+    assert.equal(state.scrollTop, 214);
+});
+
+test("collapsed rows before a selected pin do not add scroll distance", () => {
+    const { instance } = setup([{ channels: ["a", "b", "c"], collapsed: true }]);
+    instance.props.selectedChannelId = "c";
+    // Only c has height; its top is 164 regardless of its category row index.
+    const state = viewport(instance, [[67, 25, 40], [0, 0, 44], []], 140);
+    instance.scrollToChannel("c");
+    assert.equal(state.scrollTop, 140);
 });
