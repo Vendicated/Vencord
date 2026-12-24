@@ -44,7 +44,7 @@ const UrlReplacementRules: Record<string, URLReplacementRule> = {
         match: /^https:\/\/(steamcommunity\.com|(?:help|store)\.steampowered\.com)\/.+$/,
         replace: match => `steam://openurl/${match}`,
         description: "Open Steam links in the Steam app",
-        shortlinkMatch: /^https:\/\/s.team\/.+$/,
+        shortlinkMatch: /^https:\/\/s\.team\/.+$/,
         accountViewReplace: userId => `steam://openurl/https://steamcommunity.com/profiles/${userId}`,
     },
     epic: {
@@ -59,7 +59,7 @@ const UrlReplacementRules: Record<string, URLReplacementRule> = {
     },
     itunes: {
         match: /^https:\/\/(?:geo\.)?music\.apple\.com\/([a-z]{2}\/)?(album|artist|playlist|song|curator)\/([^/?#]+)\/?([^/?#]+)?(?:\?.*)?(?:#.*)?$/,
-        replace: (_, lang, type, name, id) => id ? `itunes://music.apple.com/us/${type}/${name}/${id}` : `itunes://music.apple.com/us/${type}/${name}`,
+        replace: (_, store = "us/", type, name, id) => `itunes://music.apple.com/${store}${type}/${name}${id ? `/${id}` : ""}`,
         displayName: "iTunes",
         description: "Open Apple Music links in the iTunes app"
     },
@@ -129,9 +129,9 @@ export default definePlugin({
         for (const [key, rule] of Object.entries(UrlReplacementRules)) {
             if (!pluginSettings.store[key]) continue;
 
-            if (rule.shortlinkMatch?.test(url)) {
+            if (!IS_WEB && rule.shortlinkMatch?.test(url)) {
                 event?.preventDefault();
-                url = await Native.resolveRedirect(url);
+                url = await Native.resolveRedirect(url).catch(() => url);
             }
 
             if (rule.match.test(url)) {

@@ -85,7 +85,7 @@ async function getRecentTracks(apiKey: string) {
 async function isKeyError(res: Response) {
     if (res.status === 429) return true;
     if (res.status === 403) {
-        const json = await res.json().catch(() => null);
+        const json = await res.clone().json().catch(() => null);
         if (json?.error !== LastFmError.LoginRequired) return true;
     }
     return false;
@@ -125,7 +125,7 @@ export const LastFMScrobbler: ScrobblerBackend = {
             if (settings.store.apiKey && settings.store.apiKey !== unusableUserApiKey) {
                 const res = await getRecentTracks(settings.store.apiKey);
                 if (!await isKeyError(res))
-                    return responseToTrackData(res);
+                    return await responseToTrackData(res);
 
                 unusableUserApiKey = settings.store.apiKey;
                 logger.debug("User API key is unusable");

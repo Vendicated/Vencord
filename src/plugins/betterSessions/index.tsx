@@ -156,10 +156,14 @@ export default definePlugin({
             url: Constants.Endpoints.AUTH_SESSIONS
         });
 
+        const isFirstCheck = savedSessionsCache.size === 0;
+
         for (const session of data.body.user_sessions) {
             if (savedSessionsCache.has(session.id_hash)) continue;
 
-            savedSessionsCache.set(session.id_hash, { name: "", isNew: true });
+            savedSessionsCache.set(session.id_hash, { name: "", isNew: !isFirstCheck });
+            if (isFirstCheck) continue;
+
             showNotification({
                 title: "BetterSessions",
                 body: `New session:\n${session.client_info.os} · ${session.client_info.platform} · ${session.client_info.location}`,

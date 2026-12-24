@@ -31,12 +31,12 @@ import { installExt } from "./utils/extensions";
 if (IS_VESKTOP || !IS_VANILLA) {
     app.whenReady().then(() => {
         protocol.handle("vencord", ({ url: unsafeUrl }) => {
-            let url = decodeURI(unsafeUrl).slice("vencord://".length).replace(/\?v=\d+$/, "");
+            let url = unsafeUrl.slice("vencord://".length).replace(/\?v=\d+$/, "");
 
             if (url.endsWith("/")) url = url.slice(0, -1);
 
             if (url.startsWith("/themes/")) {
-                const theme = url.slice("/themes/".length);
+                const theme = decodeURIComponent(url.slice("/themes/".length));
 
                 const safeUrl = ensureSafePath(THEMES_DIR, theme);
                 if (!safeUrl) {

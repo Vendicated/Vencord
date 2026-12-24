@@ -363,10 +363,6 @@ export const initPluginManager = onlyOnce(function init() {
         if (p.renderMessageDecoration) neededApiPlugins.add("MessageDecorationsAPI");
         if (p.messagePopoverButton) neededApiPlugins.add("MessagePopoverAPI");
         if (p.userProfileBadge) neededApiPlugins.add("BadgeAPI");
-
-        for (const key of pluginKeysToBind) {
-            p[key] &&= p[key].bind(p) as any;
-        }
     }
 
     for (const p of neededApiPlugins) {
@@ -375,6 +371,10 @@ export const initPluginManager = onlyOnce(function init() {
     }
 
     for (const p of pluginsValues) {
+        for (const key of pluginKeysToBind) {
+            p[key] &&= p[key].bind(p) as any;
+        }
+
         if (p.settings) {
             p.settings.pluginName = p.name;
 

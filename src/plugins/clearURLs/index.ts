@@ -20,6 +20,7 @@ import {
     MessageObject
 } from "@api/MessageEvents";
 import { Devs } from "@utils/constants";
+import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 
 const CLEAR_URLS_JSON_URL = "https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json";
@@ -54,12 +55,20 @@ export default definePlugin({
     authors: [Devs.adryd, Devs.thororen],
 
     rules: [] as RuleSet[],
+    retryTimeout: undefined as ReturnType<typeof setTimeout> | undefined,
 
     async start() {
-        await this.createRules();
+        try {
+            await this.createRules();
+        } catch (e) {
+            new Logger("ClearURLs").error("Failed to load rules, retrying in a minute", e);
+            if (this.started)
+                this.retryTimeout = setTimeout(() => this.start(), 60_000);
+        }
     },
 
     stop() {
+        clearTimeout(this.retryTimeout);
         this.rules = [];
     },
 
@@ -80,7 +89,7 @@ export default definePlugin({
         for (const [name, provider] of Object.entries(res.providers)) {
             const urlPattern = new RegExp(provider.urlPattern, "i");
 
-            const rules = provider.rules?.map(rule => new RegExp(rule, "i"));
+            const rules = provider.rules?.map(rule => new RegExp(`^(?:${rule})$`, "i"));
             const rawRules = provider.rawRules?.map(rule => new RegExp(rule, "i"));
             const exceptions = provider.exceptions?.map(ex => new RegExp(ex, "i"));
 
