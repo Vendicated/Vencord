@@ -75,6 +75,16 @@ export const settings = definePluginSettings({
         description: "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
         default: false
     },
+    autoTranslateReceived: {
+        type: OptionType.BOOLEAN,
+        description: "Automatically translate incoming messages and recently loaded messages",
+        default: false
+    },
+    autoTranslateReceivedChannels: {
+        type: OptionType.STRING,
+        description: "Optional comma-separated channel IDs to auto-translate incoming messages in (leave empty for all channels)",
+        default: ""
+    },
     showAutoTranslateTooltip: {
         type: OptionType.BOOLEAN,
         description: "Show a tooltip on the chat bar button when a message is auto-translated",

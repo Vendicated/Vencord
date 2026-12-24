@@ -19,17 +19,76 @@
 import { Message } from "@vencord/discord-types";
 import { Parser, useEffect, useState } from "@webpack/common";
 
+import { settings } from "./settings";
 import { TranslateIcon } from "./TranslateIcon";
 import { cl, TranslationValue } from "./utils";
 
+const MAX_CACHE_SIZE = 500;
+
 interface TranslationSetter {
     messageId: string;
-    handleTranslation(v: TranslationValue): void;
+    handleTranslation(v: TranslationValue | undefined): void;
 }
 
 const TranslationSetters = new Set<TranslationSetter>();
+const translationCache = new Map<string, TranslationValue>();
+const dismissedMessages = new Set<string>();
+let currentConfigKey = "";
+
+function getConfigKey(): string {
+    return `${settings.store.service}:${settings.store.receivedInput}:${settings.store.receivedOutput}`;
+}
+
+export function ensureCacheConfig(): boolean {
+    const key = getConfigKey();
+    if (key === currentConfigKey) return false;
+
+    currentConfigKey = key;
+    clearTranslationCache();
+    return true;
+}
+
+export function getCachedTranslation(messageId: string): TranslationValue | undefined {
+    ensureCacheConfig();
+    return translationCache.get(messageId);
+}
+
+export function hasDismissedTranslation(messageId: string): boolean {
+    ensureCacheConfig();
+    return dismissedMessages.has(messageId);
+}
+
+export function invalidateTranslation(messageId: string) {
+    translationCache.delete(messageId);
+    dismissedMessages.delete(messageId);
+
+    for (const setter of TranslationSetters) {
+        if (setter.messageId === messageId) {
+            setter.handleTranslation(undefined);
+        }
+    }
+}
+
+export function clearTranslationCache() {
+    translationCache.clear();
+    dismissedMessages.clear();
+
+    for (const setter of TranslationSetters) {
+        setter.handleTranslation(undefined);
+    }
+}
 
 export function handleTranslate(messageId: string, data: TranslationValue) {
+    ensureCacheConfig();
+
+    if (translationCache.size >= MAX_CACHE_SIZE && !translationCache.has(messageId)) {
+        const oldestKey = translationCache.keys().next().value;
+        if (oldestKey) translationCache.delete(oldestKey);
+    }
+
+    dismissedMessages.delete(messageId);
+    translationCache.set(messageId, data);
+
     for (const setter of TranslationSetters) {
         if (setter.messageId === messageId) {
             setter.handleTranslation(data);
@@ -49,7 +108,9 @@ function Dismiss({ onDismiss }: { onDismiss: () => void; }) {
 }
 
 export function TranslationAccessory({ message }: { message: Message; }) {
-    const [translation, setTranslation] = useState<TranslationValue>();
+    const [translation, setTranslation] = useState<TranslationValue | undefined>(
+        () => getCachedTranslation(message.id)
+    );
 
     useEffect(() => {
         // Ignore MessageLinkEmbeds messages
@@ -62,7 +123,7 @@ export function TranslationAccessory({ message }: { message: Message; }) {
 
         TranslationSetters.add(setter);
         return () => void TranslationSetters.delete(setter);
-    }, []);
+    }, [message.id]);
 
     if (!translation) return null;
 
@@ -71,7 +132,11 @@ export function TranslationAccessory({ message }: { message: Message; }) {
             <TranslateIcon width={16} height={16} className={cl("accessory-icon")} />
             {Parser.parse(translation.text)}
             <br />
-            (translated from {translation.sourceLanguage} - <Dismiss onDismiss={() => setTranslation(undefined)} />)
+            (translated from {translation.sourceLanguage} - <Dismiss onDismiss={() => {
+                translationCache.delete(message.id);
+                dismissedMessages.add(message.id);
+                setTranslation(undefined);
+            }} />)
         </span>
     );
 }

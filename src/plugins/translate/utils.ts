@@ -19,12 +19,22 @@
 import { classNameFactory } from "@utils/css";
 import { onlyOnce } from "@utils/onlyOnce";
 import { PluginNative } from "@utils/types";
+import { Message } from "@vencord/discord-types";
 import { showToast } from "@webpack/common";
 
 import { DeeplLanguages, deeplLanguageToGoogleLanguage, GoogleLanguages, KagiLanguages } from "./languages";
 import { resetLanguageDefaults, settings } from "./settings";
 
 export const cl = classNameFactory("vc-trans-");
+
+export function getMessageContent(message: Message) {
+    // Message snapshots is an array, which allows for nested snapshots, which Discord does not do yet.
+    // no point collecting content or rewriting this to render in a certain way that makes sense
+    // for something currently impossible.
+    return message.content
+        || message.messageSnapshots?.[0]?.message.content
+        || message.embeds?.find(embed => embed.type === "auto_moderation_message")?.rawDescription || "";
+}
 
 const Native = VencordNative.pluginHelpers.Translate as PluginNative<typeof import("./native")>;
 
@@ -66,7 +76,11 @@ export const getLanguages = () => {
     }
 };
 
-export async function translate(kind: "received" | "sent", text: string): Promise<TranslationValue> {
+export async function translate(
+    kind: "received" | "sent",
+    text: string,
+    options?: { silent?: boolean; }
+): Promise<TranslationValue> {
     const translate = IS_WEB ? googleTranslate : (() => {
         switch (settings.store.service) {
             case "google":
@@ -89,7 +103,9 @@ export async function translate(kind: "received" | "sent", text: string): Promis
             ? e
             : "Something went wrong. If this issue persists, please check the console or ask for help in the support server.";
 
-        showToast({ text: userMessage, variant: "critical" });
+        if (!options?.silent) {
+            showToast({ text: userMessage, variant: "critical" });
+        }
 
         throw e instanceof Error
             ? e
