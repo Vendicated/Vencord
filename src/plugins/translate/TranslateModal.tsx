@@ -23,7 +23,9 @@ import { Margins } from "@components/margins";
 import { RenderModalProps } from "@vencord/discord-types";
 import { Modal, openModal, SearchableSelect, useMemo } from "@webpack/common";
 
+import { clearAutoTranslateState, enqueueLoadedChannelMessages } from "./autoTranslate";
 import { settings } from "./settings";
+import { ensureCacheConfig } from "./TranslationAccessory";
 import { getLanguages } from "./utils";
 
 const LanguageSettingKeys = ["receivedInput", "receivedOutput", "sentInput", "sentOutput"] as const;
@@ -53,7 +55,13 @@ function LanguageSelect({ settingsKey, includeAuto }: { settingsKey: typeof Lang
                 placeholder="Select a language"
                 maxVisibleItems={5}
                 closeOnSelect={true}
-                onChange={v => settings.store[settingsKey] = v}
+                onChange={v => {
+                    settings.store[settingsKey] = v;
+                    if (settingsKey.startsWith("received") && ensureCacheConfig()) {
+                        clearAutoTranslateState();
+                        enqueueLoadedChannelMessages();
+                    }
+                }}
             />
         </section>
     );
@@ -68,6 +76,27 @@ function AutoTranslateToggle() {
             description={settings.def.autoTranslate.description}
             value={value}
             onChange={v => settings.store.autoTranslate = v}
+            hideBorder
+        />
+    );
+}
+
+function AutoTranslateReceivedToggle() {
+    const value = settings.use(["autoTranslateReceived"]).autoTranslateReceived;
+
+    return (
+        <FormSwitch
+            title="Auto Translate Received"
+            description={settings.def.autoTranslateReceived.description}
+            value={value}
+            onChange={v => {
+                settings.store.autoTranslateReceived = v;
+                if (v) {
+                    enqueueLoadedChannelMessages();
+                } else {
+                    clearAutoTranslateState();
+                }
+            }}
             hideBorder
         />
     );
@@ -91,6 +120,7 @@ function TranslateModal({ rootProps }: { rootProps: RenderModalProps; }) {
             <Divider className={Margins.bottom16} />
 
             <AutoTranslateToggle />
+            <AutoTranslateReceivedToggle />
         </Modal>
     );
 }

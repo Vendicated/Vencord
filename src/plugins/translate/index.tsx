@@ -24,10 +24,19 @@ import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { Menu } from "@webpack/common";
 
+import {
+    clearAutoTranslateState,
+    enqueueAutoTranslate,
+    enqueueAutoTranslateBatch,
+    handleChannelSelect,
+    handleMessageUpdate,
+    isChannelInAllowlist,
+    toggleChannelAutoTranslate
+} from "./autoTranslate";
 import { settings } from "./settings";
 import { setShouldShowTranslateEnabledTooltip, TranslateChatBarIcon, TranslateIcon } from "./TranslateIcon";
 import { handleTranslate, TranslationAccessory } from "./TranslationAccessory";
-import { translate } from "./utils";
+import { getMessageContent, translate } from "./utils";
 
 const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
     const content = document.getSelection()?.toString() || getMessageContent(message);
@@ -51,14 +60,19 @@ const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { m
 };
 
 
-function getMessageContent(message: Message) {
-    // Message snapshots is an array, which allows for nested snapshots, which Discord does not do yet.
-    // no point collecting content or rewriting this to render in a certain way that makes sense
-    // for something currently impossible.
-    return message.content
-        || message.messageSnapshots?.[0]?.message.content
-        || message.embeds?.find(embed => embed.type === "auto_moderation_message")?.rawDescription || "";
-}
+const channelCtxPatch: NavContextMenuPatchCallback = (children, { channel }) => {
+    if (!channel?.id) return;
+
+    const group = findGroupChildrenByChildId("mark-channel-read", children) ?? children;
+    group.push(
+        <Menu.MenuCheckboxItem
+            id="vc-trans-auto-channel"
+            label="Auto-Translate Channel"
+            checked={isChannelInAllowlist(channel.id)}
+            action={() => toggleChannelAutoTranslate(channel.id)}
+        />
+    );
+};
 
 let tooltipTimeout: any;
 
@@ -69,10 +83,33 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.AshtonMemer, Devs.koish1],
     settings,
     contextMenus: {
-        "message": messageCtxPatch
+        "message": messageCtxPatch,
+        "channel-context": channelCtxPatch,
+        "thread-context": channelCtxPatch,
+        "gdm-context": channelCtxPatch
     },
     // not used, just here in case some other plugin wants it or w/e
     translate,
+
+    flux: {
+        MESSAGE_CREATE({ message, optimistic }: { message: Message; optimistic?: boolean; }) {
+            if (optimistic) return;
+            enqueueAutoTranslate(message);
+        },
+        MESSAGE_UPDATE({ message }: { message: Message; }) {
+            handleMessageUpdate(message);
+        },
+        LOAD_MESSAGES_SUCCESS({ messages }: { messages: Message[]; }) {
+            enqueueAutoTranslateBatch(messages);
+        },
+        CHANNEL_SELECT({ channelId }: { channelId?: string; }) {
+            handleChannelSelect(channelId);
+        }
+    },
+
+    stop() {
+        clearAutoTranslateState();
+    },
 
     renderMessageAccessory: props =>
         !props.isMessageSnapshot
