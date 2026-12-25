@@ -127,7 +127,7 @@ export interface StatusSettings {
     statusExpiresAtMs: string;
     status: { value: UserStatus; } | null;
     showCurrentGame: boolean;
-    statusCreatedAtMs: string;
+    statusCreatedAtMs?: { value: string; };
 }
 
 export interface LocalizationSettings {
