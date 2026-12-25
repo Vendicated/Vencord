@@ -56,7 +56,17 @@ type KeysOfType<Object, Type> = {
 }[keyof Object];
 
 function Switches() {
-    const settings = useSettings(["useQuickCss", "disableBackgroundOptimization", "enableReactDevtools", "frameless", "nativeTitleBar", "transparent", "winCtrlQ", "disableMinSize"]);
+    const settings = useSettings([
+        "useQuickCss",
+        "blockPhoenix",
+        "disableBackgroundOptimization",
+        "enableReactDevtools",
+        "frameless",
+        "nativeTitleBar",
+        "transparent",
+        "winCtrlQ",
+        "disableMinSize"
+    ]);
     const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
 
     const Switches = [
@@ -75,6 +85,12 @@ function Switches() {
             title: "Block Discord Analytics",
             description: NoTrack.settings.def.disableAnalytics.description,
             restartRequired: NoTrack.settings.def.disableAnalytics.restartNeeded,
+        },
+        IS_DISCORD_DESKTOP && {
+            key: "blockPhoenix",
+            title: "Block Discord Phoenix",
+            description: "Stop Discord from switching to Phoenix, which isn't supported by Vencord",
+            restartRequired: true
         },
         IS_DISCORD_DESKTOP && {
             key: "disableBackgroundOptimization",

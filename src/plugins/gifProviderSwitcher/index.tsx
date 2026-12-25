@@ -98,6 +98,25 @@ export default definePlugin({
                 }
             ]
         },
+        // The redesigned picker fetches trending GIFs directly and caches them by locale.
+        {
+            find: '"gif-trending"',
+            group: true,
+            replacement: [
+                {
+                    match: /(?<=children:\(0,\i\.jsx\)\()(\i),{(?=query:[^}]{0,180}?isShowingSearchResults:)/,
+                    replace: "$self.SearchWrapper,{Component:$1,"
+                },
+                {
+                    match: /\(0,\i\.\i\)\(\[(\i\.default)\],\(\)=>\1\.locale\)(?=.{0,400}?\.GIFS_TRENDING_GIFS\b)/,
+                    replace: "$self.useTrendingKey($&)"
+                },
+                {
+                    match: /await \i\.\i\.get\({url:\i\.\i\.GIFS_TRENDING_GIFS,/,
+                    replace: "$self.shouldReplace?{body:await $self.provider.getTrending(50)}:$&"
+                }
+            ]
+        },
         {
             find: '"GIF_PICKER_TRENDING_FETCH_SUCCESS",trendingCategories:',
             replacement: [
@@ -164,15 +183,18 @@ export default definePlugin({
         return providers[settings.store.provider!];
     },
 
-    SearchWrapper: ErrorBoundary.wrap(({ Component, ...props }) => {
-        let { placeholder, "aria-label": ariaLabel, ref, query, onChange } = props;
+    useTrendingKey(locale: string) {
+        const { provider } = settings.use(["provider"]);
+        return provider === "klipy" ? locale : `${provider}:${locale}`;
+    },
 
+    SearchWrapper: ErrorBoundary.wrap(({ Component, ...props }) => {
+        let { placeholder, "aria-label": ariaLabel } = props;
+        const { ref, query, onChange, onClear } = props;
         const { provider } = settings.use(["provider"]);
 
-        // restProps contains `autoFocus: true`, which should in theory focus the input automatically.
-        // However, for whatever reason it focuses our Select instead, despite that not having autoFocus.
-        // Discord is probably focusing it somewhere else for whatever reason, solved via this effect
-        useEffect(() => ref?.current?.focus(), [ref]);
+        // Discord focuses the provider dropdown instead of the search bar.
+        useEffect(() => ref?.current?.focus(), [ref, provider]);
 
         if (provider !== "klipy") {
             const name = provider![0].toUpperCase() + provider!.slice(1);
@@ -182,24 +204,20 @@ export default definePlugin({
 
         return (
             <div className="vc-tenorGifSearch-wrapper">
-                <Component placeholder={placeholder} aria-label={ariaLabel} ref={ref} {...props} />
+                <Component {...props} placeholder={placeholder} aria-label={ariaLabel} />
                 <Select
                     placeholder="Provider"
                     options={settings.def.provider.options}
                     isSelected={v => v === provider}
                     select={v => {
+                        if (v === provider) return;
                         settings.store.provider = v;
 
-                        if (!query || v === provider) return;
+                        if (!query) return onClear();
 
-                        // Discord memos it somewhere in a different place.
-                        // It already re-fetches the results internally, but doesn't re-render.
-                        // As a workaround we force a re-render by toggling a space at the start of the query
-                        onChange(
-                            query.startsWith(" ")
-                                ? query.slice(1)
-                                : " " + query
-                        );
+                        // GIFPickerViewStore ignores new results for the same query.
+                        FluxDispatcher.dispatch({ type: "GIF_PICKER_QUERY", query: "" });
+                        onChange(query);
                     }}
                     serialize={identity}
                 />

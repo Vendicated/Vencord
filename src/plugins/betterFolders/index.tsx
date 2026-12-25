@@ -202,8 +202,8 @@ export default definePlugin({
                 {
                     // Modify the expanded prop to use the boolean if the above patch fails, or check if the folder is expanded from the list if it succeeds
                     // Also export the list of expanded folders to the child folder component if the patch above succeeds, else export undefined
-                    match: /(?<=\.\.\.\i,folderNode:(\i),expanded:)\i(?=,)/,
-                    replace: (isExpandedOrExpandedIds, folderNote) => ""
+                    match: /(\.\.\.\i,folderNode:(\i),expanded:)(\i)(?=,)/,
+                    replace: (_, prefix, folderNote, isExpandedOrExpandedIds) => prefix
                         + `typeof ${isExpandedOrExpandedIds}==="boolean"?${isExpandedOrExpandedIds}:${isExpandedOrExpandedIds}.has(${folderNote}.id),`
                         + `betterFoldersExpandedIds:${isExpandedOrExpandedIds} instanceof Set?${isExpandedOrExpandedIds}:void 0`
                 }
@@ -268,8 +268,8 @@ export default definePlugin({
                 },
                 {
                     // Channels resize slider uses hardcoded offset which is wrong when the Better Folders sidebar is opened
-                    match: /(?<="aria-valuemax":\d+,className:\i\.\i,onClick:\i,onMouseDown:)(\i)/,
-                    replace: "vcEvent=>$1($self.fixChannelsResizeSliderOffset(vcEvent))"
+                    match: /("aria-valuemax":\d+,className:\i\.\i,onClick:\i,onMouseDown:)(\i)/,
+                    replace: "$1vcEvent=>$2($self.fixChannelsResizeSliderOffset(vcEvent))"
                 }
             ]
         },

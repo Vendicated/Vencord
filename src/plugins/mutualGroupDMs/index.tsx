@@ -93,8 +93,8 @@ export default definePlugin({
             find: ".WIDGETS?",
             replacement: [
                 {
-                    match: /(?<=items:\i,initialSection:\i,onClose:\i\}=)(\i)/,
-                    replace: "$self.getProps($1)"
+                    match: /(items:\i,initialSection:\i,onClose:\i\}=)(\i)/,
+                    replace: "$1$self.getProps($2)"
                 },
                 {
                     match: /children:(?=.{0,100}?component:.+?section:(\i))/,

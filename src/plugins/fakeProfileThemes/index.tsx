@@ -296,8 +296,8 @@ export default definePlugin({
                 },
                 // Add a copy button to Discord's theme color tile, wherever it is rendered
                 {
-                    match: /(?<=\(0,\i\.jsx\)\()(\i),{(?=fieldA11yLabel:.{0,30}?#{intl::USER_SETTINGS_PROFILE_THEME})/,
-                    replace: "$self.ThemeColorPickerWithCopyButton,{Picker:$1,"
+                    match: /(\(0,\i\.jsx\)\()(\i),{(?=fieldA11yLabel:.{0,30}?#{intl::USER_SETTINGS_PROFILE_THEME})/,
+                    replace: "$1$self.ThemeColorPickerWithCopyButton,{Picker:$2,"
                 }
             ]
         },

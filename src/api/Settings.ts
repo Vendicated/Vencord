@@ -42,6 +42,7 @@ export interface Settings {
     autoUpdateNotification: boolean,
     useQuickCss: boolean;
     eagerPatches: boolean;
+    blockPhoenix: boolean;
     disableBackgroundOptimization: boolean;
     enabledThemes: string[];
     enableReactDevtools: boolean;
@@ -99,6 +100,7 @@ const DefaultSettings: Settings = {
     autoUpdateNotification: true,
     useQuickCss: true,
     themeLinks: [],
+    blockPhoenix: true,
     disableBackgroundOptimization: true,
     eagerPatches: false, // Eagerly patching no longer works due to module factories with the same id being able to have different sources now.
     enabledThemes: [],
