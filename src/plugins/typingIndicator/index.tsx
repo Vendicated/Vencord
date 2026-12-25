@@ -27,7 +27,7 @@ import { getIntlMessage } from "@utils/discord";
 import { areArraysTheSame } from "@utils/react";
 import definePlugin, { OptionType } from "@utils/types";
 import { findComponentByCodeLazy } from "@webpack";
-import { GuildMemberStore, RelationshipStore, SelectedChannelStore, Tooltip, TypingStore, UserGuildSettingsStore, UsernameUtils, UserStore, UserSummaryItem, useStateFromStores } from "@webpack/common";
+import { GuildMemberStore, RelationshipStore, SelectedChannelStore, Tooltip, TypingStore, useRef, UserGuildSettingsStore, UsernameUtils, UserStore, UserSummaryItem, useStateFromStores } from "@webpack/common";
 
 const ThreeDots = findComponentByCodeLazy("Math.min(1,Math.max(", "dotRadius:");
 
@@ -42,6 +42,7 @@ function getDisplayName(guildId: string, userId: string) {
 }
 
 function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: string; }) {
+    const avatarsRef = useRef<any>(null);
     const typingUserIds = useStateFromStores(
         [TypingStore],
         () => Object.keys(TypingStore.getTypingUsers(channelId)),
@@ -89,7 +90,8 @@ function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: s
         }
     }
 
-    if (typingUsersArray.length > 0) {
+    // The user popout lives inside UserSummaryItem, so keep it mounted while the popout is open
+    if (typingUsersArray.length > 0 || avatarsRef.current?.state?.popoutUserId != null) {
         return (
             <Tooltip text={tooltipText!}>
                 {props => (
@@ -103,6 +105,7 @@ function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: s
                                 onKeyPress={e => e.stopPropagation()}
                             >
                                 <UserSummaryItem
+                                    ref={avatarsRef}
                                     users={typingUsersArray.map(id => UserStore.getUser(id))}
                                     guildId={guildId}
                                     renderIcon={false}
@@ -114,7 +117,7 @@ function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: s
                                 />
                             </div>
                         )}
-                        {((settings.store.indicatorMode & IndicatorMode.Dots) === IndicatorMode.Dots) && (
+                        {typingUsersArray.length > 0 && ((settings.store.indicatorMode & IndicatorMode.Dots) === IndicatorMode.Dots) && (
                             <div className="vc-typing-indicator-dots">
                                 <ThreeDots dotRadius={3} themed={true} />
                             </div>
