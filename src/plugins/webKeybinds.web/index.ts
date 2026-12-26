@@ -92,6 +92,10 @@ export default definePlugin({
         if (!settings.store.overrideCommonKeybinds)
             blocked.push("ctrl+shift+tab", "ctrl+tab", "mod+n", "mod+t", "mod+shift+t");
 
+        // Becomes ctrl+ctrl+a outside macos, which never triggers but breaks ctrl+a in activities
+        if (!IS_MAC)
+            blocked.push("mod+ctrl+a");
+
         return blocked.map(k => k.replace("mod", IS_MAC ? "cmd" : "ctrl"));
     }
 });
