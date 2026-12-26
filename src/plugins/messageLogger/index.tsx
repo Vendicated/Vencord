@@ -31,7 +31,7 @@ import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { Message, MessageAttachment } from "@vencord/discord-types";
 import { findCssClassesLazy } from "@webpack";
-import { AuthenticationStore, ChannelStore, FluxDispatcher, Menu, MessageStore, Parser, SelectedChannelStore, Timestamp, UserStore, useStateFromStores } from "@webpack/common";
+import { ActiveJoinedThreadsStore, AuthenticationStore, ChannelStore, FluxDispatcher, GuildChannelStore, Menu, MessageStore, Parser, SelectedChannelStore, Timestamp, UserStore, useStateFromStores } from "@webpack/common";
 
 import overlayStyle from "./deleteStyleOverlay.css?managed";
 import textStyle from "./deleteStyleText.css?managed";
@@ -244,6 +244,35 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
     );
 };
 
+const patchGuildContextMenu: NavContextMenuPatchCallback = (children, { guild }) => {
+    if (!guild) return;
+
+    const channels = GuildChannelStore.getChannels(guild.id).SELECTABLE
+        .concat(GuildChannelStore.getChannels(guild.id).VOCAL)
+        .concat(
+            Object.values(ActiveJoinedThreadsStore.getActiveJoinedThreadsForGuild(guild.id))
+                .flatMap(threadChannels => Object.values(threadChannels))
+        );
+    const messages = channels.flatMap(({ channel }) =>
+        MessageStore.getMessages(channel.id)?._array.filter(doesMessageHaveHistory) ?? []
+    );
+
+    if (!messages.length) return;
+
+    const group = findGroupChildrenByChildId("mark-guild-read", children) ?? children;
+
+    group.push(
+        <Menu.MenuItem
+            id="vc-ml-clear-guild"
+            label="Clear Message Log"
+            color="danger"
+            action={() => {
+                messages.forEach(clearMessageHistory);
+            }}
+        />
+    );
+};
+
 export function parseEditContent(content: string, message: Message) {
     return Parser.parse(content, true, {
         channelId: message.channel_id,
@@ -266,6 +295,7 @@ export default definePlugin({
     contextMenus: {
         "message": patchMessageContextMenu,
         "channel-context": patchChannelContextMenu,
+        "guild-context": patchGuildContextMenu,
         "thread-context": patchChannelContextMenu,
         "user-context": patchChannelContextMenu,
         "gdm-context": patchChannelContextMenu
