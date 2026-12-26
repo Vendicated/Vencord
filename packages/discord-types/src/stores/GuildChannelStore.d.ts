@@ -22,7 +22,7 @@ export interface ChannelNameDisambiguation {
 export class GuildChannelStore extends FluxStore {
     getAllGuilds(): Record<string, GuildChannels>;
     getChannels(guildId: string): GuildChannels;
-    getDefaultChannel(guildId: string): Channel | null;
+    getDefaultChannel(guildId: string, includeVocal?: boolean): Channel | null;
     getDirectoryChannelIds(guildId: string): string[];
     getFirstChannel(
         guildId: string,
