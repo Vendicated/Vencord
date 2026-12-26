@@ -1,15 +1,17 @@
 .vc-autoDnd-games {
+    overflow: hidden;
     border-radius: 8px;
-    background: var(--background-base-lower);
+    background: var(--card-background-default);
 }
 
 .vc-autoDnd-game {
     display: grid;
-    grid-template-columns: min(45%, 160px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
-    column-gap: 8px;
-    padding: 6px 8px;
+    column-gap: 12px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--border-subtle);
+    cursor: pointer;
 }
 
 .vc-autoDnd-game:last-child {
@@ -17,7 +19,33 @@
 }
 
 .vc-autoDnd-game-name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.vc-autoDnd-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--interactive-icon-default);
+    cursor: pointer;
+}
+
+.vc-autoDnd-toggle:hover {
+    color: var(--interactive-icon-hover);
+}
+
+.vc-autoDnd-toggle[aria-pressed="true"] {
+    color: var(--status-online);
+}
+
+.vc-autoDnd-toggle:focus-visible {
+    outline: 2px solid var(--focus-primary);
+    outline-offset: 2px;
+    border-radius: 4px;
 }
