@@ -9,18 +9,18 @@ import "./style.css";
 import { isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { ExpandableSection } from "@components/ExpandableCard";
 import { Flex } from "@components/Flex";
-import { UnorderedList } from "@components/List";
+import { EyeIcon, EyeOffIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
-import { identity } from "@utils/misc";
 import { Queue } from "@utils/Queue";
 import definePlugin, { OptionType } from "@utils/types";
 import type { RunningGame, StatusSettings, UserStatus } from "@vencord/discord-types";
-import { RunningGameStore, Select, TextInput, UserSettingsActionCreators, UserSettingsProtoStore, useState, useStateFromStores } from "@webpack/common";
+import { Checkbox, RunningGameStore, TextInput, Tooltip, useEffect, UserSettingsActionCreators, UserSettingsProtoStore, useState, useStateFromStores } from "@webpack/common";
 
 const cl = classNameFactory("vc-autoDnd-");
 const logger = new Logger("AutoDNDWhilePlaying");
@@ -29,14 +29,14 @@ const statusQueue = new Queue(1);
 let gameStatus: UserStatus | null = null;
 let statusOverride: { original: StatusSettings; applied: StatusSettings; } | null = null;
 
-type GameRule = "set" | "block";
-type GameRules = Record<string, { name: string; rule: GameRule; }>;
-
-const ruleOptions = [
-    { label: "Default", value: "default" },
-    { label: "Set status", value: "set" },
-    { label: "Block changes", value: "block" }
-];
+type GameRule = { name: string; enabled: boolean; };
+type GameRules = Record<string, GameRule>;
+type GameLike = {
+    id?: string | null;
+    exePath?: string | null;
+    name?: string | null;
+    gameName?: string | null;
+};
 
 function sameStatus(a: StatusSettings, b: StatusSettings) {
     return a?.status?.value === b?.status?.value
@@ -112,46 +112,78 @@ function setGameStatus(target: UserStatus | null) {
     statusQueue.push(() => applyStatus(target));
 }
 
-function getGameKey(game: RunningGame) {
-    return game.id ?? `${game.exePath}:${game.name ?? ""}`;
+function getGameName(game: GameLike) {
+    return game.name || game.gameName || game.exePath || "";
 }
 
-function getGameRule(game: RunningGame, rules: GameRules) {
-    const exactRule = rules[getGameKey(game)];
-    if (exactRule) {
-        return exactRule.rule;
-    }
-
-    // Discord can keep a registered game without an ID even after it starts reporting one.
-    return Object.values(rules).find(entry => entry.name === game.name)?.rule;
+function getGameKey(game: GameLike) {
+    return game.id ?? `${game.exePath ?? ""}:${getGameName(game)}`;
 }
 
-function setGameRule(key: string, name: string, rule: GameRule | "default") {
-    const rules = { ...settings.plain.gameRules };
-
-    if (rule === "default") {
-        delete rules[key];
-    } else {
-        rules[key] = { name, rule };
-    }
-
-    settings.store.gameRules = rules;
+function getGameRule(game: GameLike, rules: GameRules = {}) {
+    const key = getGameKey(game);
+    const name = getGameName(game);
+    return {
+        key,
+        name,
+        rule: rules[key] ?? Object.values(rules).find(entry => entry?.name === name)
+    };
 }
 
-function handleRunningGamesChange(games: RunningGame[]) {
-    const { gameRules, statusToSet } = settings.store;
-    const runningRules = games
-        .filter(game => !game.hidden)
-        .map(game => getGameRule(game, gameRules));
+function getGameEnabled(game: GameLike, rules: GameRules) {
+    return getGameRule(game, rules).rule?.enabled ?? settings.store.defaultEnabled;
+}
 
-    if (!runningRules.length || runningRules.includes("block")) {
-        setGameStatus(null);
+function syncRegisteredGames() {
+    if (!RunningGameStore.isGamesSeenLoaded()) {
         return;
     }
 
-    const onlySelected = Object.values(gameRules).some(entry => entry.rule === "set");
-    const shouldSetStatus = !onlySelected || runningRules.includes("set");
-    setGameStatus(shouldSetStatus ? statusToSet! : null);
+    const registeredGames = RunningGameStore.getGamesSeen().filter(game => !game.hidden);
+    const currentRules = settings.store.gameRules ?? {};
+    const nextRules: GameRules = {};
+
+    for (const game of registeredGames) {
+        const { key, name, rule } = getGameRule(game, currentRules);
+
+        // Preserve a rule if Discord changes a game's key after registration.
+        nextRules[key] = {
+            name: name || key,
+            enabled: rule?.enabled ?? settings.store.defaultEnabled
+        };
+    }
+
+    const hasChanged = Object.keys(nextRules).length !== Object.keys(currentRules).length
+        || Object.entries(nextRules).some(([key, rule]) =>
+            currentRules[key]?.name !== rule.name || currentRules[key]?.enabled !== rule.enabled
+        );
+
+    if (hasChanged) {
+        settings.store.gameRules = nextRules;
+    }
+}
+
+function isRegisteredGame(game: RunningGame, registeredGames: RunningGame[]) {
+    return registeredGames.some(registered =>
+        (game.id != null && registered.id === game.id)
+        || (game.exePath && registered.exePath === game.exePath)
+    );
+}
+
+function handleRunningGamesChange(games: RunningGame[]) {
+    syncRegisteredGames();
+
+    const registeredGames = RunningGameStore.isGamesSeenLoaded()
+        ? RunningGameStore.getGamesSeen().filter(game => !game.hidden)
+        : [];
+    const { gameRules, statusToSet } = settings.store;
+    const hasEnabledGameRunning = games.some(game =>
+        !game.hidden
+        && isRegisteredGame(game, registeredGames)
+        && getGameEnabled(game, gameRules)
+    );
+
+    setGameStatus(hasEnabledGameRunning ? statusToSet! : null);
 }
 
 function recheckRunningGames() {
@@ -160,36 +192,46 @@ function recheckRunningGames() {
     }
 }
 
+function setGamesEnabled(games: { key: string; name: string; }[], enabled: boolean) {
+    const gameRules = { ...(settings.plain.gameRules ?? {}) };
+
+    for (const { key, name } of games) {
+        gameRules[key] = { name, enabled };
+    }
+
+    settings.store.gameRules = gameRules;
+}
+
 function GameList() {
-    const games = useStateFromStores([RunningGameStore], () => RunningGameStore.getGamesSeen());
-    const { gameRules } = settings.use(["gameRules"]);
+    const games = useStateFromStores([RunningGameStore], () =>
+        RunningGameStore.isGamesSeenLoaded()
+            ? RunningGameStore.getGamesSeen().filter(game => !game.hidden)
+            : []
+    );
+    const { gameRules, defaultEnabled } = settings.use(["gameRules", "defaultEnabled"]);
     const [search, setSearch] = useState("");
 
-    const rows = new Map<string, { name: string; registered: boolean; }>();
-    for (const [key, { name }] of Object.entries(gameRules)) {
-        rows.set(key, { name: name || key, registered: false });
-    }
-
-    for (const game of games) {
-        if (!game.hidden) {
-            rows.set(getGameKey(game), { name: game.name || game.exePath, registered: true });
-        }
-    }
+    useEffect(() => {
+        syncRegisteredGames();
+    }, [games]);
 
     const query = search.trim().toLocaleLowerCase();
-    const filteredGames = Array.from(rows)
-        .filter(([, game]) => game.name.toLocaleLowerCase().includes(query))
-        .sort(([, a], [, b]) => a.name.localeCompare(b.name));
+    const filteredGames = games
+        .map(game => {
+            const key = getGameKey(game);
+            return {
+                key,
+                name: getGameName(game) || key
+            };
+        })
+        .filter(game => game.name.toLocaleLowerCase().includes(query))
+        .sort((a, b) => a.name.localeCompare(b.name));
 
     return (
         <Flex flexDirection="column" gap="12px">
-            <div>
-                <Paragraph>By default, your status is changed for all games.</Paragraph>
-                <UnorderedList>
-                    <li>If you set a game to "Set status", only games set to "Set status" will change your status.</li>
-                    <li>If you set a game to "Block changes", your status will not be changed while that game is running.</li>
-                </UnorderedList>
-            </div>
+            <Paragraph size="md">
+                Enabled games are considered when changing your status. If multiple games are running, an enabled game is enough to apply the selected status.
+            </Paragraph>
 
             <Flex gap="8px">
                 <TextInput
@@ -200,50 +242,96 @@ function GameList() {
                 />
                 <Button
                     variant="secondary"
-                    disabled={!Object.keys(gameRules).length}
-                    onClick={() => settings.store.gameRules = {}}
+                    disabled={!filteredGames.length}
+                    onClick={() => setGamesEnabled(filteredGames, true)}
                 >
-                    Reset all
+                    Enable All
+                </Button>
+                <Button
+                    variant="secondary"
+                    disabled={!filteredGames.length}
+                    onClick={() => setGamesEnabled(filteredGames, false)}
+                >
+                    Disable All
                 </Button>
             </Flex>
 
             {!filteredGames.length ? (
                 <Paragraph>
-                    {query ? `No games match "${search}"` : "Launch a game or add one to Registered Games to see it here."}
+                    {query ? `No games match "${search}"` : "Add a game to Registered Games to see it here."}
                 </Paragraph>
             ) : (
                 <div className={cl("games")}>
-                    {filteredGames.map(([key, { name, registered }]) => {
-                        const rule = gameRules[key]?.rule ?? "default";
-
-                        return (
-                            <div key={key} className={cl("game")}>
-                                <Select
-                                    options={ruleOptions}
-                                    isSelected={value => value === rule}
-                                    select={value => setGameRule(key, name, value)}
-                                    serialize={identity}
-                                    closeOnSelect
-                                />
-                                <div>
-                                    <Paragraph className={cl("game-name")} title={name}>{name}</Paragraph>
-                                    {!registered && (
-                                        <Paragraph size="xs">Not registered. Choose "Default" to remove this rule.</Paragraph>
-                                    )}
-                                </div>
-                            </div>
-                        );
-                    })}
+                    {filteredGames.map(({ key, name }) => (
+                        <label key={key} className={cl("game")}>
+                            <Paragraph size="md" className={cl("game-name")} title={name}>{name}</Paragraph>
+                            <Checkbox
+                                value={gameRules?.[key]?.enabled ?? defaultEnabled}
+                                onChange={(_, enabled) => setGamesEnabled([{ key, name }], enabled)}
+                            />
+                        </label>
+                    ))}
                 </div>
             )}
         </Flex>
     );
 }
 
+interface RegisteredGameProps {
+    rawGame: GameLike;
+}
+
+function GameToggleIcon({ game }: { game: GameLike; }) {
+    const { gameRules, defaultEnabled } = settings.use(["gameRules", "defaultEnabled"]);
+    const { key, name, rule } = getGameRule(game, gameRules ?? {});
+    const enabled = rule?.enabled ?? defaultEnabled;
+    const label = `Auto status change for this game is ${enabled ? "enabled" : "disabled"}`;
+
+    function toggleGame(event: React.MouseEvent<HTMLButtonElement>) {
+        event.stopPropagation();
+        event.preventDefault();
+
+        if (!name && !game.id) return;
+
+        settings.store.gameRules = {
+            ...(settings.plain.gameRules ?? {}),
+            [key]: {
+                name: name || key,
+                enabled: !enabled
+            }
+        };
+    }
+
+    return (
+        <Tooltip text={label}>
+            {tooltipProps => (
+                <button
+                    {...tooltipProps}
+                    type="button"
+                    className={cl("toggle")}
+                    aria-label={label}
+                    aria-pressed={enabled}
+                    onClick={toggleGame}
+                >
+                    {enabled ? <EyeIcon width={20} height={20} aria-hidden="true" focusable="false" /> : <EyeOffIcon width={20} height={20} aria-hidden="true" focusable="false" />}
+                </button>
+            )}
+        </Tooltip>
+    );
+}
+
+function RegisteredGameToggleButton(props: RegisteredGameProps) {
+    return (
+        <ErrorBoundary noop>
+            <GameToggleIcon game={props.rawGame} />
+        </ErrorBoundary>
+    );
+}
+
 const settings = definePluginSettings({
     statusToSet: {
         type: OptionType.SELECT,
-        description: "Status to set while playing a game",
+        description: "Status to set while playing an enabled game",
         onChange: recheckRunningGames,
         options: [
             {
@@ -265,12 +353,17 @@ const settings = definePluginSettings({
             }
         ] as const
     },
+    defaultEnabled: {
+        type: OptionType.BOOLEAN,
+        description: "Enable newly registered games by default",
+        default: true
+    },
     gameRules: {
         type: OptionType.COMPONENT,
         default: {} as GameRules,
         component: () => (
             <ExpandableSection renderContent={GameList}>
-                <Paragraph weight="medium" size="md">Game rules</Paragraph>
+                <Paragraph weight="medium" size="md">Game settings</Paragraph>
             </ExpandableSection>
         ),
         onChange: recheckRunningGames
@@ -284,18 +377,34 @@ export default definePlugin({
     authors: [Devs.thororen, Devs.Guliveer],
     settings,
 
+    patches: [
+        {
+            find: 'navId:"registered-game-overflow-menu"',
+            replacement: {
+                match: /\(0,\i\.jsx\)\(\i\.m,\{text:\i\.intl\.string\(\i\.t\.\i\),[\s\S]{0,100}?children:\(0,\i\.jsx\)\(\i\.I,\{checked:(\i)\.detectable&&/,
+                replace: (match, game) => `$self.RegisteredGameToggleButton({rawGame:${game}}),${match}`
+            }
+        }
+    ],
+
+    RegisteredGameToggleButton,
+
     flux: {
         RUNNING_GAMES_CHANGE({ games }) {
+            syncRegisteredGames();
             handleRunningGamesChange(games);
         }
     },
 
     start() {
+        RunningGameStore.addChangeListener(syncRegisteredGames);
+        syncRegisteredGames();
         UserSettingsProtoStore.addChangeListener(handleUserSettingsChange);
         handleRunningGamesChange(RunningGameStore.getRunningGames());
     },
 
     stop() {
+        RunningGameStore.removeChangeListener(syncRegisteredGames);
         UserSettingsProtoStore.removeChangeListener(handleUserSettingsChange);
         setGameStatus(null);
     }
