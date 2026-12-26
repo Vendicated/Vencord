@@ -42,7 +42,7 @@ function getDisplayName(guildId: string, userId: string) {
 }
 
 function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: string; }) {
-    const avatarsRef = useRef<any>(null);
+    const avatarsRef = useRef<React.Component<{}, { popoutUserId: string | null; }>>(null);
     const typingUserIds = useStateFromStores(
         [TypingStore],
         () => Object.keys(TypingStore.getTypingUsers(channelId)),
@@ -91,7 +91,7 @@ function TypingIndicator({ channelId, guildId }: { channelId: string; guildId: s
     }
 
     // The user popout lives inside UserSummaryItem, so keep it mounted while the popout is open
-    if (typingUsersArray.length > 0 || avatarsRef.current?.state?.popoutUserId != null) {
+    if (typingUsersArray.length > 0 || avatarsRef.current?.state.popoutUserId != null) {
         return (
             <Tooltip text={tooltipText!}>
                 {props => (
