@@ -89,33 +89,12 @@ export default definePlugin({
     authors: [Devs.amia],
 
     patches: [
-        // Legacy User Profile Modal
-        {
-            find: ".BOT_DATA_ACCESS?(",
-            replacement: [
-                {
-                    match: /(?<=initialSection:\i=\i\.\i\.USER_INFO,onClose:\i\}=)(\i)/,
-                    replace: "$self.getProps($1)"
-                },
-                {
-                    match: /\(0,\i\.jsx\)\(\i,\{items:\i,section:(\i)/,
-                    replace: "$1==='MUTUAL_GDMS'?$self.renderMutualGDMs({...arguments[0],isLegacy:true}):$&"
-                },
-                // Discord adds spacing between each item which pushes our tab off screen.
-                // set the gap to zero to ensure ours stays on screen
-                {
-                    match: /className:\i\.\i(?=,type:"top")/,
-                    replace: '$& + " vc-mutual-gdms-modal-tab-bar"'
-                }
-            ]
-        },
-        // User Profile Modal v2
         {
             find: ".WIDGETS?",
             replacement: [
                 {
-                    match: /(?<=items:\i,initialSection:\i,onClose:\i\}=)(\i)/,
-                    replace: "$self.getProps($1)"
+                    match: /(items:\i,initialSection:\i,onClose:\i\}=)(\i)/,
+                    replace: "$1$self.getProps($2)"
                 },
                 {
                     match: /children:(?=.{0,100}?component:.+?section:(\i))/,

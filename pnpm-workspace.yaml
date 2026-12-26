@@ -10,12 +10,10 @@ catalog:
     "@types/node": "^26.0.1"
     "@types/react": "19.2.3"
     "@types/react-dom": "19.2.3"
-    "@types/yazl": "^3.3.1"
     "@vap/core": "0.0.12"
     "@vap/shiki": "0.10.5"
     "diff": "^9.0.0"
     "esbuild": "^0.28.2"
-    "eslint-plugin-path-alias": "2.1.0"
     "eslint-plugin-simple-header": "^1.2.1"
     "eslint-plugin-simple-import-sort": "^14.0.0"
     "fflate": "^0.8.3"
@@ -37,22 +35,11 @@ catalog:
     "type-fest": "^5.10.0"
     "typescript": "^6.0.3"
     "typescript-transform-paths": "^3.5.6"
-    "zip-local": "^0.3.5"
     "@vencord/monaco-editor": "0.57.0-beta.4"
 
-patchedDependencies:
-    eslint-plugin-path-alias@2.1.0: patches/eslint-plugin-path-alias@2.1.0.patch
-
 strictPeerDependencies: false
-peerDependencyRules:
-    ignoreMissing:
-        - eslint
-allowedDeprecatedVersions:
-    q: "*"
-    resolve-url: "*"
-    source-map-resolve: "*"
-    source-map-url: "*"
-    urix: "*"
+overrides:
+    "eslint:peer": "-"
 
 allowBuilds:
     esbuild: true

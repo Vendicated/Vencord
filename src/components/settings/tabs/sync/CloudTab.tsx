@@ -28,10 +28,10 @@ import { Grid } from "@components/Grid";
 import { Heading } from "@components/Heading";
 import { CloudDownloadIcon, CloudUploadIcon, DeleteIcon, RestartIcon } from "@components/Icons";
 import { Link } from "@components/Link";
+import { Margins } from "@components/margins";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab, wrapTab } from "@components/settings/tabs/BaseTab";
 import { confirmAction } from "@utils/discord";
-import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
 import { IconComponent } from "@utils/types";
 import { Select, Tooltip, useState } from "@webpack/common";
@@ -69,8 +69,8 @@ function CloudSetupSection() {
 
             <Paragraph size="md" className={Margins.bottom20}>
                 Vencord comes with a cloud integration that adds goodies like settings sync across devices.
-                It <Link href="https://vencord.dev/cloud/privacy">respects your privacy</Link>, and
-                the <Link href="https://github.com/Vencord/Backend">source code</Link> is AGPL 3.0 licensed so you
+                It <Link href="https://vencord.dev/privacy">respects your privacy</Link>, and
+                the <Link href="https://github.com/Vencord/Vencloud">source code</Link> is AGPL 3.0 licensed so you
                 can host it yourself.
             </Paragraph>
             <FormSwitch

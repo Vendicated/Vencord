@@ -1,0 +1,5 @@
+.vc-callTimer-timer {
+    color: var(--text-voice-connected);
+    font-variant-numeric: tabular-nums;
+    font-size: 1em;
+}

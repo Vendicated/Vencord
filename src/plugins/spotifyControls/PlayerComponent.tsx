@@ -26,6 +26,7 @@ import { debounce } from "@shared/debounce";
 import { classNameFactory } from "@utils/css";
 import { copyWithToast, openImageModal } from "@utils/discord";
 import { classes } from "@utils/misc";
+import { areArraysTheSame } from "@utils/react";
 import { formatDuration } from "@utils/text";
 import { ContextMenuApi, FluxDispatcher, Menu, React, useEffect, useState, useStateFromStores } from "@webpack/common";
 
@@ -107,7 +108,9 @@ function CopyContextMenu({ name, type, path }: { type: string; name: string; pat
 function Controls() {
     const [isPlaying, shuffle, repeat] = useStateFromStores(
         [SpotifyStore],
-        () => [SpotifyStore.isPlaying, SpotifyStore.shuffle, SpotifyStore.repeat]
+        () => [SpotifyStore.isPlaying, SpotifyStore.shuffle, SpotifyStore.repeat] as const,
+        [],
+        areArraysTheSame
     );
 
     const [nextRepeat, repeatClassName] = (() => {
@@ -160,7 +163,9 @@ function SpotifySeekBar() {
 
     const [storePosition, isSettingPosition, isPlaying] = useStateFromStores(
         [SpotifyStore],
-        () => [SpotifyStore.mPosition, SpotifyStore.isSettingPosition, SpotifyStore.isPlaying]
+        () => [SpotifyStore.mPosition, SpotifyStore.isSettingPosition, SpotifyStore.isPlaying] as const,
+        [],
+        areArraysTheSame
     );
 
     const [position, setPosition] = useState(storePosition);
@@ -355,11 +360,9 @@ export function Player() {
         (prev, next) => prev?.id ? (prev.id === next?.id) : prev?.name === next?.name
     );
 
-    const device = useStateFromStores(
+    const isDeviceActive = useStateFromStores(
         [SpotifyStore],
-        () => SpotifyStore.device,
-        null,
-        (prev, next) => prev?.id === next?.id
+        () => !!SpotifyStore.device?.is_active
     );
 
     const isPlaying = useStateFromStores([SpotifyStore], () => SpotifyStore.isPlaying);
@@ -375,7 +378,7 @@ export function Player() {
         }
     }, [isPlaying]);
 
-    if (!track || !device?.is_active || shouldHide)
+    if (!track || !isDeviceActive || shouldHide)
         return null;
 
     const exportTrackImageStyle = {

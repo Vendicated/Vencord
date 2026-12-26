@@ -296,17 +296,17 @@ export default definePlugin({
         }
     },
 
-    renderEdits: ErrorBoundary.wrap(({ message: { id: messageId, channel_id: channelId } }: { message: Message; }) => {
-        const message = useStateFromStores(
+    renderEdits: ErrorBoundary.wrap(({ message }: { message: Message; }) => {
+        const { id: messageId, channel_id: channelId } = message;
+        const editHistory = useStateFromStores(
             [MessageStore],
-            () => MessageStore.getMessage(channelId, messageId) as MLMessage,
-            null,
-            (oldMsg, newMsg) => oldMsg?.editHistory === newMsg?.editHistory
+            () => (MessageStore.getMessage(channelId, messageId) as MLMessage | undefined)?.editHistory,
+            [channelId, messageId]
         );
 
         return settings.store.inlineEdits && (
             <>
-                {message.editHistory?.map((edit, idx) => (
+                {editHistory?.map((edit, idx) => (
                     <div key={idx} className="messagelogger-edited">
                         {parseEditContent(edit.content, message)}
                         <Timestamp

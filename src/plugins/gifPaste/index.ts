@@ -17,9 +17,7 @@
 */
 
 import { Devs } from "@utils/constants";
-import { insertTextIntoChatInputBox } from "@utils/discord";
 import definePlugin from "@utils/types";
-import { ExpressionPickerStore } from "@webpack/common";
 
 export default definePlugin({
     name: "GifPaste",
@@ -28,17 +26,10 @@ export default definePlugin({
     authors: [Devs.Ven],
 
     patches: [{
-        find: "handleSelectGIF=",
+        find: ".insertGIF(",
         replacement: {
-            match: /handleSelectGIF=\((\i),\i\)=>\{/,
-            replace: "$&if (!this?.props?.className) return $self.handleSelect($1);"
+            match: /(?<=\.shiftKey===!0\|\|)/,
+            replace: "true||"
         }
-    }],
-
-    handleSelect(gif?: { url: string; }) {
-        if (gif) {
-            insertTextIntoChatInputBox(gif.url + " ");
-            ExpressionPickerStore.closeExpressionPicker();
-        }
-    }
+    }]
 });
