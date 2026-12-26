@@ -120,6 +120,7 @@
                     {
                         "args": "none",
                         "caughtErrors": "none",
+                        "fix": { "imports": "safe-fix", "variables": "fix" },
                         "ignoreRestSiblings": true,
                         "destructuredArrayIgnorePattern": "^_"
                     }
