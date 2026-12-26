@@ -43,7 +43,8 @@ export default definePlugin({
                     // setObservedGamesCallback(detectableDB, callback, currentUserId) {
                     match: /setObservedGamesCallback\(\i,(\i),\i\)\{/,
                     replace: "$&return VesktopPatchGlobals.setObservedGamesCallback($1);",
-                    predicate: () => isVesktopVersionAtLeast("1.7.0")
+                    // WebRPC patches this function from 1.7.3 on
+                    predicate: () => isVesktopVersionAtLeast("1.7.0") && !isVesktopVersionAtLeast("1.7.3")
                 },
             ]
         }
