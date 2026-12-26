@@ -9,15 +9,13 @@ import { Button, Divider, ErrorBoundary, Flex, FormSwitch, Paragraph } from "@co
 import { classNameFactory } from "@utils/css";
 import { saveFile } from "@utils/web";
 import { RenderModalProps, User } from "@vencord/discord-types";
-import { extractAndLoadChunksLazy } from "@webpack";
-import { ColorPicker, DisplayProfileUtils, IconUtils, Modal, NavigationRouter, openModalLazy, Select, showToast, TabBar, TextInput, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
+import { ColorPicker, DisplayProfileUtils, IconUtils, loadUserSettingsModal, Modal, NavigationRouter, openModalLazy, Select, showToast, TabBar, TextInput, useEffect, useLayoutEffect, useRef, useState } from "@webpack/common";
 
 import { CosmeticsEditor } from "./cosmetics";
 import { emptyOverride, getUserOverride, hasFlag, logger, OverrideFlags, saveUserOverride, UserOverride, UserTag } from "./data";
 import { exportImages, getImages, ImageChanges, ImageKind, imageTypes, importImages, saveImageChanges, UserImages, validateImage } from "./images";
 
 const cl = classNameFactory("vc-editUsers-");
-const requireColorPicker = extractAndLoadChunksLazy(['type:"USER_SETTINGS_MODAL_OPEN"']);
 
 const tabs = [
     { id: "name", label: "Display Name" },
@@ -488,7 +486,7 @@ const SafeEditModal = ErrorBoundary.wrap(EditModal, { noop: false });
 export function openUserEditModal(user: User) {
     try {
         openModalLazy(async () => {
-            await requireColorPicker().catch(error => logger.error("Could not load colour picker", error));
+            await loadUserSettingsModal().catch(error => logger.error("Could not load colour picker", error));
             return modalProps => <SafeEditModal user={user} modalProps={modalProps} />;
         });
     } catch (error) {

@@ -172,8 +172,8 @@ export default definePlugin({
                     replace: `id:"${ELEMENT_ID}",$&`
                 },
                 {
-                    match: /(?<=null!=(\i)\?.{0,20})\i,{children:\1/,
-                    replace: "'div',{onClick:e=>e.stopPropagation(),children:$1"
+                    match: /(null!=(\i)\?.{0,20}?)\i,{children:\2/,
+                    replace: "$1'div',{onClick:e=>e.stopPropagation(),children:$2"
                 }
             ]
         },
