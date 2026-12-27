@@ -12,13 +12,13 @@ import { Devs } from "@utils/constants";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType, StartAt } from "@utils/types";
 import { Channel } from "@vencord/discord-types";
-import { findCssClassesLazy, findStoreLazy } from "@webpack";
+import { findCssClassesLazy } from "@webpack";
 import { Clickable, ContextMenuApi, FluxDispatcher, Menu, React } from "@webpack/common";
 
 import { contextMenus } from "./components/contextMenu";
 import { openCategoryModal } from "./components/CreateCategoryModal";
 import { DEFAULT_CHUNK_SIZE } from "./constants";
-import { canMoveCategory, canMoveCategoryInDirection, Category, categoryLen, collapseCategory, getAllUncollapsedChannels, getCategoryByIndex, getSections, init, isPinned, moveCategory, removeCategory, usePinnedDms } from "./data";
+import { canMoveCategory, canMoveCategoryInDirection, Category, categoryLen, collapseCategory, currentUserCategories, getAllUncollapsedChannels, getCategoryByIndex, getCategoryChannels, init, isPinned, moveCategory, removeCategory, usePinnedDms } from "./data";
 
 interface ChannelComponentProps {
     children: React.ReactNode,
@@ -27,8 +27,6 @@ interface ChannelComponentProps {
 }
 
 const headerClasses = findCssClassesLazy("privateChannelsHeaderContainer", "headerText");
-
-export const PrivateChannelSortStore = findStoreLazy("PrivateChannelSortStore") as { getPrivateChannelIds: () => string[]; };
 
 export let instance: any;
 
@@ -80,7 +78,7 @@ export default definePlugin({
                 {
                     // Filter out pinned channels from the private channel list
                     match: /(?<=channels:\i,)privateChannelIds:(\i)(?=,listRef:)/,
-                    replace: "privateChannelIds:$1.filter(c=>!$self.isPinned(c))"
+                    replace: "allPrivateChannelIds:$1,privateChannelIds:$1.filter(c=>!$self.isPinned(c))"
                 },
                 {
                     // Insert the pinned channels to sections
@@ -91,7 +89,7 @@ export default definePlugin({
                 // Rendering
                 {
                     match: /renderRow(?:",|=)(\i)=>{(?<=renderDM(?:",|=).+?(\i\.\i),\{channel:.+?)/,
-                    replace: "$&if($self.isChannelIndex($1.section, $1.row))return $self.renderChannel($1.section,$1.row,$2)();"
+                    replace: "$&if($self.isChannelHidden($1.section,$1.row))return null;if($self.isCategoryIndex($1.section))return $self.renderChannel($1.section,$1.row,$2)();"
                 },
                 {
                     match: /renderSection(?:",|=)(\i)=>{/,
@@ -112,17 +110,11 @@ export default definePlugin({
                     replace: "$&if($self.isChannelHidden($1,$2))return 0;"
                 },
 
-                // Fix ScrollTo
+                // Let the list measure section headers and rows at the current density.
                 {
-                    // Override scrollToChannel to properly account for pinned channels
-                    match: /(?<=scrollTo\(\{to:\i\}\):\(\i\+=)(\d+)\*\(.+?(?=,)/,
-                    replace: "$self.getScrollOffset(arguments[0],$1,this?.props?.padding,this?.state?.preRenderedChildren,$&)"
-                },
-                {
-                    match: /(scrollToChannel\(\i\){.{1,300})(this\.props\.privateChannelIds)/,
-                    replace: "$1[...$2,...$self.getAllUncollapsedChannels()]"
-                },
-
+                    match: /scrollToChannel\((\i)\){/,
+                    replace: "$&if($self.scrollToChannel(this,$1))return;"
+                }
             ]
         },
 
@@ -158,7 +150,7 @@ export default definePlugin({
         },
     ],
 
-    sections: null as number[] | null,
+    channelSections: [] as string[][],
 
     set _instance(i: any) {
         this.instance = i;
@@ -174,23 +166,27 @@ export default definePlugin({
     usePinnedDms,
     isPinned,
     categoryLen,
-    getSections,
     getAllUncollapsedChannels,
 
     makeProps(instance, { sections }: { sections: number[]; }) {
         this._instance = instance;
-        this.sections = sections;
+        const { allPrivateChannelIds = [], privateChannelIds, selectedChannelId } = instance.props;
+        const pins = currentUserCategories.map(category => {
+            const ids = getCategoryChannels(category, allPrivateChannelIds);
+            return category.collapsed ? ids.filter(id => id === selectedChannelId) : ids;
+        });
 
-        this.sections.splice(1, 0, ...this.getSections());
+        // Section 0 contains the links above the DMs.
+        const collapsed = settings.store.canCollapseDmSection && settings.store.dmSectionCollapsed;
+        this.channelSections = [[], ...pins, collapsed ? [] : privateChannelIds];
 
-        if (this.instance?.props?.privateChannelIds?.length === 0) {
-            // dont render direct messages header
-            this.sections[this.sections.length - 1] = 0;
-        }
+        // Empty categories need a zero-height row to show their header.
+        const pinCounts = pins.map(ids => Math.max(ids.length, 1));
+        const dmCount = collapsed ? Math.min(privateChannelIds.length, 1) : privateChannelIds.length;
 
         return {
-            sections: this.sections,
-            chunkSize: this.getChunkSize(),
+            sections: [sections[0], ...pinCounts, dmCount],
+            chunkSize: this.getChunkSize(pinCounts),
         };
     },
 
@@ -202,12 +198,11 @@ export default definePlugin({
         } : undefined;
     },
 
-    getChunkSize() {
+    getChunkSize(sections: number[]) {
         // the chunk size is the amount of rows (measured in pixels) that are rendered at once (probably)
         // the higher the chunk size, the more rows are rendered at once
         // also if the chunk size is 0 it will render everything at once
 
-        const sections = this.getSections();
         const sectionHeaderSizePx = sections.length * 40;
         // (header heights + DM heights + DEFAULT_CHUNK_SIZE) * 1.5
         // we multiply everything by 1.5 so it only gets unmounted after the entire list is off screen
@@ -215,45 +210,36 @@ export default definePlugin({
     },
 
     isCategoryIndex(sectionIndex: number) {
-        return this.sections && sectionIndex > 0 && sectionIndex < this.sections.length - 1;
-    },
-
-    isChannelIndex(sectionIndex: number, channelIndex: number) {
-        if (settings.store.canCollapseDmSection && settings.store.dmSectionCollapsed && sectionIndex !== 0) {
-            return true;
-        }
-
-        const category = getCategoryByIndex(sectionIndex - 1);
-        return this.isCategoryIndex(sectionIndex) && (category?.channels?.length === 0 || category?.channels[channelIndex]);
+        return sectionIndex > 0 && sectionIndex < this.channelSections.length - 1;
     },
 
     collapseDMList() {
         settings.store.dmSectionCollapsed = !settings.store.dmSectionCollapsed;
     },
 
-    isChannelHidden(categoryIndex: number, channelIndex: number) {
-        if (categoryIndex === 0) return false;
+    isChannelHidden(section: number, row: number) {
+        const ids = this.channelSections[section];
+        if (section === 0 || !ids) return false;
 
-        if (settings.store.canCollapseDmSection && settings.store.dmSectionCollapsed && this.getSections().length + 1 === categoryIndex)
-            return true;
-
-        if (!this.instance || !this.isChannelIndex(categoryIndex, channelIndex)) return false;
-
-        const category = getCategoryByIndex(categoryIndex - 1);
-        if (!category) return false;
-
-        return category.collapsed && this.instance.props.selectedChannelId !== this.getCategoryChannels(category)[channelIndex];
+        return !this.instance.props.channels[ids[row]];
     },
 
-    getScrollOffset(channelId: string, rowHeight: number, padding: number, preRenderedChildren: number, originalOffset: number) {
-        if (!isPinned(channelId))
-            return (
-                (rowHeight + padding) * 2 // header
-                + rowHeight * this.getAllUncollapsedChannels().length // pins
-                + originalOffset // original pin offset minus pins
-            );
+    scrollToChannel(instance, channelId: string | null) {
+        if (!channelId || !instance._list) return false;
 
-        return rowHeight * (this.getAllUncollapsedChannels().indexOf(channelId) + preRenderedChildren) + padding;
+        try {
+            for (let section = 1; section < this.channelSections.length; section++) {
+                const row = this.channelSections[section].indexOf(channelId);
+                if (row === -1) continue;
+
+                instance._list.scrollToIndex({ section, row, padding: instance.props.padding });
+                return true;
+            }
+        } catch {
+            // Fall back to Discord's scroll handling.
+        }
+
+        return false;
     },
 
     renderCategory: ErrorBoundary.wrap(({ section }: { section: number; }) => {
@@ -329,10 +315,8 @@ export default definePlugin({
 
     renderChannel(sectionIndex: number, index: number, ChannelComponent: React.ComponentType<ChannelComponentProps>) {
         return ErrorBoundary.wrap(() => {
-            const { channel, category } = this.getChannel(sectionIndex, index, this.instance.props.channels);
-
-            if (!channel || !category) return null;
-            if (this.isChannelHidden(sectionIndex, index)) return null;
+            const channel = this.instance.props.channels[this.channelSections[sectionIndex][index]];
+            if (!channel) return null;
 
             return (
                 <ChannelComponent
@@ -343,24 +327,5 @@ export default definePlugin({
                 </ChannelComponent>
             );
         }, { noop: true });
-    },
-
-    getChannel(sectionIndex: number, index: number, channels: Record<string, Channel>) {
-        const category = getCategoryByIndex(sectionIndex - 1);
-        if (!category) return { channel: null, category: null };
-
-        const channelId = this.getCategoryChannels(category)[index];
-
-        return { channel: channels[channelId], category };
-    },
-
-    getCategoryChannels(category: Category) {
-        if (category.channels.length === 0) return [];
-
-        if (settings.store.pinOrder === PinOrder.LastMessage) {
-            return PrivateChannelSortStore.getPrivateChannelIds().filter(c => category.channels.includes(c));
-        }
-
-        return category?.channels ?? [];
     }
 });

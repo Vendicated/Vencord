@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { PinOrder, PrivateChannelSortStore, settings } from "@plugins/pinDms";
+import { PinOrder, settings } from "@plugins/pinDms";
 import { useForceUpdater } from "@utils/react";
-import { UserStore } from "@webpack/common";
+import { PrivateChannelSortStore, UserStore } from "@webpack/common";
 
 export interface Category {
     id: string;
@@ -83,20 +83,17 @@ export function categoryLen() {
     return currentUserCategories.length;
 }
 
-export function getAllUncollapsedChannels() {
-    if (settings.store.pinOrder === PinOrder.LastMessage) {
-        const sortedChannels = PrivateChannelSortStore.getPrivateChannelIds();
-        return currentUserCategories.filter(c => !c.collapsed).flatMap(c => sortedChannels.filter(channel => c.channels.includes(channel)));
-    }
+export function getCategoryChannels(category: Category, channelIds: string[]) {
+    if (settings.store.pinOrder === PinOrder.LastMessage)
+        return channelIds.filter(id => category.channels.includes(id));
 
-    return currentUserCategories.filter(c => !c.collapsed).flatMap(c => c.channels);
+    // Closed DMs stay pinned in settings in case they're reopened.
+    return category.channels.filter(id => channelIds.includes(id));
 }
 
-export function getSections() {
-    return currentUserCategories.reduce((acc, category) => {
-        acc.push(category.channels.length === 0 ? 1 : category.channels.length);
-        return acc;
-    }, [] as number[]);
+export function getAllUncollapsedChannels() {
+    const channelIds = PrivateChannelSortStore.getPrivateChannelIds();
+    return currentUserCategories.filter(c => !c.collapsed).flatMap(c => getCategoryChannels(c, channelIds));
 }
 
 // Move categories
