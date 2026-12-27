@@ -1,3 +1,7 @@
+:has(> .messagelogger-deleted) {
+    --vc-ml-original-text-default: var(--text-default);
+}
+
 .messagelogger-deleted {
     --text-default: var(--status-danger, #f04747);
     --interactive-icon-default: var(--status-danger, #f04747);
@@ -5,4 +9,8 @@
     --embed-title: var(--red-460, #be3535);
     --text-link: var(--red-460, #be3535);
     --text-strong: var(--red-460, #be3535);
+}
+
+.messagelogger-deleted [class*="clanTagChiplet_"] [class*="tagText_"] {
+    color: var(--vc-ml-original-text-default);
 }
