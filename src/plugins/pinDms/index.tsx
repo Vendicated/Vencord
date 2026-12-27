@@ -9,6 +9,7 @@ import "./styles.css";
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Devs } from "@utils/constants";
+import { makeLazy } from "@utils/lazy";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType, StartAt } from "@utils/types";
 import { Channel } from "@vencord/discord-types";
@@ -17,14 +18,22 @@ import { Clickable, ContextMenuApi, FluxDispatcher, Menu, React } from "@webpack
 
 import { contextMenus } from "./components/contextMenu";
 import { openCategoryModal } from "./components/CreateCategoryModal";
-import { DEFAULT_CHUNK_SIZE } from "./constants";
-import { canMoveCategory, canMoveCategoryInDirection, Category, categoryLen, collapseCategory, currentUserCategories, getAllUncollapsedChannels, getCategoryByIndex, getCategoryChannels, init, isPinned, moveCategory, removeCategory, usePinnedDms } from "./data";
+import { canMoveCategory, canMoveCategoryInDirection, Category, categoryLen, collapseCategory, getCategoryByIndex, getChannelList, getNavigationChannels, init, moveCategory, removeCategory, usePinnedDms } from "./data";
 
 interface ChannelComponentProps {
-    children: React.ReactNode,
-    channel: Channel,
+    channel: Channel;
     selected: boolean;
 }
+
+interface PinnedChannelProps extends ChannelComponentProps {
+    ChannelComponent: React.ComponentType<ChannelComponentProps>;
+}
+
+const PinnedChannel = ErrorBoundary.wrap(({ ChannelComponent, channel, selected }: PinnedChannelProps) => (
+    <ChannelComponent channel={channel} selected={selected} />
+), { noop: true });
+
+const getMemoizedPinnedChannel = makeLazy(() => React.memo(PinnedChannel));
 
 const headerClasses = findCssClassesLazy("privateChannelsHeaderContainer", "headerText");
 
@@ -73,12 +82,14 @@ export default definePlugin({
 
     patches: [
         {
+            // Filtering DMs without rendering their new sections would make them disappear.
             find: '"dm-quick-launcher"===',
+            group: true,
             replacement: [
                 {
                     // Filter out pinned channels from the private channel list
                     match: /(?<=channels:\i,)privateChannelIds:(\i)(?=,listRef:)/,
-                    replace: "allPrivateChannelIds:$1,privateChannelIds:$1.filter(c=>!$self.isPinned(c))"
+                    replace: "...$self.getChannelList($1)"
                 },
                 {
                     // Insert the pinned channels to sections
@@ -89,15 +100,11 @@ export default definePlugin({
                 // Rendering
                 {
                     match: /renderRow(?:",|=)(\i)=>{(?<=renderDM(?:",|=).+?(\i\.\i),\{channel:.+?)/,
-                    replace: "$&if($self.isChannelHidden($1.section,$1.row))return null;if($self.isCategoryIndex($1.section))return $self.renderChannel($1.section,$1.row,$2)();"
+                    replace: "$&if($self.isChannelHidden($1.section,$1.row))return null;if($self.isCategoryIndex($1.section))return $self.renderChannel($1.section,$1.row,$2);"
                 },
                 {
                     match: /renderSection(?:",|=)(\i)=>{/,
                     replace: "$&if($self.isCategoryIndex($1.section))return $self.renderCategory($1);"
-                },
-                {
-                    match: /renderSection(?:",|=).{0,300}?"span",{/,
-                    replace: "$&...$self.makeSpanProps(),"
                 },
 
                 // Fix Row Height
@@ -108,6 +115,19 @@ export default definePlugin({
                 {
                     match: /getRowHeight(?:",|=)\((\i),(\i)\)=>{/,
                     replace: "$&if($self.isChannelHidden($1,$2))return 0;"
+                }
+            ]
+        },
+        {
+            find: '"dm-quick-launcher"===',
+            replacement: [
+                {
+                    match: /let{density:\i}.{0,80}?listScrollerRef:/,
+                    replace: "$self.usePinnedDms();$&"
+                },
+                {
+                    match: /renderSection(?:",|=).{0,300}?"span",{/,
+                    replace: "$&...$self.makeSpanProps(),"
                 },
 
                 // Let the list measure section headers and rows at the current density.
@@ -118,25 +138,13 @@ export default definePlugin({
             ]
         },
 
-
-        // forceUpdate moment
-        // https://regex101.com/r/kDN9fO/1
-        {
-            find: ".FRIENDS},\"friends\"",
-            replacement: {
-                match: /let{showLibrary:\i,/,
-                replace: "$self.usePinnedDms();$&"
-            }
-        },
-
         // Fix Alt Up/Down navigation
         {
             find: ".APPLICATION_STORE&&",
             replacement: {
                 // channelIds = __OVERLAY__ ? stuff : [...getStaticPaths(),...channelIds)]
                 match: /(?<=\i=__OVERLAY__\?\i:\[\.\.\.\i\(\),\.\.\.)\i/,
-                // ....concat(pins).concat(toArray(channelIds).filter(c => !isPinned(c)))
-                replace: "$self.getAllUncollapsedChannels().concat($&.filter(c=>!$self.isPinned(c)))"
+                replace: "$self.getNavigationChannels($&)"
             }
         },
 
@@ -145,7 +153,7 @@ export default definePlugin({
             find: "=()=>!1,ensureChatIsVisible:",
             replacement: {
                 match: /(?<=\i===\i\.ME\?)\i\.\i\.getPrivateChannelIds\(\)/,
-                replace: "$self.getAllUncollapsedChannels().concat($&.filter(c=>!$self.isPinned(c)))"
+                replace: "$self.getNavigationChannels($&)"
             }
         },
     ],
@@ -164,17 +172,21 @@ export default definePlugin({
     },
 
     usePinnedDms,
-    isPinned,
     categoryLen,
-    getAllUncollapsedChannels,
+    getChannelList,
+    getNavigationChannels,
 
     makeProps(instance, { sections }: { sections: number[]; }) {
         this._instance = instance;
-        const { allPrivateChannelIds = [], privateChannelIds, selectedChannelId } = instance.props;
-        const pins = currentUserCategories.map(category => {
-            const ids = getCategoryChannels(category, allPrivateChannelIds);
-            return category.collapsed ? ids.filter(id => id === selectedChannelId) : ids;
-        });
+        if (!instance?.props?.privateChannelIds) {
+            this.channelSections = [];
+            return { sections };
+        }
+
+        const { pinnedChannelIds = [], privateChannelIds, selectedChannelId } = instance.props;
+        const pins = pinnedChannelIds.map((ids: string[], i: number) =>
+            getCategoryByIndex(i)?.collapsed ? ids.filter(id => id === selectedChannelId) : ids
+        );
 
         // Section 0 contains the links above the DMs.
         const collapsed = settings.store.canCollapseDmSection && settings.store.dmSectionCollapsed;
@@ -186,7 +198,6 @@ export default definePlugin({
 
         return {
             sections: [sections[0], ...pinCounts, dmCount],
-            chunkSize: this.getChunkSize(pinCounts),
         };
     },
 
@@ -196,17 +207,6 @@ export default definePlugin({
             role: "button",
             style: { cursor: "pointer" }
         } : undefined;
-    },
-
-    getChunkSize(sections: number[]) {
-        // the chunk size is the amount of rows (measured in pixels) that are rendered at once (probably)
-        // the higher the chunk size, the more rows are rendered at once
-        // also if the chunk size is 0 it will render everything at once
-
-        const sectionHeaderSizePx = sections.length * 40;
-        // (header heights + DM heights + DEFAULT_CHUNK_SIZE) * 1.5
-        // we multiply everything by 1.5 so it only gets unmounted after the entire list is off screen
-        return (sectionHeaderSizePx + sections.reduce((acc, v) => acc += v * 44, 0) + DEFAULT_CHUNK_SIZE) * 1.5;
     },
 
     isCategoryIndex(sectionIndex: number) {
@@ -221,11 +221,12 @@ export default definePlugin({
         const ids = this.channelSections[section];
         if (section === 0 || !ids) return false;
 
-        return !this.instance.props.channels[ids[row]];
+        const channels = this.instance?.props?.channels;
+        return channels ? !channels[ids[row]] : this.isCategoryIndex(section);
     },
 
     scrollToChannel(instance, channelId: string | null) {
-        if (!channelId || !instance._list) return false;
+        if (!channelId || !instance?._list || !instance.props) return false;
 
         try {
             for (let section = 1; section < this.channelSections.length; section++) {
@@ -314,18 +315,19 @@ export default definePlugin({
     }, { noop: true }),
 
     renderChannel(sectionIndex: number, index: number, ChannelComponent: React.ComponentType<ChannelComponentProps>) {
-        return ErrorBoundary.wrap(() => {
-            const channel = this.instance.props.channels[this.channelSections[sectionIndex][index]];
-            if (!channel) return null;
+        const props = this.instance?.props;
+        const channel = props?.channels?.[this.channelSections[sectionIndex]?.[index]];
+        if (!channel) return null;
 
-            return (
-                <ChannelComponent
-                    channel={channel}
-                    selected={this.instance.props.selectedChannelId === channel.id}
-                >
-                    {channel.id}
-                </ChannelComponent>
-            );
-        }, { noop: true });
+        const MemoizedPinnedChannel = getMemoizedPinnedChannel();
+
+        return (
+            <MemoizedPinnedChannel
+                key={channel.id}
+                ChannelComponent={ChannelComponent}
+                channel={channel}
+                selected={props.selectedChannelId === channel.id}
+            />
+        );
     }
 });

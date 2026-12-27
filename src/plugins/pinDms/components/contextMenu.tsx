@@ -6,15 +6,21 @@
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
 import { PinOrder, settings } from "@plugins/pinDms";
-import { addChannelToCategory, canMoveChannelInDirection, currentUserCategories, isPinned, moveChannel, removeChannelFromCategory } from "@plugins/pinDms/data";
-import { Menu } from "@webpack/common";
+import { addChannelToCategory, currentUserCategories, getChannelList, moveChannel, removeChannelFromCategory } from "@plugins/pinDms/data";
+import { Menu, PrivateChannelSortStore } from "@webpack/common";
 
 import { openCategoryModal } from "./CreateCategoryModal";
 
 function createPinMenuItem(channelId: string) {
-    const pinned = isPinned(channelId);
+    const categoryIndex = currentUserCategories.findIndex(c => c.channels.includes(channelId));
+    const category = currentUserCategories[categoryIndex];
 
-    const showSeparator = pinned || currentUserCategories.length > 0;
+    const channels = category && settings.store.pinOrder === PinOrder.Custom
+        ? getChannelList(PrivateChannelSortStore.getPrivateChannelIds()).pinnedChannelIds[categoryIndex] ?? []
+        : [];
+    const index = channels.indexOf(channelId);
+    const previous = channels[index - 1];
+    const next = index === -1 ? undefined : channels[index + 1];
 
     return (
         <Menu.MenuItem
@@ -22,7 +28,7 @@ function createPinMenuItem(channelId: string) {
             label="Pin DMs"
         >
 
-            {!pinned && (
+            {!category && (
                 <>
                     <Menu.MenuItem
                         id="vc-add-category"
@@ -30,7 +36,7 @@ function createPinMenuItem(channelId: string) {
                         color="brand"
                         action={() => openCategoryModal(null, channelId)}
                     />
-                    {showSeparator && <Menu.MenuSeparator />}
+                    {currentUserCategories.length > 0 && <Menu.MenuSeparator />}
 
                     {
                         currentUserCategories.map(category => (
@@ -45,7 +51,7 @@ function createPinMenuItem(channelId: string) {
                 </>
             )}
 
-            {pinned && (
+            {category && (
                 <>
                     <Menu.MenuItem
                         id="vc-unpin-dm"
@@ -55,21 +61,21 @@ function createPinMenuItem(channelId: string) {
                     />
 
                     {
-                        settings.store.pinOrder === PinOrder.Custom && canMoveChannelInDirection(channelId, -1) && (
+                        previous && (
                             <Menu.MenuItem
                                 id="move-up"
                                 label="Move Up"
-                                action={() => moveChannel(channelId, -1)}
+                                action={() => moveChannel(category, channelId, previous)}
                             />
                         )
                     }
 
                     {
-                        settings.store.pinOrder === PinOrder.Custom && canMoveChannelInDirection(channelId, 1) && (
+                        next && (
                             <Menu.MenuItem
                                 id="move-down"
                                 label="Move Down"
-                                action={() => moveChannel(channelId, 1)}
+                                action={() => moveChannel(category, channelId, next)}
                             />
                         )
                     }
