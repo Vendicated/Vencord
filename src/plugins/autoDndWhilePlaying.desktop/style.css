@@ -1,0 +1,23 @@
+.vc-autoDnd-games {
+    border-radius: 8px;
+    background: var(--background-base-lower);
+}
+
+.vc-autoDnd-game {
+    display: grid;
+    grid-template-columns: min(45%, 160px) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 8px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.vc-autoDnd-game:last-child {
+    border-bottom: none;
+}
+
+.vc-autoDnd-game-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

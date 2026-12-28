@@ -80,7 +80,7 @@ export default definePlugin({
         for (const [name, provider] of Object.entries(res.providers)) {
             const urlPattern = new RegExp(provider.urlPattern, "i");
 
-            const rules = provider.rules?.map(rule => new RegExp(rule, "i"));
+            const rules = provider.rules?.map(rule => new RegExp(`^(?:${rule})$`, "i"));
             const rawRules = provider.rawRules?.map(rule => new RegExp(rule, "i"));
             const exceptions = provider.exceptions?.map(ex => new RegExp(ex, "i"));
 

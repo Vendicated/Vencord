@@ -68,8 +68,8 @@ export default definePlugin({
             predicate: () => settings.store.ignoreMessages,
             replacement: [
                 {
-                    match: /(?<=MESSAGE_CREATE:function\((\i)\){)/,
-                    replace: (_, props) => `if($self.shouldIgnoreMessage(${props}.message))return;`
+                    match: /MESSAGE_CREATE:function\((\i)\){/,
+                    replace: (m, props) => `${m}if($self.shouldIgnoreMessage(${props}.message))return;`
                 }
             ]
         },
@@ -78,8 +78,8 @@ export default definePlugin({
             predicate: () => settings.store.ignoreMessages,
             replacement: [
                 {
-                    match: /(?<=MESSAGE_CREATE:function\((\i)\){)/,
-                    replace: (_, props) => `if($self.shouldIgnoreMessage(${props}.message))return;`
+                    match: /MESSAGE_CREATE:function\((\i)\){/,
+                    replace: (m, props) => `${m}if($self.shouldIgnoreMessage(${props}.message))return;`
                 }
             ]
         }

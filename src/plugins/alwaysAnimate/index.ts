@@ -66,7 +66,7 @@ export default definePlugin({
         },
         {
             // Gradient roles in member list
-            find: ".roleStyle);",
+            find: "dotAlignment:",
             replacement: {
                 match: /,animateGradient:/,
                 replace: ",animateGradient:!0,_oldAnimateGradient:"

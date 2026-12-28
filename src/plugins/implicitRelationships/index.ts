@@ -101,7 +101,7 @@ export default definePlugin({
             }
         },
         {
-            find: "GUILD_MEMBERS_REQUEST:",
+            find: "GUILD_SEARCH_RECENT_MEMBERS:",
             replacement: {
                 match: /presences:!!(\i)\.presences/,
                 replace: "$&,nonce:$1.nonce"

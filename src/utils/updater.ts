@@ -75,12 +75,12 @@ export function update() {
 }
 
 async function applyUpdate() {
-    if (!gitBuildPending && !await Unwrap(VencordNative.updater.update())) return false;
+    if (!gitBuildPending && !await Unwrap(VencordNative.updater.fetchUpdate())) return false;
 
     // A successful git pull advances HEAD even if the build fails.
     gitBuildPending = !IS_STANDALONE;
-    if (!await Unwrap(VencordNative.updater.rebuild()))
-        throw new Error("The Build failed. Please try manually building the new update");
+    if (!await Unwrap(VencordNative.updater.applyUpdate()))
+        throw new Error("Failed to apply the update.");
 
     gitBuildPending = false;
     isOutdated = false;

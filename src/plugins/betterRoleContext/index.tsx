@@ -9,35 +9,41 @@ import { getUserSettingLazy } from "@api/UserSettings";
 import { CopyIdIcon, ImageIcon } from "@components/Icons";
 import { copyToClipboard } from "@utils/clipboard";
 import { Devs } from "@utils/constants";
-import { getCurrentChannel, getCurrentGuild, getIntlMessage, openImageModal } from "@utils/discord";
+import { getIntlMessage, openImageModal } from "@utils/discord";
 import { isTruthy } from "@utils/guards";
 import { makeLazy } from "@utils/lazy";
 import { classes } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { Guild, Role } from "@vencord/discord-types";
 import { findByCodeLazy, findByPropsLazy, findCssClassesLazy } from "@webpack";
-import { ContextMenuApi, GuildRoleStore, Menu, PermissionStore, Popout, React, RoleMemberPopout, useRef, useState } from "@webpack/common";
+import { ChannelStore, ContextMenuApi, GuildChannelStore, GuildRoleStore, GuildStore, Menu, PermissionStore, Popout, React, RoleMemberPopout, SelectedChannelStore, SelectedGuildStore, useRef, useState } from "@webpack/common";
 
 const GuildSettingsActions = findByPropsLazy("open", "selectRole", "updateGuild");
-const MenuItemClasses = findCssClassesLazy("item", "labelContainer", "colorDefault", "label", "iconContainer");
+const MenuItemClasses = findCssClassesLazy("item", "labelContainer", "colorDefault", "label", "icon", "iconContainerLeft");
 const loadRoleMembers = findByCodeLazy(".GUILD_ROLE_MEMBER_IDS(", "requestMembersById");
 
 const DeveloperMode = getUserSettingLazy("appearance", "developerMode")!;
 
 const getOpenProfileContext = makeLazy(() => React.createContext<[string | null, (userId: string | null) => void] | null>(null));
 
-function RoleMembers({ popoutProps, guildId, roleId }: { popoutProps: any; guildId: string; roleId: string; }) {
+function getRoleMemberChannelId(guildId: string) {
+    // Channels & Roles selects "customize-community", but Discord only renders member rows for a real channel.
+    const selected = SelectedChannelStore.getCurrentlySelectedChannelId(guildId);
+    if (selected && ChannelStore.hasChannel(selected)) return selected;
+
+    const recent = SelectedChannelStore.getMostRecentSelectedTextChannelId(guildId);
+    if (recent && ChannelStore.hasChannel(recent)) return recent;
+
+    return GuildChannelStore.getDefaultChannel(guildId, true)?.id;
+}
+
+function RoleMembers(props: React.ComponentProps<typeof RoleMemberPopout>) {
     const OpenProfileContext = getOpenProfileContext();
     const openProfile = useState<string | null>(null);
 
     return (
         <OpenProfileContext.Provider value={openProfile}>
-            <RoleMemberPopout
-                popoutProps={popoutProps}
-                guildId={guildId}
-                channelId={getCurrentChannel()!.id}
-                roleId={roleId}
-            />
+            <RoleMemberPopout {...props} />
         </OpenProfileContext.Provider>
     );
 }
@@ -66,7 +72,7 @@ function AppearanceIcon() {
 
 function RoleMembersIcon() {
     return (
-        <svg width="18" height="18" viewBox="0 0 24 24">
+        <svg aria-hidden="true" className={MenuItemClasses.icon} width="18" height="18" viewBox="0 0 24 24">
             <path fill="currentColor" d="M12 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM11.53 11A9.53 9.53 0 0 0 2 20.53c0 .81.66 1.47 1.47 1.47h.22c.24 0 .44-.17.5-.4.29-1.12.84-2.17 1.32-2.91.14-.21.43-.1.4.15l-.26 2.61c-.02.3.2.55.5.55h11.7a.5.5 0 0 0 .5-.55l-.27-2.6c-.02-.26.27-.37.41-.16.48.74 1.03 1.8 1.32 2.9.06.24.26.41.5.41h.22c.81 0 1.47-.66 1.47-1.47A9.53 9.53 0 0 0 12.47 11h-.94Z" />
         </svg>
     );
@@ -124,6 +130,7 @@ export function buildExtraRoleContextMenuItems(role: Role, guild: Guild, popoutR
         )
     ].filter(isTruthy);
 
+    const channelId = popoutRef && getRoleMemberChannelId(guild.id);
     const after = [
         role.icon && (
             <Menu.MenuItem
@@ -141,7 +148,7 @@ export function buildExtraRoleContextMenuItems(role: Role, guild: Guild, popoutR
                 leadingAccessory={{ type: "icon", icon: ImageIcon }}
             />
         ),
-        popoutRef && (
+        channelId && (
             <Menu.MenuItem
                 key="vc-view-role-members"
                 id="vc-view-role-members"
@@ -153,7 +160,7 @@ export function buildExtraRoleContextMenuItems(role: Role, guild: Guild, popoutR
                         targetElementRef={popoutRef}
                         preload={() => loadRoleMembers(guild.id, role.id)}
                         renderPopout={popoutProps => (
-                            <RoleMembers popoutProps={popoutProps} guildId={guild.id} roleId={role.id} />
+                            <RoleMembers popoutProps={popoutProps} guildId={guild.id} channelId={channelId} roleId={role.id} />
                         )}
                     >
                         {popoutProps => (
@@ -163,11 +170,10 @@ export function buildExtraRoleContextMenuItems(role: Role, guild: Guild, popoutR
                                 role="menuitem"
                                 {...popoutProps}
                             >
-                                <div className={MenuItemClasses.label}>View Role Members</div>
-                                {/* FIXME: update to new icon style */}
-                                <div className={MenuItemClasses.iconContainer}>
+                                <div className={MenuItemClasses.iconContainerLeft}>
                                     <RoleMembersIcon />
                                 </div>
+                                <div className={MenuItemClasses.label}>View Role Members</div>
                             </div>
                         )}
                     </Popout>
@@ -180,8 +186,8 @@ export function buildExtraRoleContextMenuItems(role: Role, guild: Guild, popoutR
 }
 
 export function openRoleContextMenu(event: React.MouseEvent<HTMLElement>, { guildId, id: roleId }: { guildId: string; id: string; }) {
-    const guild = getCurrentGuild();
-    if (!guild || guild.id !== guildId) return;
+    const guild = GuildStore.getGuild(guildId);
+    if (!guild) return;
 
     const role = GuildRoleStore.getRole(guildId, roleId);
     if (!role) return;
@@ -272,7 +278,10 @@ export default definePlugin({
         "dev-context"(children, { id }: { id: string; }) {
             const popoutRef = useRef(null);
 
-            const guild = getCurrentGuild();
+            const guildId = SelectedGuildStore.getGuildId();
+            if (!guildId) return;
+
+            const guild = GuildStore.getGuild(guildId);
             if (!guild) return;
 
             const role = GuildRoleStore.getRole(guild.id, id);

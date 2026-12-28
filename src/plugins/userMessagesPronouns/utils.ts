@@ -16,17 +16,23 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-import { getCurrentChannel } from "@utils/discord";
-import { UserProfileStore, useStateFromStores } from "@webpack/common";
+import { ChannelStore, SelectedGuildStore, UserProfileStore, useStateFromStores } from "@webpack/common";
 
 import { PronounsFormat, settings } from "./settings";
 
 function useDiscordPronouns(id: string, useGlobalProfile: boolean = false): string | undefined {
-    const globalPronouns: string | undefined = useStateFromStores([UserProfileStore], () => UserProfileStore.getUserProfile(id)?.pronouns);
-    const guildPronouns: string | undefined = useStateFromStores([UserProfileStore], () => UserProfileStore.getGuildMemberProfile(id, getCurrentChannel()?.getGuildId())?.pronouns);
+    return useStateFromStores(
+        [UserProfileStore, SelectedGuildStore, ChannelStore],
+        () => {
+            const globalPronouns = UserProfileStore.getUserProfile(id)?.pronouns;
+            if (useGlobalProfile) {
+                return globalPronouns;
+            }
 
-    if (useGlobalProfile) return globalPronouns;
-    return guildPronouns || globalPronouns;
+            return UserProfileStore.getGuildMemberProfile(id, SelectedGuildStore.getGuildId()!)?.pronouns || globalPronouns;
+        },
+        [id, useGlobalProfile]
+    );
 }
 
 export function useFormattedPronouns(id: string, useGlobalProfile: boolean = false) {

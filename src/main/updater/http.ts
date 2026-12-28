@@ -17,16 +17,15 @@
 */
 
 import { fetchBuffer, fetchJson } from "@main/utils/http";
-import { IpcEvents } from "@shared/IpcEvents";
 import { VENCORD_USER_AGENT } from "@shared/vencordUserAgent";
-import { ipcMain } from "electron";
 import { writeFile } from "fs/promises";
 import { join } from "path";
 
 import gitHash from "~git-hash";
 import gitRemote from "~git-remote";
 
-import { serializeErrors, VENCORD_FILES } from "./common";
+import { Updater } from ".";
+import { VENCORD_FILES } from "./common";
 
 const API_BASE = `https://api.github.com/repos/${gitRemote}`;
 let PendingUpdates = [] as [string, string][];
@@ -42,8 +41,8 @@ async function githubGet<T = any>(endpoint: string) {
     });
 }
 
-async function calculateGitChanges() {
-    if (!await fetchUpdates()) return [];
+async function listUpdates() {
+    if (!await getReleaseAssets()) return [];
 
     const data = await githubGet(`/compare/${gitHash}...HEAD`);
 
@@ -55,7 +54,7 @@ async function calculateGitChanges() {
     }));
 }
 
-async function fetchUpdates(): Promise<[string, string][] | undefined> {
+async function getReleaseAssets(): Promise<[string, string][] | undefined> {
     const data = await githubGet<{
         name: string;
         assets: { name: string; browser_download_url: string; }[];
@@ -70,13 +69,13 @@ async function fetchUpdates(): Promise<[string, string][] | undefined> {
         .map(({ name, browser_download_url }) => [name, browser_download_url]);
 }
 
-async function prepareUpdates() {
-    const updates = await fetchUpdates();
+async function fetchUpdate() {
+    const updates = await getReleaseAssets();
     PendingUpdates = updates ?? [];
     return updates !== undefined;
 }
 
-async function applyUpdates() {
+async function applyUpdate() {
     const fileContents = await Promise.all(PendingUpdates.map(async ([name, url]) => {
         const contents = await fetchBuffer(url);
         return [join(__dirname, name), contents] as const;
@@ -93,7 +92,11 @@ async function applyUpdates() {
     return true;
 }
 
-ipcMain.handle(IpcEvents.GET_REPO, serializeErrors(() => `https://github.com/${gitRemote}`));
-ipcMain.handle(IpcEvents.GET_UPDATES, serializeErrors(calculateGitChanges));
-ipcMain.handle(IpcEvents.UPDATE, serializeErrors(prepareUpdates));
-ipcMain.handle(IpcEvents.BUILD, serializeErrors(applyUpdates));
+const HttpUpdater: Updater = {
+    getRepo: async () => `https://github.com/${gitRemote}`,
+    listUpdates,
+    fetchUpdate,
+    applyUpdate
+};
+
+export default HttpUpdater;

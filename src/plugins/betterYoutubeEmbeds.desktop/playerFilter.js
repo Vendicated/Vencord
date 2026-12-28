@@ -12,15 +12,30 @@
     window[installed] = true;
 
     const playerUrl = `${location.origin}/youtubei/v1/player`;
+    const resolveUrl = `${location.origin}/youtubei/v1/navigation/resolve_url`;
     const adFields = ["adPlacements", "playerAds", "adSlots"];
     const readText = Response.prototype.text;
     const readJson = Response.prototype.json;
 
+    function matchesEndpoint(url, endpoint) {
+        return url === endpoint || url.startsWith(`${endpoint}?`);
+    }
+
     function isPlayerResponse(url) {
-        return url === playerUrl || url.startsWith(`${playerUrl}?`);
+        return matchesEndpoint(url, playerUrl) || matchesEndpoint(url, resolveUrl);
     }
 
     function removeAds(data) {
+        // resolve_url prefetches the player response inside the watch endpoint
+        const prefetchedPlayer = data?.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse;
+        if (prefetchedPlayer) {
+            return removeAdFields(prefetchedPlayer);
+        }
+
+        return removeAdFields(data);
+    }
+
+    function removeAdFields(data) {
         if (!data || typeof data !== "object") {
             return false;
         }

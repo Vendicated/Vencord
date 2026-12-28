@@ -69,7 +69,7 @@ export default definePlugin({
                     replace: "$&if(!$self.isBadgeEvent($1.event,$1.properties))return false;"
                 },
                 {
-                    match: /function \i\((\i),\i\){(?=let \i=Date\.now\(\))/,
+                    match: /function \i\((\i),\i\){(?=.{0,200}?client_send_timestamp:)/,
                     replace: "$&$1=$1.filter(e=>$self.isBadgeEvent(e.type,e.properties));if(!$1.length)return Promise.resolve();"
                 }
             ]
