@@ -196,7 +196,7 @@ export default definePlugin({
                     "renderEditButton",
                     "renderInviteButton",
                 ].map(func => ({
-                    match: new RegExp(`${func}\\(\\){`, "g"), // Global because Discord has multiple declarations of the same functions
+                    match: new RegExp(String.raw`${func}\(\i?\){`, "g"), // Global because Discord has multiple declarations of the same functions
                     replace: "$&if($self.isHiddenChannel(this?.props?.channel))return null;"
                 }))
             ]
