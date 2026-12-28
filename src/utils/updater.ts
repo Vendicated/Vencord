@@ -31,6 +31,7 @@ export let changes: Record<"hash" | "author" | "message", string>[];
 let updateCheck: Promise<boolean> | undefined;
 let updateInProgress: Promise<boolean> | undefined;
 let gitBuildPending = false;
+let restartPending = false;
 
 async function Unwrap<T>(p: Promise<IpcRes<T>>) {
     const res = await p;
@@ -42,8 +43,6 @@ async function Unwrap<T>(p: Promise<IpcRes<T>>) {
 }
 
 export function checkForUpdates() {
-    if (gitBuildPending) return Promise.resolve(true);
-
     return updateCheck ??= fetchUpdates().finally(() => {
         updateCheck = undefined;
     });
@@ -51,7 +50,11 @@ export function checkForUpdates() {
 
 async function fetchUpdates() {
     const fetchedChanges = await Unwrap(VencordNative.updater.getUpdates());
-    if (gitBuildPending) return true;
+
+    // Keep the failed build available for retry unless there's a newer commit to pull.
+    if (gitBuildPending && (updateInProgress || !fetchedChanges.length)) return true;
+
+    gitBuildPending = false;
     changes = fetchedChanges;
 
     // we only want to check this for the git updater, not the http updater
@@ -84,6 +87,7 @@ async function applyUpdate() {
 
     gitBuildPending = false;
     isOutdated = false;
+    restartPending = true;
     return true;
 }
 
@@ -94,9 +98,11 @@ export async function maybePromptToUpdate(confirmMessage: string, checkForDev = 
     if (checkForDev && IS_DEV) return;
 
     try {
-        const outdated = !updateInProgress && await checkForUpdates();
-        if (updateInProgress) {
-            if (await updateInProgress && confirm("Vencord has been updated. Would you like to restart Discord now?")) {
+        const outdated = !restartPending && !updateInProgress && await checkForUpdates();
+        if (updateInProgress && !await updateInProgress) return;
+
+        if (restartPending) {
+            if (confirm("Vencord has been updated. Would you like to restart Discord now?")) {
                 relaunch();
             }
             return;
