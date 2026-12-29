@@ -1,9 +1,4 @@
-.vc-chatrpc-list { display: flex; flex-wrap: wrap; order: -1; gap: 4px; margin: 2px 0 4px; }
-
-div:has(> .vc-chatrpc-list) {
-    display: flex;
-    flex-direction: column;
-}
+.vc-chatrpc-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px; }
 
 .vc-chatrpc-line {
     display: inline-flex; align-items: center; gap: 6px; max-width: 100%;

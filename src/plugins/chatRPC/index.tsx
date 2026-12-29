@@ -301,7 +301,7 @@ export default definePlugin({
     patches: [{
         find: ".SEND_FAILED,",
         replacement: {
-            // Insert as the first child of message content, before the message text. i couldn't use the decorationapi because it requires raw DOM manipulation and it's against plugin rules.
+            // Insert before message content; the decoration API only targets the username row.
             match: /\]:\i\.isUnsupported.{0,20}?,children:\[/,
             replace: "$&$self.renderChatRPC(arguments[0]),"
         }
