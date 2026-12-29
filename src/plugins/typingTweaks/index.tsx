@@ -113,7 +113,10 @@ const TypingUser = ErrorBoundary.wrap(function TypingUser({ user, guildId }: Typ
         <strong
             className={cl("user")}
             role="button"
-            onClick={() => openUserProfile(user.id)}
+            onClick={e => {
+                e.stopPropagation();
+                openUserProfile(user.id);
+            }}
             style={{
                 color: settings.store.showRoleColors ? getNameColor(user.id, roleColor) ?? roleColor : undefined,
             }}
