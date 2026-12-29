@@ -34,19 +34,32 @@ const settings = definePluginSettings({
     showStreaming: { type: OptionType.BOOLEAN, description: "Show Streaming", default: true },
     showCompeting: { type: OptionType.BOOLEAN, description: "Show Competing", default: true },
     onlyFirst: { type: OptionType.BOOLEAN, description: "Only show one activity per person", default: false },
+    showActivityType: { type: OptionType.BOOLEAN, description: "Show activity labels like Playing and Listening (Streaming is always shown)", default: false },
     lineStyle: {
         type: OptionType.SELECT,
         description: "Line style",
         options: [
-            { label: "Pill", value: "pill", default: true },
-            { label: "Side bar", value: "bar" },
-            { label: "Plain text", value: "plain" }
+            { label: "Side bar", value: "bar", default: true },
+            { label: "Pill", value: "pill" },
+            { label: "Plain text", value: "plain" },
+            { label: "Outline", value: "outline" },
+            { label: "Minimal", value: "minimal" },
+            { label: "Badge", value: "badge" }
         ]
     },
     color: { type: OptionType.STRING, description: "Custom color, e.g. #ff4655 (empty = a color per activity type)", default: "" },
     fontSize: { type: OptionType.SLIDER, description: "Text size", markers: [12, 13, 14, 15, 16, 18], default: 14 },
     showIcon: { type: OptionType.BOOLEAN, description: "Show the small icon in the line", default: true },
-    showSongInfo: { type: OptionType.BOOLEAN, description: "For music and streams, show the title instead of the app name", default: false },
+    spotifyDisplay: {
+        type: OptionType.SELECT,
+        description: "What to show for Spotify activity",
+        options: [
+            { label: "Song name", value: "song", default: true },
+            { label: "Spotify", value: "spotify" },
+            { label: "Artist name", value: "artist" },
+            { label: "Song and artist", value: "both" }
+        ]
+    },
     showElapsed: { type: OptionType.BOOLEAN, description: "Show elapsed time in the line", default: false },
     hoverCard: { type: OptionType.BOOLEAN, description: "Show details on hover", default: true },
     showBots: { type: OptionType.BOOLEAN, description: "Show activities of bots", default: false },
@@ -190,7 +203,7 @@ function Card({ activity, position, accent, onEnter, onLeave }: {
 }
 
 function Line({ activity }: { activity: Activity; }) {
-    const { color, fontSize, lineStyle, showIcon, showSongInfo, showElapsed, hoverCard } = settings.use();
+    const { color, fontSize, lineStyle, showIcon, showActivityType, spotifyDisplay, showElapsed, hoverCard } = settings.use();
     const meta = TYPES[activity.type as ShownType];
     const accent = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim()) ? color.trim() : meta.color;
 
@@ -200,8 +213,14 @@ function Line({ activity }: { activity: Activity; }) {
     const start = Number(activity.timestamps?.start) || 0;
     const now = useNow(showElapsed && start > 0);
 
-    const useTitle = showSongInfo && activity.details
-        && (activity.type === ActivityType.LISTENING || activity.type === ActivityType.STREAMING);
+    const isSpotify = activity.type === ActivityType.LISTENING && activity.name.toLowerCase() === "spotify";
+    const spotifyLabel = spotifyDisplay === "spotify"
+        ? activity.name
+        : spotifyDisplay === "artist"
+            ? activity.state || activity.name
+            : spotifyDisplay === "both"
+                ? [activity.details, activity.state].filter(Boolean).join(" - ") || activity.name
+                : activity.details || activity.name;
 
     const [position, setPosition] = useState<CSSProperties | null>(null);
     const timer = useRef<ReturnType<typeof setTimeout>>(void 0 as any);
@@ -234,9 +253,9 @@ function Line({ activity }: { activity: Activity; }) {
                 onMouseEnter={e => open(e.currentTarget)}
                 onMouseLeave={closeSoon}
             >
-                <span>{meta.verb}</span>
+                {(showActivityType || activity.type === ActivityType.STREAMING) && <span>{meta.verb}</span>}
                 {showIcon && icon && <img src={icon} alt="" width={fontSize + 3} height={fontSize + 3} />}
-                <span><strong>{useTitle ? activity.details : activity.name}</strong></span>
+                <span><strong>{isSpotify ? spotifyLabel : activity.name}</strong></span>
                 {showElapsed && start > 0 && <span>{formatTime(now - start)}</span>}
             </div>
             {position && hoverCard && ReactDOM.createPortal(

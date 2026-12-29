@@ -20,6 +20,18 @@ div:has(> .vc-chatrpc-list) {
 }
 .vc-chatrpc-pill { border: 1px solid color-mix(in srgb, var(--chatrpc-accent) 55%, transparent); border-radius: 999px; }
 .vc-chatrpc-bar { border-left: 3px solid var(--chatrpc-accent); border-radius: 4px; }
+.vc-chatrpc-outline {
+    padding: 2px 8px;
+    border: 1px solid color-mix(in srgb, var(--chatrpc-accent) 55%, transparent);
+    border-radius: 6px;
+}
+.vc-chatrpc-minimal { gap: 4px; color: var(--text-muted); }
+.vc-chatrpc-minimal strong { font-weight: 600; }
+.vc-chatrpc-badge {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--chatrpc-accent) 30%, transparent);
+}
 .vc-chatrpc-line:hover { filter: brightness(1.2); }
 
 .vc-chatrpc-card {
