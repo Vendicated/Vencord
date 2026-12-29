@@ -17,13 +17,14 @@
 */
 
 import "./styles.css";
-import { Devs } from "@utils/constants";
+
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Activity } from "@vencord/discord-types";
+import { Activity, Message } from "@vencord/discord-types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { ApplicationStore, PresenceStore, ReactDOM, RestAPI, useEffect, useRef, UserStore, useState, useStateFromStores } from "@webpack/common";
+import { ApplicationStore, MessageStore, PresenceStore, ReactDOM, RestAPI, useEffect, useRef, UserStore, useState, useStateFromStores } from "@webpack/common";
 import type { CSSProperties } from "react";
 
 const settings = definePluginSettings({
@@ -149,7 +150,7 @@ function Card({ activity, position, accent, onEnter, onLeave }: {
     const start = Number(timestamps?.start) || 0;
     const end = Number(timestamps?.end) || 0;
     const party = (activity as any).party?.size as [number, number] | undefined;
-    const link = isWebUrl(activity.url) ? activity.url : undefined;
+    const link = [activity.url, activity.details_url, assets?.large_url].find(isWebUrl);
 
     return (
         <div
@@ -251,42 +252,49 @@ function ChatRPC({ userId, isBot }: { userId: string; isBot: boolean; }) {
     const all = useStateFromStores([PresenceStore], () => PresenceStore.getActivities(userId));
 
     const hidden = config.hiddenApps.toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
-    const allowed = (config.showBots || !isBot)
-        && (config.showSelf || userId !== UserStore.getCurrentUser()?.id);
-
-    let activities = !allowed ? [] : all.filter(activity => {
-        const meta = TYPES[activity.type as ShownType];
-        return meta && config[meta.setting] && !hidden.includes(activity.name.toLowerCase());
+    const allowed = (config.showBots || !isBot) && (config.showSelf || userId !== UserStore.getCurrentUser()?.id);
+    let activities = !allowed ? [] : all.filter(a => {
+        const meta = TYPES[a.type as ShownType]; // custom and hang statuses have no entry
+        return meta && config[meta.setting] && !hidden.includes(a.name.toLowerCase());
     });
-
     if (config.onlyFirst) activities = activities.slice(0, 1);
-    if (activities.length === 0) return null;
+    if (!activities.length) return null;
 
     return (
         <div className="vc-chatrpc-list">
-            {activities.map((activity, index) => (
-                <Line
-                    key={`${activity.application_id ?? activity.name}-${activity.type}-${index}`}
-                    activity={activity}
-                />
-            ))}
+            {activities.map((a, i) => <Line key={`${a.application_id ?? a.name}-${a.type}-${i}`} activity={a} />)}
         </div>
     );
+}
+
+function isFirstMessageFromAuthor(message: Message) {
+    const messages = MessageStore.getMessages(message.channel_id)._array;
+    const index = messages.findIndex(candidate => candidate.id === message.id);
+    return index <= 0 || messages[index - 1].author.id !== message.author.id;
 }
 
 export default definePlugin({
     name: "ChatRPC",
     description: "Shows what people are playing, listening to and watching under their username in chat",
     authors: [Devs.xAyman],
-    dependencies: ["MessageDecorationsAPI"],
     settings,
 
-    renderMessageDecoration: ({ message, compact }) =>
-        compact || !message?.author
+    patches: [{
+        find: ".SEND_FAILED,",
+        replacement: {
+            // Insert as the first child of message content, before the message text. i couldn't use the decorationapi because it requires raw DOM manipulation and it's against plugin rules.
+            match: /\]:\i\.isUnsupported.{0,20}?,children:\[/,
+            replace: "$&$self.renderChatRPC(arguments[0]),"
+        }
+    }],
+
+    renderChatRPC: ErrorBoundary.wrap(({ message, compact, isRepliedMessage }: {
+        message?: Message;
+        compact?: boolean;
+        isRepliedMessage?: boolean;
+    }) =>
+        compact || isRepliedMessage || !message?.author || !isFirstMessageFromAuthor(message)
             ? null
-            : (
-                <ErrorBoundary noop>
-                    <ChatRPC userId={message.author.id} isBot={message.author.bot} />
-                </ErrorBoundary>
-            )
+            : <ChatRPC userId={message.author.id} isBot={message.author.bot} />,
+        { noop: true })
 });
