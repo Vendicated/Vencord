@@ -1,0 +1,44 @@
+.vc-chatrpc-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px; }
+
+.vc-chatrpc-line {
+    display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+    font-size: var(--chatrpc-font); line-height: 1.4; cursor: default;
+    color: var(--text-default, var(--text-normal));
+}
+.vc-chatrpc-line > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vc-chatrpc-line strong { color: var(--chatrpc-accent); font-weight: 700; }
+.vc-chatrpc-line img { border-radius: 3px; object-fit: cover; flex: none; }
+
+.vc-chatrpc-pill, .vc-chatrpc-bar {
+    padding: 2px 8px;
+    background: color-mix(in srgb, var(--chatrpc-accent) 18%, transparent);
+}
+.vc-chatrpc-pill { border: 1px solid color-mix(in srgb, var(--chatrpc-accent) 55%, transparent); border-radius: 999px; }
+.vc-chatrpc-bar { border-left: 3px solid var(--chatrpc-accent); border-radius: 4px; }
+.vc-chatrpc-line:hover { filter: brightness(1.2); }
+
+.vc-chatrpc-card {
+    position: fixed; z-index: 10000; width: 300px; box-sizing: border-box; padding: 12px;
+    border-radius: 10px; border-top: 4px solid var(--chatrpc-accent);
+    background: var(--background-surface-higher, var(--background-floating, #232428));
+    color: var(--text-default, var(--text-normal));
+    box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+    font-size: 13px; line-height: 18px; overflow-wrap: anywhere;
+}
+.vc-chatrpc-head { color: var(--chatrpc-accent); font-weight: 700; margin-bottom: 8px; }
+.vc-chatrpc-body { display: flex; gap: 10px; }
+.vc-chatrpc-art { position: relative; width: 64px; height: 64px; flex: none; }
+.vc-chatrpc-large { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; }
+.vc-chatrpc-small {
+    position: absolute; right: -4px; bottom: -4px; width: 22px; height: 22px; border-radius: 50%;
+    border: 2px solid var(--background-surface-higher, #232428);
+}
+.vc-chatrpc-info { min-width: 0; }
+.vc-chatrpc-muted { color: var(--text-muted); }
+.vc-chatrpc-progress { height: 4px; border-radius: 2px; margin-top: 8px; background: rgb(128 128 128 / 35%); overflow: hidden; }
+.vc-chatrpc-progress div { height: 100%; background: var(--chatrpc-accent); }
+.vc-chatrpc-link {
+    display: block; margin-top: 8px; padding: 5px; border-radius: 6px; text-align: center; font-weight: 600;
+    background: color-mix(in srgb, var(--chatrpc-accent) 25%, transparent);
+    color: var(--text-default, var(--text-normal));
+}
