@@ -42,8 +42,7 @@ async function githubGet<T = any>(endpoint: string) {
 }
 
 async function listUpdates() {
-    const isOutdated = await fetchUpdate();
-    if (!isOutdated) return [];
+    if (!await getReleaseAssets()) return [];
 
     const data = await githubGet(`/compare/${gitHash}...HEAD`);
 
@@ -55,20 +54,25 @@ async function listUpdates() {
     }));
 }
 
-async function fetchUpdate() {
-    const data = await githubGet("/releases/latest");
+async function getReleaseAssets(): Promise<[string, string][] | undefined> {
+    const data = await githubGet<{
+        name: string;
+        assets: { name: string; browser_download_url: string; }[];
+    }>("/releases/latest");
 
     const hash = data.name.slice(data.name.lastIndexOf(" ") + 1);
     if (hash === gitHash)
-        return false;
+        return;
 
-    data.assets.forEach(({ name, browser_download_url }) => {
-        if (VENCORD_FILES.some(s => name.startsWith(s))) {
-            PendingUpdates.push([name, browser_download_url]);
-        }
-    });
+    return data.assets
+        .filter(({ name }) => VENCORD_FILES.some(s => name.startsWith(s)))
+        .map(({ name, browser_download_url }) => [name, browser_download_url]);
+}
 
-    return true;
+async function fetchUpdate() {
+    const updates = await getReleaseAssets();
+    PendingUpdates = updates ?? [];
+    return updates !== undefined;
 }
 
 async function applyUpdate() {
@@ -77,9 +81,12 @@ async function applyUpdate() {
         return [join(__dirname, name), contents] as const;
     }));
 
-    await Promise.all(fileContents.map(async ([filename, contents]) =>
+    // Wait for every write before allowing a retry, even when one fails.
+    const writes = await Promise.allSettled(fileContents.map(async ([filename, contents]) =>
         writeFile(filename, contents))
     );
+    const failedWrite = writes.find(write => write.status === "rejected");
+    if (failedWrite) throw failedWrite.reason;
 
     PendingUpdates = [];
     return true;

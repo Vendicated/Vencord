@@ -28,6 +28,11 @@ export let isNewer = false;
 export let updateError: any;
 export let changes: Record<"hash" | "author" | "message", string>[];
 
+let updateCheck: Promise<boolean> | undefined;
+let updateInProgress: Promise<boolean> | undefined;
+let gitBuildPending = false;
+let restartPending = false;
+
 async function Unwrap<T>(p: Promise<IpcRes<T>>) {
     const res = await p;
 
@@ -37,8 +42,20 @@ async function Unwrap<T>(p: Promise<IpcRes<T>>) {
     throw res.error;
 }
 
-export async function checkForUpdates() {
-    changes = await Unwrap(VencordNative.updater.getUpdates());
+export function checkForUpdates() {
+    return updateCheck ??= fetchUpdates().finally(() => {
+        updateCheck = undefined;
+    });
+}
+
+async function fetchUpdates() {
+    const fetchedChanges = await Unwrap(VencordNative.updater.getUpdates());
+
+    // Keep the failed build available for retry unless there's a newer commit to pull.
+    if (gitBuildPending && (updateInProgress || !fetchedChanges.length)) return true;
+
+    gitBuildPending = false;
+    changes = fetchedChanges;
 
     // we only want to check this for the git updater, not the http updater
     if (!IS_STANDALONE) {
@@ -51,18 +68,27 @@ export async function checkForUpdates() {
     return (isOutdated = changes.length > 0);
 }
 
-export async function update() {
-    if (!isOutdated) return true;
+export function update() {
+    if (updateInProgress) return updateInProgress;
+    if (!isOutdated && !gitBuildPending) return Promise.resolve(true);
 
-    const res = await Unwrap(VencordNative.updater.fetchUpdate());
+    return updateInProgress = applyUpdate().finally(() => {
+        updateInProgress = undefined;
+    });
+}
 
-    if (res) {
-        isOutdated = false;
-        if (!await Unwrap(VencordNative.updater.applyUpdate()))
-            throw new Error("Failed to apply the update.");
-    }
+async function applyUpdate() {
+    if (!gitBuildPending && !await Unwrap(VencordNative.updater.fetchUpdate())) return false;
 
-    return res;
+    // A successful git pull advances HEAD even if the build fails.
+    gitBuildPending = !IS_STANDALONE;
+    if (!await Unwrap(VencordNative.updater.applyUpdate()))
+        throw new Error("Failed to apply the update.");
+
+    gitBuildPending = false;
+    isOutdated = false;
+    restartPending = true;
+    return true;
 }
 
 export const getRepo = () => Unwrap(VencordNative.updater.getRepo());
@@ -72,13 +98,21 @@ export async function maybePromptToUpdate(confirmMessage: string, checkForDev = 
     if (checkForDev && IS_DEV) return;
 
     try {
-        const isOutdated = await checkForUpdates();
-        if (isOutdated) {
+        const outdated = !restartPending && !updateInProgress && await checkForUpdates();
+        if (updateInProgress && !await updateInProgress) return;
+
+        if (restartPending) {
+            if (confirm("Vencord has been updated. Would you like to restart Discord now?")) {
+                relaunch();
+            }
+            return;
+        }
+
+        if (outdated) {
             const wantsUpdate = confirm(confirmMessage);
             if (wantsUpdate && isNewer) return alert("Your local copy has more recent commits. Please stash or reset them.");
             if (wantsUpdate) {
-                await update();
-                relaunch();
+                if (await update()) relaunch();
             }
         }
     } catch (err) {
