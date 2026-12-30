@@ -1,6 +1,8 @@
 import { Moment } from "moment";
 import type { ComponentClass, ComponentPropsWithoutRef, ComponentPropsWithRef, ComponentType, CSSProperties, FunctionComponent, HtmlHTMLAttributes, HTMLProps, JSX, KeyboardEvent, MouseEvent, PointerEvent, PropsWithChildren, ReactNode, Ref, RefObject } from "react";
 
+import type { User } from "./common";
+
 export interface TooltipChildrenProps {
     onClick(): void;
     onMouseEnter(): void;
@@ -493,3 +495,56 @@ export type RoleMemberPopout = ComponentType<{
     channelId: string;
     roleId: string;
 }>;
+
+/**
+ * "user-icon" renders a generic user icon, nullish ones render a blank slot
+ */
+type UserSummaryItemUser = User | "user-icon" | null | undefined;
+
+export type UserSummaryItem = ComponentClass<
+    {
+        /**
+         * "user-icon" renders a generic user icon, nullish ones render a blank slot
+         */
+        users: UserSummaryItemUser[];
+        guildId?: string | null;
+        className?: string;
+        /**
+         * @default 10
+         */
+        max?: number;
+        count?: number;
+        /**
+         * avatar size.
+         *
+         * @default 24
+         */
+        size?: number;
+
+        /**
+         * open profile popout when avatar is clicked.
+         */
+        showUserPopout?: boolean;
+        useFallbackUserForPopout?: boolean;
+        /**
+         * @default false
+         */
+        showDefaultAvatarsForNullUsers?: boolean;
+        dimEmptyUsers?: boolean;
+        avatarBackground?: boolean;
+        renderUser?(user: UserSummaryItemUser, isLast: boolean, index: number): ReactNode;
+
+        hideMoreUsers?: boolean;
+        renderMoreUsers?(countText: string, count: number): ReactNode;
+        extraDetail?: ReactNode;
+
+        /**
+         * @default false
+         */
+        renderIcon?: boolean;
+        renderLeadingIcon?(className: string): ReactNode;
+    },
+    {
+        popoutUserId: string | null;
+    }
+>;
