@@ -98,12 +98,13 @@ export const Magnifier = ErrorBoundary.wrap<MagnifierProps>(({ instance, size: i
                 }
 
                 updateMousePosition(e);
-                setOpacity(1);
+                if (!settings.store.toggle) setOpacity(1);
             }
         };
 
         const onMouseUp = () => {
-            setOpacity(0);
+            if (!settings.store.toggle)
+                setOpacity(0);
         };
 
         const onWheel = async (e: WheelEvent) => {
