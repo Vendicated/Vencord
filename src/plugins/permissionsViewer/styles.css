@@ -165,3 +165,92 @@
     align-items: center;
     gap: 4px;
 }
+
+.vc-permviewer-inspector {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    color: var(--text-default);
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.vc-permviewer-controls,
+.vc-permviewer-controls label,
+.vc-permviewer-decision {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-permviewer-controls {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+
+    button {
+        white-space: normal;
+    }
+}
+
+.vc-permviewer-controls label,
+.vc-permviewer-controls input[type="checkbox"] {
+    cursor: pointer;
+}
+
+.vc-permviewer-controls input[type="checkbox"] {
+    appearance: auto;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--brand-500);
+}
+
+.vc-permviewer-results {
+    max-height: 44vh;
+    overflow-y: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    scrollbar-width: thin;
+
+    table {
+        table-layout: fixed;
+        width: 100%;
+        border-spacing: 0;
+        text-align: start;
+    }
+
+    th,
+    td {
+        padding: 10px 12px;
+        text-align: start;
+        vertical-align: middle;
+        overflow-wrap: anywhere;
+    }
+
+    th {
+        font-weight: 600;
+    }
+
+    thead th {
+        position: sticky;
+        top: 0;
+        background: var(--background-base-low);
+    }
+
+    tr + tr > * {
+        border-top: 1px solid var(--border-subtle);
+    }
+
+    tbody tr:hover {
+        background: var(--background-mod-subtle);
+    }
+
+    p {
+        padding: 12px;
+    }
+}
+
+.vc-permviewer-decision svg {
+    flex: 0 0 18px;
+    height: 18px;
+}

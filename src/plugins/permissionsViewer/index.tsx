@@ -32,6 +32,7 @@ import { PermissionOverwriteType } from "@vencord/discord-types/enums";
 import { findCssClassesLazy } from "@webpack";
 import { ChannelStore, Dialog, GuildMemberStore, GuildRoleStore, GuildStore, match, Menu, PermissionsBits, Popout, useEffect, useRef, UserStore } from "@webpack/common";
 
+import { openInspector } from "./components/PermissionInspector";
 import openRolesAndUsersPermissionsModal from "./components/RolesAndUsersPermissions";
 import UserPermissions from "./components/UserPermissions";
 import { getSortedRolesForMember, loadGetGuildPermissionSpecMap, sortPermissionOverwrites } from "./utils";
@@ -148,20 +149,34 @@ function makeContextMenuPatch(childId: string | string[], type?: MenuItemParentT
 
         if (item == null) return;
 
+        const inspect = (
+            <Menu.MenuItem
+                id="perm-viewer-inspect"
+                label="Inspect Permissions"
+                action={() => openInspector(
+                    props.guild?.id ?? props.guildId,
+                    type === MenuItemParentType.User ? props.user.id : undefined,
+                    props.channel?.id,
+                    type === MenuItemParentType.Channel ? "Channel access" : type === MenuItemParentType.Guild ? "Sensitive roles" : "Member"
+                )}
+            />
+        );
+
         if (group) {
-            return group.push(item);
+            return group.push(item, inspect);
         }
 
         // "roles" may not be present due to the member not having any roles. In that case, add it above "Copy ID"
         if (childId === "roles" && props.guildId) {
-            children.splice(-1, 0, <Menu.MenuGroup>{item}</Menu.MenuGroup>);
+            children.splice(-1, 0, <Menu.MenuGroup>{item}{inspect}</Menu.MenuGroup>);
         }
     };
 }
 
 export default definePlugin({
     name: "PermissionsViewer",
-    description: "View the permissions a user or channel has, and the roles of a server",
+    description: "Inspect server and channel permissions, compare members and preview role removal",
+    searchTerms: ["PermissionInspector", "role simulation"],
     tags: ["Servers", "Roles", "Utility"],
     authors: [Devs.Nuckyz, Devs.Ven],
     settings,
