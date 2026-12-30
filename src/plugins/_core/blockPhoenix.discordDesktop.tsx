@@ -56,7 +56,7 @@ export default definePlugin({
     name: "BlockPhoenix",
     description: "Stop Discord from switching to Phoenix, which isn't supported by Vencord",
     authors: [Devs.Ven],
-    required: true,
+    enabledByDefault: true,
     startAt: StartAt.DOMContentLoaded,
     settings,
 
