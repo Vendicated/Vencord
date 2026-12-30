@@ -670,6 +670,10 @@ export const Devs = /* #__PURE__*/ Object.freeze({
         name: "theo",
         id: 1081551899397992509n
     },
+    alexagian: {
+        name: "alexagian",
+        id: 1043876811664273549n
+    },
     scattagain: {
         name: "Amelia",
         id: 1098234477626544180n
