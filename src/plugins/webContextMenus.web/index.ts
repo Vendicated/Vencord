@@ -122,7 +122,7 @@ export default definePlugin({
         },
 
         {
-            find: "Copy image not supported",
+            find: "canCopyImage(){",
             replacement: [
                 {
                     match: /((?:canSaveImage|canCopyImage)\(.{0,120}?)!\i\.isPlatformEmbedded/g,
@@ -136,7 +136,7 @@ export default definePlugin({
         },
         // Add back Copy & Save Image
         {
-            find: 'id:"copy-image"',
+            find: 'id:"save-image"',
             replacement: [
                 {
                     // if (!IS_WEB || null ==
