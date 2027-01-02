@@ -4,7 +4,7 @@
     height: 20px;
 }
 
-.vc-typing-indicator-avatars {
+.vc-typing-indicator-avatars:not(:empty) {
     margin-left: 6px;
 }
 
