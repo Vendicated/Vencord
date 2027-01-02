@@ -3,7 +3,7 @@
 
 # Themes Video for Vencord (Windows)
 
-제작자 표기는 hodogcat입니다. 소스 파일 6개에 같은 이름을 주석으로 넣었습니다. 기존 AokumoVideo 설정은 ThemesVideo로 이전하도록 구성했습니다.
+제작자 표기는 hodogcat입니다. 소스 파일 6개에 같은 이름을 주석으로 넣었습니다.
 
 Discord 뒤에서 로컬 MP4를 반복 재생하는 개인용 Vencord 플러그인입니다. 영상은 음소거됩니다. 받은 편지함 옆 그림 버튼에서 영상 파일·직접 영상 링크, 영역별 색상·불투명도, Glass 블러와 사용자 CSS를 조절할 수 있습니다. 기본 스타일 소스는 `src/userplugins/themesVideo.desktop/style.css`에 있습니다.
 
@@ -46,7 +46,7 @@ Windows용 Discord와 Vencord, Git, Node.js, pnpm이 필요합니다. 소스 빌
 
    설치 도구에서 Discord Desktop의 기존 Vencord 설치를 선택합니다. Discord를 완전히 종료한 뒤 다시 실행합니다.
 
-5. Discord 설정 → Vencord → Plugins에서 ThemesVideo를 확인합니다. 이전 Aokumo Glass 테마는 꺼주세요.
+5. Discord 설정 → Vencord → Plugins에서 ThemesVideo를 확인합니다.
 
 공식 설치 안내는 https://docs.vencord.dev/installing/ 및 https://docs.vencord.dev/installing/custom-plugins/ 에 있습니다. Vencord 업데이트로 사용자 빌드가 교체되면 같은 소스에서 다시 빌드해야 할 수 있습니다.
 
