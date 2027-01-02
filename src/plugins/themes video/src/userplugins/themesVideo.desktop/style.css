@@ -1,0 +1,278 @@
+.aokumo-video-wallpaper {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: #101c30;
+}
+
+.aokumo-video-wallpaper video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.aokumo-video-wallpaper::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(4, 13, 28, var(--aokumo-dim, .17));
+}
+
+html body #app-mount {
+    position: relative;
+    z-index: 1;
+    background: transparent !important;
+}
+
+/* Clear structural backgrounds so the wallpaper can show through. */
+html body #app-mount > div,
+html body #app-mount :is([class*="app_"], [class*="base_"], [class*="contentRegion_"], [class*="chatContent_"], [class*="scroller_"], [class*="container_"]) {
+    background-color: transparent !important;
+}
+
+html body #app-mount :is([class*="sidebar_"], [class*="membersWrap_"], .vc-betterFolders-sidebar) {
+    background: var(--aokumo-sidebar) !important;
+    backdrop-filter: var(--aokumo-filter, none);
+}
+
+html body #app-mount [class*="sidebar_"]:has([class*="privateChannels_"]) {
+    background: transparent !important;
+}
+
+html body #app-mount [class*="privateChannels_"] {
+    background: var(--aokumo-dmList) !important;
+}
+
+html body #app-mount :is([class*="peopleColumn_"], [class*="nowPlayingColumn_"], [class*="friendsContent_"]) {
+    background: var(--aokumo-friends) !important;
+}
+
+html body #app-mount :is([class*="peopleListItem_"], [class*="nowPlayingItem_"]):not(:hover) {
+    background-color: var(--aokumo-friendCard) !important;
+}
+
+html body #app-mount [class*="membersWrap_"] {
+    background: var(--aokumo-members) !important;
+}
+
+html body #app-mount :is([class*="guilds_"], [class*="panels_"]) {
+    background: var(--aokumo-servers) !important;
+}
+
+html body #app-mount :is([class*="chat_"], [class*="chatContent_"], [class*="messagesWrapper_"]) {
+    background: var(--aokumo-chat) !important;
+}
+
+html body #app-mount :is([class*="profilePanel_"], [class*="userProfileOuter_"], [class*="userProfileInner_"], [class*="userPanelOuter_"], [class*="userPanelInner_"], [class*="userPanelOverlayBackground_"]) {
+    background: var(--aokumo-profile) !important;
+}
+
+html body #app-mount :is([class*="title_"][class*="toolbar"], [class*="themed_"][class*="toolbar"], [class*="subtitleContainer_"], [class*="titleBar_"]) {
+    background-color: var(--aokumo-header) !important;
+}
+
+html body #app-mount [class*="channelTextArea_"] {
+    background: var(--aokumo-input) !important;
+    border-color: rgba(173, 217, 255, .2);
+}
+
+html body #app-mount [class*="channelTextArea_"] :is([class*="scrollableContainer_"], [class*="textArea_"], [class*="slateTextArea_"]) {
+    background-color: transparent !important;
+}
+
+html body #app-mount :is([class*="noteTextarea_"], [class*="noteInput_"], textarea[class*="note_"]) {
+    background: var(--aokumo-notes) !important;
+    color: var(--aokumo-text-input) !important;
+}
+
+/* Forum surfaces and cards have their own backgrounds. */
+html body #app-mount :is([class*="forumContainer_"], [class*="forumChannel_"], [class*="containerForSearch_"], [class*="contentRegion_"] [class*="pageBody_"]) {
+    background-color: var(--aokumo-forum) !important;
+}
+
+html body #app-mount :is([class*="mainCard_"], [class*="postContent_"], [class*="postContainer_"], [class*="forumPost_"]) {
+    background-color: var(--aokumo-forumCard) !important;
+    border-color: rgba(173, 217, 255, .18);
+}
+
+html body #app-mount :is([class*="standardSidebarView_"], [class*="standardSidebarView_"] [class*="contentRegion_"]) {
+    background-color: var(--aokumo-settings) !important;
+}
+
+html body #app-mount :is([class*="userPopoutOuter_"], [class*="modal_"]) {
+    background: var(--aokumo-popup) !important;
+}
+
+html body #app-mount .vc-plugins-info-card,
+html body #app-mount .vc-plugins-grid > * {
+    background-color: var(--aokumo-cards) !important;
+}
+
+html body #app-mount :is([class*="guilds_"], .vc-betterFolders-sidebar) [class*="scroller_"] {
+    padding-top: 12px !important;
+}
+
+/* Text colors are independent of surface colors. */
+html body #app-mount :is([class*="messageContent_"], [class*="markup_"]) {
+    color: var(--aokumo-text-message) !important;
+}
+
+html body #app-mount :is([class*="messageContent_"], [class*="username_"], [class*="timestamp_"], [class*="sidebar_"] [class*="name_"]) {
+    text-shadow: 0 1px 2px rgba(3, 10, 22, .85);
+}
+
+html body #app-mount :is([class*="headerText_"], [class*="titleText_"], [class*="postTitle_"]) {
+    color: var(--aokumo-text-heading) !important;
+}
+
+html body #app-mount :is([class*="description_"], [class*="subtext_"], [class*="subtitle_"]) {
+    color: var(--aokumo-text-secondary) !important;
+}
+
+html body #app-mount :is([class*="timestamp_"], [class*="timestampInline_"]) {
+    color: var(--aokumo-text-timestamp) !important;
+}
+
+html body #app-mount [class*="sidebar_"] [class*="name_"] {
+    color: var(--aokumo-text-channel) !important;
+}
+
+html body #app-mount [class*="privateChannels_"] [class*="name_"] {
+    color: var(--aokumo-text-dmName) !important;
+}
+
+html body #app-mount [class*="peopleListItem_"] :is([class*="username_"], [class*="name_"]) {
+    color: var(--aokumo-text-friendName) !important;
+}
+
+html body #app-mount :is([class*="profilePanel_"], [class*="userPanelInner_"], [class*="userProfileInner_"]) :is([class*="displayName_"], [class*="username_"]) {
+    color: var(--aokumo-text-profileName) !important;
+}
+
+html body #app-mount [class*="modeUnread_"] [class*="name_"] {
+    color: var(--aokumo-text-unread) !important;
+}
+
+html body #app-mount :is([class*="modeMuted_"], [class*="muted_"]) [class*="name_"] {
+    color: var(--aokumo-text-muted) !important;
+}
+
+html body #app-mount :is([class*="username_"], [class*="memberName_"]):not([style*="color"]) {
+    color: var(--aokumo-text-username) !important;
+}
+
+html body #app-mount :is([class*="markup_"], [class*="messageContent_"]) a {
+    color: var(--aokumo-text-link) !important;
+}
+
+html body #app-mount :is([class*="mention"], [class*="roleMention_"]) {
+    color: var(--aokumo-text-mention) !important;
+}
+
+html body #app-mount :is([class*="markup_"], [class*="messageContent_"]) :is(code, pre) {
+    color: var(--aokumo-text-code) !important;
+}
+
+html body #app-mount [class*="channelTextArea_"] :is([contenteditable="true"], textarea) {
+    color: var(--aokumo-text-input) !important;
+}
+
+html body #app-mount [class*="channelTextArea_"] [class*="placeholder_"],
+html body #app-mount [class*="channelTextArea_"] textarea::placeholder {
+    color: var(--aokumo-text-placeholder) !important;
+}
+
+html body #app-mount :is(.theme-dark, .theme-darker, .theme-midnight) {
+    --background-primary: transparent;
+    --background-secondary: transparent;
+    --background-secondary-alt: transparent;
+    --background-tertiary: transparent;
+    --background-base-lowest: transparent;
+    --background-base-lower: transparent;
+    --background-base-low: transparent;
+    --text-normal: var(--aokumo-text-message);
+    --text-muted: var(--aokumo-text-secondary);
+    --text-link: var(--aokumo-text-link);
+    --interactive-normal: var(--aokumo-text-channel);
+    --interactive-hover: var(--aokumo-text-heading);
+    --header-primary: var(--aokumo-text-heading);
+    --header-secondary: var(--aokumo-text-secondary);
+}
+
+.aokumo-settings {
+    display: grid;
+    gap: 20px;
+    color: var(--text-normal);
+}
+
+.aokumo-settings section {
+    display: grid;
+    gap: 9px;
+}
+
+.aokumo-settings h3 {
+    font-weight: 700;
+    font-size: 16px;
+    margin: 0;
+}
+
+.aokumo-settings small {
+    color: var(--text-muted);
+    line-height: 1.4;
+}
+
+.aokumo-settings :is(input, select, textarea, button) {
+    color: var(--text-normal);
+    accent-color: #83baff;
+}
+
+.aokumo-settings :is(select, input[type="url"], textarea, button) {
+    background: var(--background-secondary);
+    border: 1px solid var(--background-modifier-accent);
+    border-radius: 6px;
+    padding: 8px;
+}
+
+.aokumo-settings textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: monospace;
+    resize: vertical;
+}
+
+.aokumo-settings button {
+    justify-self: start;
+    cursor: pointer;
+}
+
+.aokumo-setting-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 30px;
+}
+
+.aokumo-setting-row span {
+    flex: 0 0 108px;
+}
+
+.aokumo-setting-row input[type="range"] {
+    min-width: 60px;
+    flex: 1;
+}
+
+.aokumo-setting-row input[type="color"] {
+    width: 30px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.aokumo-setting-row output {
+    min-width: 64px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
