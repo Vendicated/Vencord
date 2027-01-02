@@ -145,6 +145,13 @@ export default definePlugin({
             }
         },
         {
+            find: '("VoiceUser")',
+            replacement: {
+                match: /(?<=nick:(\i),.{0,300}?user:(\i),[\s\S]{0,2000}?children:\[)\1(?=\?\?)/,
+                replace: "$self.getName($2?.id,$1)"
+            }
+        },
+        {
             find: '"data-username-has-gradient"',
             replacement: {
                 match: /(?<=function \i\((\i)\)\{)(?=let\{author:\i,message:\i,channel:\i,userOverride:)/,
